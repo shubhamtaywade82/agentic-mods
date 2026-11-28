@@ -122,6 +122,12 @@
       "version": "0.2.0"
     },
     {
+      "name": "kit-bridge",
+      "source": "./mods/kit-bridge",
+      "description": "Connects agentic-mods to the Agentic SDLC Kit: caches the task-scoped engineering context and exposes its policy verdict.",
+      "version": "0.1.0"
+    },
+    {
       "name": "learning-ledger",
       "source": "./mods/learning-ledger",
       "description": "Keeps repository lessons as reviewable records. A lesson is proposed, then approved by the person, and goes stale when a file it cites changes.",

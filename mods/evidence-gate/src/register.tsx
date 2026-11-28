@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
 import {
+  parseStrengthVerdict,
   type AgenticConfig,
   analyzeCommand,
   appendCapped,
@@ -22,7 +23,7 @@ import {
   workingTreeChanges,
   registerCommand,
 } from '@agentic-mods/core'
-import type { EvidenceStatus } from '../types'
+import type { EvidenceStatus, StrengthVerdict } from '../types'
 import { band, card, chip, empty, header, verdictLook } from '../../../packages/core/src/ui'
 
 const PANE = 'evidence-gate'
@@ -30,6 +31,16 @@ const MAX_RECORDS = 50
 const MAX_TIMEOUT_MS = 600_000
 
 const IDLE: EvidenceStatus = { overall: 'UNKNOWN', checks: [], fingerprint: null }
+const STRENGTH_IDLE: StrengthVerdict = {
+  verdict: 'UNKNOWN',
+  score: null,
+  threshold: null,
+  tool: null,
+  reason: 'no strength run recorded; run /evidence-strength',
+}
+const strength = atom({ plugin: 'evidence-gate', key: 'strength' } as const, STRENGTH_IDLE, {
+  shape: 'strength-1',
+})
 const status = atom({ plugin: 'evidence-gate', key: 'status' } as const, IDLE, {
   shape: 'status-1',
 })
@@ -152,13 +163,43 @@ function summaryOf(snap: Snapshot): string {
   return [`evidence: ${snap.overall}`, ...lines, ...notice].join('\n')
 }
 
+// Runs `kit verify --strength --json` and records the test-strength verdict. The kit runs the
+// mutation tool inside its own budget; this mod only reads what the kit reports. A run that cannot
+// be read is UNKNOWN, never a pass.
+async function runStrength($: EngineInterface): Promise<StrengthVerdict> {
+  const config = (await loadConfig((path) => $.fs.read(path))).value
+  const timeoutMs = Math.min(config.evidence.runTimeoutMs, MAX_TIMEOUT_MS)
+  let result: StrengthVerdict
+  try {
+    const run = await $.process.run(['kit', 'verify', '--strength', '--json'], { timeoutMs })
+    result = parseStrengthVerdict(run.stdout ?? '')
+    if ((run.exitCode ?? 1) === 127) {
+      result = { ...STRENGTH_IDLE, reason: 'the Agentic SDLC Kit is not installed; install it to measure test strength' }
+    }
+  } catch {
+    result = { ...STRENGTH_IDLE, reason: 'the strength run could not start; no verdict' }
+  }
+  await update($, strength, () => result)
+  return result
+}
+
 export function register(on: On): void {
   on('session.start', async ($, e, next) => {
     await registerCommand($, {
       name: 'evidence',
       description: 'Show or run the verification checks: /evidence [run [check...] | clear]',
     })
+    await registerCommand($, {
+      name: 'evidence-strength',
+      description: 'Run the kit mutation-score strength check and show the verdict (informational)',
+    })
     return next(e)
+  })
+
+  on('command.run', { command: 'evidence-strength' }, async ($) => {
+    const verdict = await runStrength($)
+    const score = verdict.score === null ? 'no score' : `${verdict.score}%`
+    return { text: `test strength: ${verdict.verdict} (${score}). ${verdict.reason}` }
   })
 
   on('command.run', { command: 'evidence' }, async ($, e) => {

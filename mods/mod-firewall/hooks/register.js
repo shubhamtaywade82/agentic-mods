@@ -723,6 +723,8 @@ var NATIVE_MODS = [
   "test-impact",
   "review-tracker",
   "pr-readiness",
+  // project intelligence (kit integration)
+  "kit-bridge",
   "architecture-guard",
   "migration-sentinel",
   "dependency-radar",

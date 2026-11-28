@@ -5,10 +5,11 @@ Runs the configured build, test, lint, type-check and security commands, records
 ## Commands
 
 - `/evidence`
+- `/evidence-strength`
 
 ## Shared state
 
-Publishes `status` for other mods and the engineering cockpit.
+Publishes `status`, `strength` for other mods and the engineering cockpit.
 
 ## Configuration
 

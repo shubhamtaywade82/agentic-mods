@@ -96,6 +96,11 @@ async function changedBetween(run, base, head) {
 var encoder = new TextEncoder();
 
 // packages/core/src/readiness.ts
+function constitutionItem(kit) {
+  if (kit === void 0 || !kit.required) return null;
+  const verdict = kit.verdict === "pass" ? "PASS" : kit.verdict === "failing" ? "FAIL" : "UNKNOWN";
+  return { label: "Constitution", verdict, detail: kit.reason };
+}
 function assessReadiness(input) {
   const scope = !input.contract.active ? { label: "Scope", verdict: "UNKNOWN", detail: "no change contract recorded" } : input.contract.violations === 0 ? { label: "Scope", verdict: "PASS", detail: `within contract (${input.contract.mode})` } : {
     label: "Scope",
@@ -119,6 +124,8 @@ function assessReadiness(input) {
     detail: input.architecture.reason
   };
   const items = [scope, evidence2, review2, architecture2];
+  const constitution = constitutionItem(input.kit);
+  if (constitution !== null) items.push(constitution);
   const overall = worstVerdict(items.map((item) => item.verdict));
   const verdict = overall === "PASS" ? "READY" : overall === "FAIL" ? "NOT READY" : "UNKNOWN";
   return { verdict, items };
