@@ -691,6 +691,47 @@ async function fingerprintFiles(entries) {
   return sha256Hex(lines.join("\n"));
 }
 
+// packages/core/src/strength-verdict.ts
+var PROXY_NOTE = "a mutation score is a proxy for test strength, not proof of correctness";
+function unknown(reason) {
+  return { verdict: "UNKNOWN", score: null, threshold: null, tool: null, reason };
+}
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function parseStrengthVerdict(stdout) {
+  let raw;
+  try {
+    raw = JSON.parse(stdout);
+  } catch {
+    return unknown("kit verify did not print JSON, so no strength was read");
+  }
+  if (!isRecord(raw) || !isRecord(raw["strength"])) {
+    return unknown("this run has no strength evidence (kit verify --strength was not run, or the kit is older)");
+  }
+  const s = raw["strength"];
+  const score = typeof s["score"] === "number" ? s["score"] : null;
+  const threshold = typeof s["threshold"] === "number" ? s["threshold"] : null;
+  const tool = typeof s["tool"] === "string" ? s["tool"] : null;
+  const status2 = s["status"];
+  if (status2 === "incomplete") {
+    return { verdict: "UNKNOWN", score: null, threshold, tool, reason: `the mutation run was incomplete; no score (${PROXY_NOTE})` };
+  }
+  if (score === null || threshold === null) {
+    return unknown(`the strength evidence has no score or threshold; not read as a result (${PROXY_NOTE})`);
+  }
+  if (status2 === "passed") {
+    if (score >= threshold) {
+      return { verdict: "PASS", score, threshold, tool, reason: `mutation score ${score}% meets ${threshold}% (${PROXY_NOTE})` };
+    }
+    return unknown(`the kit reported passed, but ${score}% is below ${threshold}%: inconsistent, not read as a pass`);
+  }
+  if (status2 === "failed") {
+    return { verdict: "FAIL", score, threshold, tool, reason: `mutation score ${score}% is below ${threshold}% (${PROXY_NOTE})` };
+  }
+  return unknown(`unrecognized strength status; not read as a result`);
+}
+
 // packages/core/src/ui.tsx
 var VERDICTS = {
   PASS: { tone: "success", glyph: "✓" },
@@ -751,6 +792,16 @@ var PANE = "evidence-gate";
 var MAX_RECORDS = 50;
 var MAX_TIMEOUT_MS = 6e5;
 var IDLE = { overall: "UNKNOWN", checks: [], fingerprint: null };
+var STRENGTH_IDLE = {
+  verdict: "UNKNOWN",
+  score: null,
+  threshold: null,
+  tool: null,
+  reason: "no strength run recorded; run /evidence-strength"
+};
+var strength = atom({ plugin: "evidence-gate", key: "strength" }, STRENGTH_IDLE, {
+  shape: "strength-1"
+});
 var status = atom({ plugin: "evidence-gate", key: "status" }, IDLE, {
   shape: "status-1"
 });
@@ -847,13 +898,38 @@ function summaryOf(snap) {
   const notice = snap.configured ? [] : ["No evidence commands are configured in .agentic-mods/config.json, so git gates only warn."];
   return [`evidence: ${snap.overall}`, ...lines, ...notice].join("\n");
 }
+async function runStrength($) {
+  const config = (await loadConfig((path) => $.fs.read(path))).value;
+  const timeoutMs = Math.min(config.evidence.runTimeoutMs, MAX_TIMEOUT_MS);
+  let result;
+  try {
+    const run = await $.process.run(["kit", "verify", "--strength", "--json"], { timeoutMs });
+    result = parseStrengthVerdict(run.stdout ?? "");
+    if ((run.exitCode ?? 1) === 127) {
+      result = { ...STRENGTH_IDLE, reason: "the Agentic SDLC Kit is not installed; install it to measure test strength" };
+    }
+  } catch {
+    result = { ...STRENGTH_IDLE, reason: "the strength run could not start; no verdict" };
+  }
+  await update($, strength, () => result);
+  return result;
+}
 function register(on) {
   on("session.start", async ($, e, next) => {
     await registerCommand($, {
       name: "evidence",
       description: "Show or run the verification checks: /evidence [run [check...] | clear]"
     });
+    await registerCommand($, {
+      name: "evidence-strength",
+      description: "Run the kit mutation-score strength check and show the verdict (informational)"
+    });
     return next(e);
+  });
+  on("command.run", { command: "evidence-strength" }, async ($) => {
+    const verdict = await runStrength($);
+    const score = verdict.score === null ? "no score" : `${verdict.score}%`;
+    return { text: `test strength: ${verdict.verdict} (${score}). ${verdict.reason}` };
   });
   on("command.run", { command: "evidence" }, async ($, e) => {
     const [subcommand = "status", ...rest] = e.args.trim().split(/\s+/).filter((word) => word.length > 0);
