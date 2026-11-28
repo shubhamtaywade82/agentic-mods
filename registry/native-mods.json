@@ -148,6 +148,13 @@
       "path": "mods/incident-timeline"
     },
     {
+      "name": "kit-bridge",
+      "version": "0.1.0",
+      "description": "Connects agentic-mods to the Agentic SDLC Kit: caches the task-scoped engineering context and exposes its policy verdict.",
+      "types": "./types/index.d.ts",
+      "path": "mods/kit-bridge"
+    },
+    {
       "name": "learning-ledger",
       "version": "0.2.0",
       "description": "Keeps repository lessons as reviewable records. A lesson is proposed, then approved by the person, and goes stale when a file it cites changes.",

@@ -18,6 +18,13 @@ export type ReadinessInput = {
   }
   review: { verdict: Verdict; reason: string }
   architecture: { verdict: Verdict; reason: string }
+  // The Agentic SDLC Kit's constitution verdict (kit-bridge). Absent when the project did not
+  // ask for it. When `required`, anything but a pass keeps the readiness from reaching READY.
+  kit?: {
+    required: boolean
+    verdict: 'pass' | 'not-required' | 'failing' | 'unavailable'
+    reason: string
+  }
 }
 
 export type ReadinessItem = {
@@ -29,6 +36,15 @@ export type ReadinessItem = {
 export type Readiness = {
   verdict: 'READY' | 'NOT READY' | 'UNKNOWN'
   items: ReadinessItem[]
+}
+
+// A required constitution is a check of its own. A failing one is FAIL; an unavailable one is
+// UNKNOWN, never a pass. An advisory or absent one adds no item, so existing results do not move.
+function constitutionItem(kit: ReadinessInput['kit']): ReadinessItem | null {
+  if (kit === undefined || !kit.required) return null
+  const verdict: Verdict =
+    kit.verdict === 'pass' ? 'PASS' : kit.verdict === 'failing' ? 'FAIL' : 'UNKNOWN'
+  return { label: 'Constitution', verdict, detail: kit.reason }
 }
 
 export function assessReadiness(input: ReadinessInput): Readiness {
@@ -65,7 +81,9 @@ export function assessReadiness(input: ReadinessInput): Readiness {
     detail: input.architecture.reason,
   }
 
-  const items = [scope, evidence, review, architecture]
+  const items: ReadinessItem[] = [scope, evidence, review, architecture]
+  const constitution = constitutionItem(input.kit)
+  if (constitution !== null) items.push(constitution)
   const overall = worstVerdict(items.map((item) => item.verdict))
   const verdict: Readiness['verdict'] =
     overall === 'PASS' ? 'READY' : overall === 'FAIL' ? 'NOT READY' : 'UNKNOWN'

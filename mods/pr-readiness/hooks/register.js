@@ -38,6 +38,11 @@ var CONFIG_PATH = `${STATE_DIR}/config.json`;
 var encoder = new TextEncoder();
 
 // packages/core/src/readiness.ts
+function constitutionItem(kit2) {
+  if (kit2 === void 0 || !kit2.required) return null;
+  const verdict = kit2.verdict === "pass" ? "PASS" : kit2.verdict === "failing" ? "FAIL" : "UNKNOWN";
+  return { label: "Constitution", verdict, detail: kit2.reason };
+}
 function assessReadiness(input) {
   const scope = !input.contract.active ? { label: "Scope", verdict: "UNKNOWN", detail: "no change contract recorded" } : input.contract.violations === 0 ? { label: "Scope", verdict: "PASS", detail: `within contract (${input.contract.mode})` } : {
     label: "Scope",
@@ -61,6 +66,8 @@ function assessReadiness(input) {
     detail: input.architecture.reason
   };
   const items = [scope, evidence2, review2, architecture2];
+  const constitution = constitutionItem(input.kit);
+  if (constitution !== null) items.push(constitution);
   const overall = worstVerdict(items.map((item) => item.verdict));
   const verdict = overall === "PASS" ? "READY" : overall === "FAIL" ? "NOT READY" : "UNKNOWN";
   return { verdict, items };
@@ -98,16 +105,16 @@ var NEUTRAL = { tone: "inactive", glyph: "○" };
 function verdictLook(verdict) {
   return VERDICTS[verdict.toUpperCase()] ?? NEUTRAL;
 }
-function chip(kit, label, look) {
-  const { Text } = kit;
+function chip(kit2, label, look) {
+  const { Text } = kit2;
   return /* @__PURE__ */ h(Text, { inverse: true, weight: "bold", color: look.tone }, ` ${look.glyph} ${label} `);
 }
-function header(kit, input) {
-  const { Box, Text } = kit;
+function header(kit2, input) {
+  const { Box, Text } = kit2;
   return /* @__PURE__ */ h(Box, { flexDirection: "row", justifyContent: "space-between", marginBottom: 1 }, /* @__PURE__ */ h(Text, { weight: "bold", color: "claude" }, "◆ ", input.title), /* @__PURE__ */ h(Box, { flexDirection: "row", gap: 1 }, input.meta === void 0 ? null : /* @__PURE__ */ h(Text, { dimColor: true }, input.meta), input.badge ?? null));
 }
-function card(kit, input) {
-  const { Box, Text } = kit;
+function card(kit2, input) {
+  const { Box, Text } = kit2;
   return /* @__PURE__ */ h(
     Box,
     {
@@ -138,6 +145,15 @@ var ARCH_IDLE = {
   fresh: 0,
   baseline: 0
 };
+var KIT_IDLE = {
+  status: "idle",
+  fetchedAt: null,
+  reason: null,
+  required: false,
+  verdict: { verdict: "unavailable", reason: "no kit context has been fetched yet" },
+  context: null,
+  changedFiles: []
+};
 var evidence = atom({ plugin: "evidence-gate", key: "status" }, EVIDENCE_IDLE, {
   shape: "status-1"
 });
@@ -150,14 +166,24 @@ var review = atom({ plugin: "review-tracker", key: "gate" }, REVIEW_IDLE, {
 var architecture = atom({ plugin: "architecture-guard", key: "status" }, ARCH_IDLE, {
   shape: "status-1"
 });
+var kit = atom({ plugin: "kit-bridge", key: "context" }, KIT_IDLE, {
+  shape: "kit-context-1"
+});
 async function inputOf($) {
-  const [ev, ct, rv, ar] = await Promise.all([
+  const [ev, ct, rv, ar, kt] = await Promise.all([
     read($, evidence),
     read($, contract),
     read($, review),
-    read($, architecture)
+    read($, architecture),
+    read($, kit)
   ]);
-  return { contract: ct, evidence: ev, review: rv, architecture: ar };
+  return {
+    contract: ct,
+    evidence: ev,
+    review: rv,
+    architecture: ar,
+    kit: { required: kt.required, verdict: kt.verdict.verdict, reason: kt.verdict.reason }
+  };
 }
 function register(on) {
   on("session.start", async ($, e, next) => {
@@ -183,16 +209,16 @@ function register(on) {
     return { text: lines.join("\n") };
   });
   on("ui.render", { component: "Pane", requestId: PANE }, async ($, e) => {
-    const kit = $.ui.resolve(e);
-    const { Box, Text } = kit;
+    const kit2 = $.ui.resolve(e);
+    const { Box, Text } = kit2;
     const result = assessReadiness(await inputOf($));
     const passing = result.items.filter((item) => item.verdict === "PASS").length;
-    return /* @__PURE__ */ h(Box, { flexDirection: "column" }, header(kit, {
+    return /* @__PURE__ */ h(Box, { flexDirection: "column" }, header(kit2, {
       title: "PR readiness",
       meta: `${passing}/${result.items.length} checks pass`,
-      badge: chip(kit, result.verdict, verdictLook(result.verdict))
+      badge: chip(kit2, result.verdict, verdictLook(result.verdict))
     }), result.items.map(
-      (item) => card(kit, {
+      (item) => card(kit2, {
         key: item.label,
         title: `${item.label}  ${item.verdict}`,
         look: verdictLook(item.verdict),
