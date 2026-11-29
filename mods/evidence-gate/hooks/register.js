@@ -46,7 +46,7 @@ var DEFAULT_PROTECTED_EXCEPTIONS = [
 ];
 
 // packages/core/src/classify.ts
-var CHECKS = ["build", "test", "lint", "typecheck", "security"];
+var CHECKS = ["build", "test", "strength", "lint", "typecheck", "security"];
 function isCheckName(value) {
   return typeof value === "string" && CHECKS.includes(value);
 }
@@ -128,12 +128,20 @@ function checkOf(argv) {
       const tool = (positional[0] ?? "").replace(/^.*\//, "");
       if (tool === "jest" || tool === "vitest") return "test";
       if (tool === "eslint") return "lint";
+      if (tool === "stryker") return "strength";
       if (tool === "tsc") return argv.includes("--noEmit") ? "typecheck" : "build";
       return null;
     }
     case "jest":
     case "vitest":
       return "test";
+    case "stryker":
+      return "strength";
+    case "mutmut":
+    case "mutant":
+    case "go-mutesting":
+    case "gremlins":
+      return "strength";
     case "tsc":
       return argv.includes("--noEmit") ? "typecheck" : "build";
     case "eslint":
@@ -171,6 +179,7 @@ function checkOf(argv) {
       if (second === "clippy") return "lint";
       if (second === "check") return "typecheck";
       if (second === "audit") return "security";
+      if (second === "mutants") return "strength";
       return null;
     case "mvn":
     case "mvnw":
@@ -185,6 +194,7 @@ function checkOf(argv) {
     case "dotnet":
       if (second === "test") return "test";
       if (second === "build") return "build";
+      if (second === "stryker") return "strength";
       if (second === "format" && argv.includes("--verify-no-changes")) return "lint";
       return null;
     case "make":
@@ -336,6 +346,227 @@ function analyzeCommand(command) {
   return { checks, gitActions, dangers };
 }
 
+// packages/core/src/strength.ts
+var DEFAULT_STRENGTH_SETTINGS = {
+  enabled: false,
+  threshold: 60,
+  budgetMs: 12e4,
+  scope: "diff"
+};
+function computeMutationScore(counts) {
+  if (counts.mutantsGenerated <= 0) return null;
+  return Math.round(100 * counts.mutantsKilled / counts.mutantsGenerated);
+}
+function resolveStrengthStatus(score, threshold) {
+  if (score === null) return "incomplete";
+  return score >= threshold ? "passed" : "failed";
+}
+var SCORE_LINE = /(?:mutation\s+score|scored|score)\D{0,20}?(\d{1,3}(?:[.,]\d+)?)\s*%/i;
+var KILLED_LINE = /(\d+)\s+mutants?\s+killed/i;
+var KILLED_LINE_SHORT = /(\d+)\s+killed/i;
+var KILLED_AFTER = /killed\s*:?\s*(\d+)/i;
+var SURVIVED_LINE = /(\d+)\s+(?:mutants?\s+)?(?:survived|lived|missed)/i;
+var SURVIVED_AFTER = /survived\s*:?\s*(\d+)/i;
+var GENERATED_LINE = /(\d+)\s+mutants?\s+(?:tested|generated)/i;
+function firstGroup(pattern, text) {
+  const match = pattern.exec(text);
+  if (match === null) return null;
+  const value = Number.parseInt(match[1] ?? "", 10);
+  return Number.isFinite(value) ? value : null;
+}
+function parseStrengthOutput(tool, stdout) {
+  const text = stdout.slice(-2e4);
+  if (tool === "mutmut") {
+    const counts = {};
+    const line = /(\d+)\s*\/\s*(\d+)[^(\n]*/.exec(text)?.[0] ?? "";
+    for (const [glyph, name] of [
+      ["🎉", "killed"],
+      ["⏰", "timeout"],
+      ["🤔", "suspicious"],
+      ["🙁", "survived"]
+    ]) {
+      const match = new RegExp(`${glyph}\\s*(\\d+)`, "u").exec(line);
+      counts[name] = match === null ? 0 : Number.parseInt(match[1] ?? "0", 10);
+    }
+    const total = /(\d+)\s*\/\s*(\d+)/.exec(text);
+    if (total !== null) {
+      const mutantsGenerated = Number.parseInt(total[2] ?? "0", 10);
+      const mutantsKilled = (counts["killed"] ?? 0) + (counts["timeout"] ?? 0);
+      const mutantsSurvived = (counts["survived"] ?? 0) + (counts["suspicious"] ?? 0);
+      if (Number.isFinite(mutantsGenerated) && mutantsGenerated > 0) {
+        const parsed = { mutantsGenerated, mutantsKilled, mutantsSurvived };
+        return { score: computeMutationScore(parsed), counts: parsed };
+      }
+    }
+    return { score: null, counts: null };
+  }
+  if (tool === "mutant") {
+    const json = /(\{[\s\S]*\})\s*$/.exec(text.trim());
+    if (json !== null) {
+      try {
+        const parsed = JSON.parse(json[1] ?? "");
+        if (typeof parsed === "object" && parsed !== null) {
+          const summary = parsed.summary;
+          if (typeof summary === "object" && summary !== null) {
+            const num = (key) => {
+              const value = summary[key];
+              return typeof value === "number" && Number.isFinite(value) ? value : null;
+            };
+            const generated2 = num("generated");
+            const killed2 = num("killed");
+            const timeout = num("timeout");
+            if (generated2 !== null && killed2 !== null) {
+              const notCovered = num("not_covered") ?? 0;
+              const noTests = num("no_tests") ?? 0;
+              const mutantsKilled = killed2 + (timeout ?? 0);
+              const counts = {
+                mutantsGenerated: generated2,
+                mutantsKilled,
+                mutantsSurvived: Math.max(0, generated2 - mutantsKilled - notCovered - noTests)
+              };
+              return { score: computeMutationScore(counts), counts };
+            }
+          }
+        }
+      } catch {
+      }
+    }
+  }
+  if (tool === "gremlins") {
+    const killed2 = firstGroup(/killed:\s*(\d+)/i, text);
+    const lived = firstGroup(/lived:\s*(\d+)/i, text);
+    if (killed2 !== null && lived !== null) {
+      const counts = {
+        mutantsGenerated: killed2 + lived,
+        mutantsKilled: killed2,
+        mutantsSurvived: lived
+      };
+      const scoreLine = SCORE_LINE.exec(text);
+      const score2 = scoreLine === null ? computeMutationScore(counts) : Math.round(Number.parseFloat((scoreLine[1] ?? "0").replace(",", ".")));
+      return { score: Number.isFinite(score2) ? score2 : null, counts };
+    }
+    return { score: null, counts: null };
+  }
+  const scoreMatch = SCORE_LINE.exec(text);
+  const score = scoreMatch === null ? null : Math.round(Number.parseFloat((scoreMatch[1] ?? "0").replace(",", ".")));
+  const killed = firstGroup(KILLED_LINE, text) ?? firstGroup(KILLED_LINE_SHORT, text) ?? firstGroup(KILLED_AFTER, text) ?? null;
+  const survived = firstGroup(SURVIVED_LINE, text) ?? firstGroup(SURVIVED_AFTER, text);
+  const generated = firstGroup(GENERATED_LINE, text);
+  if (killed === null && score === null) return { score: null, counts: null };
+  if (killed !== null && (generated !== null || survived !== null)) {
+    const mutantsGenerated = Math.max(
+      killed + (survived ?? 0),
+      generated !== null && generated >= killed ? generated : killed + (survived ?? 0)
+    );
+    const counts = {
+      mutantsGenerated,
+      mutantsKilled: killed,
+      mutantsSurvived: mutantsGenerated - killed
+    };
+    return { score: score ?? computeMutationScore(counts), counts };
+  }
+  return { score, counts: null };
+}
+var SOURCE_PATTERN = /\.(?:ts|tsx|js|jsx|mjs|cjs|py|rb|go|rs|cs|java)$/i;
+function mutableFilesOf(changedPaths) {
+  return changedPaths.filter(
+    (path) => SOURCE_PATTERN.test(path) && !/(?:[._-](?:test|spec)|__tests__|\/tests?\/)/i.test(path) && !path.startsWith("node_modules/")
+  );
+}
+function detectStrengthCommand(project) {
+  const pkg = project.packageJson;
+  if (pkg !== null) {
+    let declared = {};
+    try {
+      const parsed = JSON.parse(pkg);
+      if (typeof parsed === "object" && parsed !== null) {
+        const dev = parsed.devDependencies;
+        const deps = parsed.dependencies;
+        if (typeof dev === "object" && dev !== null) declared = dev;
+        if (typeof deps === "object" && deps !== null)
+          declared = { ...declared, ...deps };
+      }
+    } catch {
+      declared = {};
+    }
+    if ("@stryker-mutator/core" in declared || "stryker" in declared) {
+      return {
+        tool: "stryker",
+        argv: ["npx", "stryker", "run"],
+        manifest: "package.json"
+      };
+    }
+    return null;
+  }
+  if (project.pyproject !== null || project.requirements !== null) {
+    const text = `${project.pyproject ?? ""}${project.requirements ?? ""}`;
+    if (/^mutmut\b|\bmutmut\s*[=~><=]/m.test(text)) {
+      return { tool: "mutmut", argv: ["mutmut", "run"], manifest: "pyproject or requirements" };
+    }
+    return null;
+  }
+  if (project.gemfile !== null) {
+    if (/^\s*gem\s+['"]mutant['"]/m.test(project.gemfile)) {
+      return {
+        tool: "mutant",
+        argv: ["bundle", "exec", "mutant", "run"],
+        manifest: "Gemfile"
+      };
+    }
+    return null;
+  }
+  if (project.goMod !== null) {
+    if (/go-gremlins|mfridman\/go-mutesting/.test(project.goMod)) {
+      return { tool: "gremlins", argv: ["gremlins", "launch"], manifest: "go.mod" };
+    }
+    return { tool: "go-mutesting", argv: ["go-mutesting"], manifest: "go.mod" };
+  }
+  if (project.cargoToml !== null) {
+    return { tool: "cargo-mutants", argv: ["cargo", "mutants"], manifest: "Cargo.toml" };
+  }
+  if (project.dotnet !== null) {
+    return { tool: "stryker-net", argv: ["dotnet", "stryker"], manifest: "csproj or sln" };
+  }
+  return null;
+}
+function strengthFileArgs(tool, files) {
+  if (files.length === 0) return null;
+  switch (tool) {
+    case "stryker":
+      return ["--mutate", files.join(",")];
+    case "mutmut":
+      return ["--paths-to-mutate", files.join(",")];
+    case "go-mutesting":
+      return [...files];
+    case "cargo-mutants":
+      return files.flatMap((file) => ["--file", file]);
+    default:
+      return null;
+  }
+}
+function mutationToolOfArgv(argv) {
+  const base = (argv[0] ?? "").replace(/^.*\//, "");
+  const second = (argv[1] ?? "").replace(/^.*\//, "");
+  if (base === "npx" || base === "pnpx" || base === "bunx" || base === "pnpm" || base === "yarn") {
+    if (second === "stryker") return "stryker";
+    if (second === "mutmut") return "mutmut";
+    return null;
+  }
+  if (base === "stryker") return "stryker";
+  if (base === "mutmut") return "mutmut";
+  if (base === "mutant") return "mutant";
+  if (base === "go-mutesting") return "go-mutesting";
+  if (base === "gremlins") return "gremlins";
+  if (base === "cargo" && second === "mutants") return "cargo-mutants";
+  if (base === "dotnet" && second === "stryker") return "stryker-net";
+  return null;
+}
+function strengthTrend(runs, limit = 8) {
+  const scores = runs.filter((record) => record.check === "strength" && record.strength?.score !== null).map((record) => record.strength?.score ?? null).filter((score) => score !== null).slice(-limit);
+  if (scores.length < 2) return "";
+  return scores.join(" → ");
+}
+
 // packages/core/src/util.ts
 function errorMessage(error) {
   if (error instanceof Error) return error.message;
@@ -378,7 +609,8 @@ function defaultConfig() {
       commands: {},
       maxAgeMinutes: 30,
       gateMode: "enforce",
-      runTimeoutMs: 3e5
+      runTimeoutMs: 3e5,
+      strength: { ...DEFAULT_STRENGTH_SETTINGS }
     },
     contract: {
       objective: "",
@@ -437,6 +669,10 @@ function parseConfig(input) {
   const asStrings = (candidate) => Array.isArray(candidate) && candidate.every((item) => typeof item === "string") ? [...candidate] : void 0;
   const asMode = (candidate) => candidate === "observe" || candidate === "warn" || candidate === "enforce" ? candidate : void 0;
   const asTier = (candidate) => GUARD_TIERS.find((tier) => tier === candidate);
+  const asBoolean = (candidate) => typeof candidate === "boolean" ? candidate : void 0;
+  const asThreshold = (candidate) => typeof candidate === "number" && Number.isInteger(candidate) && candidate >= 0 && candidate <= 100 ? candidate : void 0;
+  const asBudgetMs = (candidate) => typeof candidate === "number" && Number.isInteger(candidate) && candidate > 0 ? candidate : void 0;
+  const asStrengthScope = (candidate) => candidate === "diff" || candidate === "suite" ? candidate : void 0;
   const guard = section(input, "guard");
   value.guard.confirmTier = read2(guard, "guard", "confirmTier", asTier, value.guard.confirmTier);
   value.guard.protectedPaths = read2(
@@ -454,7 +690,7 @@ function parseConfig(input) {
     value.guard.protectedExceptions
   );
   const evidence = section(input, "evidence");
-  value.evidence.required = read2(
+  const requiredRaw = read2(
     evidence,
     "evidence",
     "required",
@@ -464,6 +700,21 @@ function parseConfig(input) {
     },
     value.evidence.required
   );
+  const strengthSection = section(evidence, "strength");
+  value.evidence.strength = {
+    enabled: read2(strengthSection, "evidence.strength", "enabled", asBoolean, DEFAULT_STRENGTH_SETTINGS.enabled),
+    threshold: read2(strengthSection, "evidence.strength", "threshold", asThreshold, DEFAULT_STRENGTH_SETTINGS.threshold),
+    budgetMs: read2(strengthSection, "evidence.strength", "budgetMs", asBudgetMs, DEFAULT_STRENGTH_SETTINGS.budgetMs),
+    scope: read2(strengthSection, "evidence.strength", "scope", asStrengthScope, DEFAULT_STRENGTH_SETTINGS.scope)
+  };
+  if (requiredRaw.includes("strength") && !value.evidence.strength.enabled) {
+    errors.push(
+      'evidence.required names "strength" but evidence.strength is not enabled; the strength check is skipped'
+    );
+    value.evidence.required = requiredRaw.filter((check) => check !== "strength");
+  } else {
+    value.evidence.required = requiredRaw;
+  }
   value.evidence.maxAgeMinutes = read2(
     evidence,
     "evidence",
@@ -602,6 +853,34 @@ function evaluateChecks(required, latest, currentFingerprint, nowMs, maxAgeMs) {
     }
     if (record.source !== "run") {
       return { check, verdict: "UNKNOWN", reason: "observed only; never a pass", record };
+    }
+    if (check === "strength") {
+      const strength = record.strength;
+      if (strength === void 0) {
+        return { check, verdict: "UNKNOWN", reason: "no mutation result recorded", record };
+      }
+      const tally = strength.counts === null ? "" : ` (${strength.counts.mutantsKilled}/${strength.counts.mutantsGenerated} mutants killed)`;
+      if (strength.status === "incomplete") {
+        return { check, verdict: "UNKNOWN", reason: `incomplete: ${strength.summary}`, record };
+      }
+      if (strength.status === "failed") {
+        return {
+          check,
+          verdict: "FAIL",
+          reason: `mutation score ${strength.score}%${tally} below threshold ${strength.threshold}%`,
+          record
+        };
+      }
+      if (currentFingerprint === null) {
+        return { check, verdict: "UNKNOWN", reason: "repository state unreadable", record };
+      }
+      if (record.fingerprint !== currentFingerprint) {
+        return { check, verdict: "STALE", reason: "files changed after the run", record };
+      }
+      if (nowMs - record.ranAt > maxAgeMs) {
+        return { check, verdict: "STALE", reason: "older than the configured age", record };
+      }
+      return { check, verdict: "PASS", reason: `mutation score ${strength.score}%${tally}`, record };
     }
     if (record.exitCode === null) {
       return { check, verdict: "UNKNOWN", reason: "exit code unavailable", record };
@@ -750,6 +1029,7 @@ function empty(kit, text, hint) {
 var PANE = "evidence-gate";
 var MAX_RECORDS = 50;
 var MAX_TIMEOUT_MS = 6e5;
+var CHECK_ORDER = ["build", "test", "strength", "lint", "typecheck", "security"];
 var IDLE = { overall: "UNKNOWN", checks: [], fingerprint: null };
 var status = atom({ plugin: "evidence-gate", key: "status" }, IDLE, {
   shape: "status-1"
@@ -810,7 +1090,9 @@ async function publish($, snap) {
       check: item.check,
       verdict: item.verdict,
       reason: item.reason,
-      ranAt: item.record?.ranAt ?? null
+      ranAt: item.record?.ranAt ?? null,
+      score: item.record?.strength?.score ?? null,
+      tool: item.record?.strength?.tool ?? null
     }))
   }));
 }
@@ -842,10 +1124,178 @@ async function runCheck($, config, check) {
     source: "run"
   };
 }
-function summaryOf(snap) {
+async function projectFilesOf($) {
+  return {
+    packageJson: await readOrNull($, "package.json"),
+    pyproject: await readOrNull($, "pyproject.toml"),
+    requirements: await readOrNull($, "requirements.txt"),
+    gemfile: await readOrNull($, "Gemfile"),
+    goMod: await readOrNull($, "go.mod"),
+    cargoToml: await readOrNull($, "Cargo.toml"),
+    dotnet: null
+  };
+}
+var bounded = (summary) => summary.slice(0, 300);
+async function runStrength($, config) {
+  const settings = config.evidence.strength;
+  const startedAt = await $.clock.now();
+  const run = runnerOf($);
+  let argv;
+  let tool;
+  let scopeNote = "";
+  const declared = config.evidence.commands.strength ?? [];
+  if (declared.length > 0) {
+    argv = declared[0] ?? [];
+    tool = mutationToolOfArgv(argv);
+  } else {
+    const detected = detectStrengthCommand(await projectFilesOf($));
+    if (detected === null) {
+      const endedAt2 = await $.clock.now();
+      return {
+        check: "strength",
+        argv: [],
+        exitCode: null,
+        fingerprint: await repoFingerprint($),
+        ranAt: endedAt2,
+        durationMs: endedAt2 - startedAt,
+        source: "run",
+        strength: {
+          tool: null,
+          status: "incomplete",
+          score: null,
+          counts: null,
+          scope: settings.scope,
+          threshold: settings.threshold,
+          budgetMs: settings.budgetMs,
+          durationMs: endedAt2 - startedAt,
+          summary: "no mutation tool detected for this stack; declare evidence.commands.strength"
+        }
+      };
+    }
+    tool = detected.tool;
+    argv = [...detected.argv];
+  }
+  if (settings.scope === "diff") {
+    const changes = await workingTreeChanges(run);
+    const mutable = mutableFilesOf((changes ?? []).map((change) => change.path));
+    const fileArgs = tool === null ? null : strengthFileArgs(tool, mutable);
+    if (mutable.length === 0) {
+      const endedAt2 = await $.clock.now();
+      return {
+        check: "strength",
+        argv,
+        exitCode: null,
+        fingerprint: await repoFingerprint($),
+        ranAt: endedAt2,
+        durationMs: endedAt2 - startedAt,
+        source: "run",
+        strength: {
+          tool,
+          status: "incomplete",
+          score: null,
+          counts: null,
+          scope: settings.scope,
+          threshold: settings.threshold,
+          budgetMs: settings.budgetMs,
+          durationMs: endedAt2 - startedAt,
+          summary: "diff scope: no changed source files to mutate"
+        }
+      };
+    }
+    if (fileArgs !== null) argv = [...argv, ...fileArgs];
+    else scopeNote = "diff scope: the tool has no file selection, full target set mutated";
+  }
+  const budgetMs = Math.min(settings.budgetMs, MAX_TIMEOUT_MS);
+  let exitCode;
+  let stdout;
+  try {
+    const result = await $.process.run(argv, { timeoutMs: budgetMs });
+    exitCode = result.exitCode;
+    stdout = result.stdout;
+  } catch {
+    const endedAt2 = await $.clock.now();
+    const durationMs2 = endedAt2 - startedAt;
+    return {
+      check: "strength",
+      argv,
+      exitCode: null,
+      fingerprint: await repoFingerprint($),
+      ranAt: endedAt2,
+      durationMs: durationMs2,
+      source: "run",
+      strength: {
+        tool,
+        status: "incomplete",
+        score: null,
+        counts: null,
+        scope: settings.scope,
+        threshold: settings.threshold,
+        budgetMs: settings.budgetMs,
+        durationMs: durationMs2,
+        summary: `budget of ${settings.budgetMs} ms exceeded`
+      }
+    };
+  }
+  const endedAt = await $.clock.now();
+  const durationMs = endedAt - startedAt;
+  const parsed = parseStrengthOutput(tool, stdout);
+  let strength;
+  if (durationMs > settings.budgetMs) {
+    strength = {
+      tool,
+      status: "incomplete",
+      score: null,
+      counts: null,
+      scope: settings.scope,
+      threshold: settings.threshold,
+      budgetMs: settings.budgetMs,
+      durationMs,
+      summary: `budget of ${settings.budgetMs} ms exceeded`
+    };
+  } else if (parsed.score === null) {
+    strength = {
+      tool,
+      status: "incomplete",
+      score: null,
+      counts: null,
+      scope: settings.scope,
+      threshold: settings.threshold,
+      budgetMs: settings.budgetMs,
+      durationMs,
+      summary: exitCode === null ? "mutation tool did not produce an exit code" : `mutation tool exited ${exitCode} without a parsable score`
+    };
+  } else {
+    const status2 = resolveStrengthStatus(parsed.score, settings.threshold);
+    const summary = status2 === "incomplete" ? "no measurable mutation score" : `mutation score ${parsed.score}% against threshold ${settings.threshold}%` + (parsed.counts === null ? "" : ` (${parsed.counts.mutantsKilled}/${parsed.counts.mutantsGenerated} mutants killed)`);
+    strength = {
+      tool,
+      status: status2,
+      score: parsed.score,
+      counts: parsed.counts,
+      scope: settings.scope,
+      threshold: settings.threshold,
+      budgetMs: settings.budgetMs,
+      durationMs,
+      summary: bounded(scopeNote === "" ? summary : `${summary}; ${scopeNote}`)
+    };
+  }
+  return {
+    check: "strength",
+    argv,
+    exitCode,
+    fingerprint: await repoFingerprint($),
+    ranAt: endedAt,
+    durationMs,
+    source: "run",
+    strength
+  };
+}
+function summaryOf(snap, records) {
   const lines = snap.statuses.map((item) => `${item.check}: ${item.verdict} (${item.reason})`);
+  const trend = strengthTrend(records);
+  const trendLine = trend === "" ? [] : [`strength trend: ${trend}`];
   const notice = snap.configured ? [] : ["No evidence commands are configured in .agentic-mods/config.json, so git gates only warn."];
-  return [`evidence: ${snap.overall}`, ...lines, ...notice].join("\n");
+  return [`evidence: ${snap.overall}`, ...lines, ...trendLine, ...notice].join("\n");
 }
 function register(on) {
   on("session.start", async ($, e, next) => {
@@ -866,23 +1316,24 @@ function register(on) {
       const requested = rest.filter(isCheckName);
       const before = await snapshotOf($);
       const targets = requested.length > 0 ? requested : before.config.evidence.required;
+      const ordered = CHECK_ORDER.filter((check) => targets.includes(check));
       let records = await storedRecords($);
-      for (const check of targets) {
-        const record = await runCheck($, before.config, check);
+      for (const check of ordered) {
+        const record = check === "strength" ? await runStrength($, before.config) : await runCheck($, before.config, check);
         records = appendCapped(records, record, MAX_RECORDS);
         await $.store.set("records", records);
       }
       const after = await snapshotOf($);
       await publish($, after);
-      return { text: summaryOf(after) };
+      return { text: summaryOf(after, records) };
     }
     if (subcommand === "status") {
       const snap = await snapshotOf($);
       await publish($, snap);
       await $.ui.open({ id: PANE, title: "Evidence" });
-      return { text: summaryOf(snap) };
+      return { text: summaryOf(snap, await storedRecords($)) };
     }
-    return { text: `Usage: /evidence [run [${CHECKS.join("|")}...] | clear]` };
+    return { text: `Usage: /evidence [run [${CHECKS.join("|")}]...] | clear]` };
   });
   on("tool.call", { tool: "Bash" }, async ($, e, next) => {
     const actions = analyzeCommand(e.command).gitActions;
@@ -908,7 +1359,8 @@ function register(on) {
       "evidence",
       current.checks.map((item) => {
         const look = verdictLook(item.verdict);
-        return { text: `${look.glyph} ${item.check}`, tone: look.tone };
+        const label = item.check === "strength" && item.score !== null && item.score !== void 0 ? `${item.check} ${item.score}%` : item.check;
+        return { text: `${look.glyph} ${label}`, tone: look.tone };
       })
     );
   });
@@ -926,7 +1378,7 @@ function register(on) {
     }), current.checks.map(
       (item) => card(kit, {
         key: item.check,
-        title: `${item.check}  ${item.verdict}`,
+        title: item.check === "strength" && item.score !== null && item.score !== void 0 ? `${item.check}  ${item.verdict}  ${item.score}%` : `${item.check}  ${item.verdict}`,
         look: verdictLook(item.verdict),
         lines: [item.reason]
       })
