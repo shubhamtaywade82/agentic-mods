@@ -1,0 +1,9 @@
+{
+  "name": "kit-bridge",
+  "version": "0.1.0",
+  "description": "Connects agentic-mods to the Agentic SDLC Kit: caches the task-scoped engineering context and exposes its policy verdict.",
+  "types": "./types/index.d.ts",
+  "author": {
+    "name": "shubhamtaywade82"
+  }
+}
