@@ -152,13 +152,16 @@ and their defaults used.
     "required": ["build", "test", "lint", "typecheck"],
     "commands": { "test": [["npm", "test"]], "typecheck": [["npx", "tsc", "--noEmit"]] },
     "maxAgeMinutes": 30,
-    "gateMode": "enforce"
+    "gateMode": "enforce",
+    "strength": { "required": false }
   },
   "contract": { "mode": "warn" },
   "architecture": { "mode": "warn", "layers": [] },
   "firewall": { "mode": "warn", "allowHosts": [], "allowProcesses": ["git"] }
 }
 ```
+
+With `evidence.strength.required` set to `true`, a git commit, push or pull request is gated on the latest `/evidence-strength` run: it must be PASS, measured on the repository state it is checked against, and no older than `maxAgeMinutes`. A run that is incomplete, stale, or from a changed tree is refused with its reason. The mutation threshold belongs to the kit (`verification.strength` in the project profile). `gateMode` applies as it does to the checks: `warn` shows the reason and never refuses.
 
 Commands are argv arrays and run without a shell. Other state files live under `.agentic-mods/`
 (see `docs/architecture.md`).

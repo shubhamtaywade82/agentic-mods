@@ -31,6 +31,8 @@ export type AgenticConfig = {
     maxAgeMinutes: number
     gateMode: Mode
     runTimeoutMs: number
+    /** When true, a git gate refuses unless the latest strength run is current and PASS (mods #8). */
+    strength: { required: boolean }
   }
   contract: {
     objective: string
@@ -72,6 +74,7 @@ export function defaultConfig(): AgenticConfig {
       maxAgeMinutes: 30,
       gateMode: 'enforce',
       runTimeoutMs: 300_000,
+      strength: { required: false },
     },
     contract: {
       objective: '',
@@ -203,6 +206,14 @@ export function parseConfig(input: unknown): ConfigParse {
     'runTimeoutMs',
     asPositive,
     value.evidence.runTimeoutMs,
+  )
+  const strength = section(evidence, 'strength')
+  value.evidence.strength.required = read(
+    strength,
+    'evidence.strength',
+    'required',
+    (candidate) => (typeof candidate === 'boolean' ? candidate : undefined),
+    value.evidence.strength.required,
   )
   const commands = section(evidence, 'commands')
   value.evidence.commands = parseCommands(commands, errors)
