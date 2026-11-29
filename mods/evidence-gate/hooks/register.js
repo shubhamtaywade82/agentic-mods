@@ -378,7 +378,8 @@ function defaultConfig() {
       commands: {},
       maxAgeMinutes: 30,
       gateMode: "enforce",
-      runTimeoutMs: 3e5
+      runTimeoutMs: 3e5,
+      strength: { required: false }
     },
     contract: {
       objective: "",
@@ -478,6 +479,14 @@ function parseConfig(input) {
     "runTimeoutMs",
     asPositive,
     value.evidence.runTimeoutMs
+  );
+  const strength2 = section(evidence, "strength");
+  value.evidence.strength.required = read2(
+    strength2,
+    "evidence.strength",
+    "required",
+    (candidate) => typeof candidate === "boolean" ? candidate : void 0,
+    value.evidence.strength.required
   );
   const commands = section(evidence, "commands");
   value.evidence.commands = parseCommands(commands, errors);
@@ -731,6 +740,24 @@ function parseStrengthVerdict(stdout) {
   }
   return unknown(`unrecognized strength status; not read as a result`);
 }
+function strengthGate(input) {
+  if (input.verdict === null) {
+    return { verdict: "UNKNOWN", reason: "no strength run recorded; run /evidence-strength" };
+  }
+  if (input.verdict.verdict !== "PASS") {
+    return { verdict: input.verdict.verdict, reason: input.verdict.reason };
+  }
+  if (input.currentFingerprint === null) {
+    return { verdict: "UNKNOWN", reason: "repository state unreadable, so the strength run cannot be matched to it" };
+  }
+  if (input.fingerprint !== input.currentFingerprint) {
+    return { verdict: "STALE", reason: "files changed after the strength run" };
+  }
+  if (input.ranAt === null || input.nowMs - input.ranAt > input.maxAgeMs) {
+    return { verdict: "STALE", reason: "the strength run is older than the configured age" };
+  }
+  return { verdict: "PASS", reason: input.verdict.reason };
+}
 
 // packages/core/src/ui.tsx
 var VERDICTS = {
@@ -838,6 +865,23 @@ function latestByCheck(records) {
   for (const record of records) latest.set(record.check, record);
   return latest;
 }
+function isStrengthRecord(value) {
+  if (typeof value !== "object" || value === null) return false;
+  const record = value;
+  return typeof record.verdict === "object" && record.verdict !== null && typeof record.ranAt === "number" && (record.fingerprint === null || typeof record.fingerprint === "string");
+}
+async function strengthNow($, config) {
+  const stored = await $.store.get("strengthRun");
+  const run = isStrengthRecord(stored) ? stored : null;
+  return strengthGate({
+    verdict: run?.verdict ?? null,
+    ranAt: run?.ranAt ?? null,
+    fingerprint: run?.fingerprint ?? null,
+    currentFingerprint: await repoFingerprint($),
+    nowMs: await $.clock.now(),
+    maxAgeMs: config.evidence.maxAgeMinutes * 6e4
+  });
+}
 async function snapshotOf($) {
   const config = (await loadConfig((path) => $.fs.read(path))).value;
   const fingerprint = await repoFingerprint($);
@@ -901,6 +945,8 @@ function summaryOf(snap) {
 async function runStrength($) {
   const config = (await loadConfig((path) => $.fs.read(path))).value;
   const timeoutMs = Math.min(config.evidence.runTimeoutMs, MAX_TIMEOUT_MS);
+  const ranAt = await $.clock.now();
+  const fingerprint = await repoFingerprint($);
   let result;
   try {
     const run = await $.process.run(["kit", "verify", "--strength", "--json"], { timeoutMs });
@@ -911,6 +957,7 @@ async function runStrength($) {
   } catch {
     result = { ...STRENGTH_IDLE, reason: "the strength run could not start; no verdict" };
   }
+  await $.store.set("strengthRun", { verdict: result, ranAt, fingerprint });
   await update($, strength, () => result);
   return result;
 }
@@ -965,11 +1012,23 @@ function register(on) {
     if (actions.length === 0) return next(e);
     const snap = await snapshotOf($);
     await publish($, snap);
+    const strengthCheck = snap.config.evidence.strength.required ? await strengthNow($, snap.config) : null;
     for (const action of actions) {
       const mode = snap.configured ? snap.config.evidence.gateMode : "warn";
       const decision = gateDecision(action, snap.statuses, mode);
       if (decision.decision === "block") return { deny: describeDecision(decision) };
       if (decision.decision === "warn") $.ui.toast(describeDecision(decision));
+      if (strengthCheck !== null && strengthCheck.verdict !== "PASS") {
+        const label = action === "pr-create" ? "pull request" : action;
+        const strengthDecision = violation(
+          mode,
+          "evidence-gate",
+          `${label} needs a current test strength run: ${strengthCheck.verdict} (${strengthCheck.reason})`,
+          "Run /evidence-strength to measure it, then retry."
+        );
+        if (strengthDecision.decision === "block") return { deny: describeDecision(strengthDecision) };
+        if (strengthDecision.decision === "warn") $.ui.toast(describeDecision(strengthDecision));
+      }
     }
     return next(e);
   }).catch(

@@ -113,7 +113,8 @@ function defaultConfig() {
       commands: {},
       maxAgeMinutes: 30,
       gateMode: "enforce",
-      runTimeoutMs: 3e5
+      runTimeoutMs: 3e5,
+      strength: { required: false }
     },
     contract: {
       objective: "",
@@ -213,6 +214,14 @@ function parseConfig(input) {
     "runTimeoutMs",
     asPositive,
     value.evidence.runTimeoutMs
+  );
+  const strength = section(evidence, "strength");
+  value.evidence.strength.required = read2(
+    strength,
+    "evidence.strength",
+    "required",
+    (candidate) => typeof candidate === "boolean" ? candidate : void 0,
+    value.evidence.strength.required
   );
   const commands = section(evidence, "commands");
   value.evidence.commands = parseCommands(commands, errors);
