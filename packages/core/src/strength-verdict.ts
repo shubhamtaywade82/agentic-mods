@@ -60,3 +60,40 @@ export function parseStrengthVerdict(stdout: string): StrengthVerdict {
   }
   return unknown(`unrecognized strength status; not read as a result`)
 }
+
+/** What a git gate knows about the latest strength run. */
+export type StrengthGateInput = {
+  /** The stored verdict, or null when no strength run has been recorded. */
+  verdict: StrengthVerdict | null
+  /** When the run started, and the repository fingerprint taken before it started. */
+  ranAt: number | null
+  fingerprint: string | null
+  /** The repository now. Null when git cannot answer. */
+  currentFingerprint: string | null
+  nowMs: number
+  maxAgeMs: number
+}
+
+/**
+ * Whether the latest strength run still counts for a git gate. Only a PASS on the repository state
+ * it was measured on, inside the configured age, counts. Everything else is refused, with the
+ * reason. The fingerprint is taken before the run starts, so a change during the run is stale.
+ */
+export function strengthGate(input: StrengthGateInput): { verdict: Verdict; reason: string } {
+  if (input.verdict === null) {
+    return { verdict: 'UNKNOWN', reason: 'no strength run recorded; run /evidence-strength' }
+  }
+  if (input.verdict.verdict !== 'PASS') {
+    return { verdict: input.verdict.verdict, reason: input.verdict.reason }
+  }
+  if (input.currentFingerprint === null) {
+    return { verdict: 'UNKNOWN', reason: 'repository state unreadable, so the strength run cannot be matched to it' }
+  }
+  if (input.fingerprint !== input.currentFingerprint) {
+    return { verdict: 'STALE', reason: 'files changed after the strength run' }
+  }
+  if (input.ranAt === null || input.nowMs - input.ranAt > input.maxAgeMs) {
+    return { verdict: 'STALE', reason: 'the strength run is older than the configured age' }
+  }
+  return { verdict: 'PASS', reason: input.verdict.reason }
+}
