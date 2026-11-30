@@ -32,9 +32,10 @@ export type AgenticConfig = {
     maxAgeMinutes: number
     gateMode: Mode
     runTimeoutMs: number
-    /** Opt-in mutation-score evidence. Disabled until configured: a disabled section
-     * leaves the chain exactly as it was. */
-    strength: StrengthSettings
+    /** Opt-in mutation-score evidence (mods #8). Disabled until configured: a disabled
+     * section leaves the chain exactly as it was. `required: true` additionally makes a git
+     * gate refuse unless the latest strength run is current and PASS. */
+    strength: StrengthSettings & { required: boolean }
   }
   contract: {
     objective: string
@@ -76,7 +77,7 @@ export function defaultConfig(): AgenticConfig {
       maxAgeMinutes: 30,
       gateMode: 'enforce',
       runTimeoutMs: 300_000,
-      strength: { ...DEFAULT_STRENGTH_SETTINGS },
+      strength: { ...DEFAULT_STRENGTH_SETTINGS, required: false },
     },
     contract: {
       objective: '',
@@ -213,6 +214,15 @@ export function parseConfig(input: unknown): ConfigParse {
     threshold: read(strengthSection, 'evidence.strength', 'threshold', asThreshold, DEFAULT_STRENGTH_SETTINGS.threshold),
     budgetMs: read(strengthSection, 'evidence.strength', 'budgetMs', asBudgetMs, DEFAULT_STRENGTH_SETTINGS.budgetMs),
     scope: read(strengthSection, 'evidence.strength', 'scope', asStrengthScope, DEFAULT_STRENGTH_SETTINGS.scope),
+    // The git-gate flag (mods #8, PR #15): the gate refuses unless the latest run is current
+    // and PASS. Independent of the chain check, which is governed by `evidence.required`.
+    required: read(
+      strengthSection,
+      'evidence.strength',
+      'required',
+      (candidate) => (typeof candidate === 'boolean' ? candidate : undefined),
+      false,
+    ),
   }
   // A required strength check with the section disabled would block every git gate on a
   // check that can never pass. That is a config mistake, so it is reported and the check
@@ -239,6 +249,14 @@ export function parseConfig(input: unknown): ConfigParse {
     'runTimeoutMs',
     asPositive,
     value.evidence.runTimeoutMs,
+  )
+  const strength = section(evidence, 'strength')
+  value.evidence.strength.required = read(
+    strength,
+    'evidence.strength',
+    'required',
+    (candidate) => (typeof candidate === 'boolean' ? candidate : undefined),
+    value.evidence.strength.required,
   )
   const commands = section(evidence, 'commands')
   value.evidence.commands = parseCommands(commands, errors)
