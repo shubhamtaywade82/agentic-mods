@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Claude Code function-hook mods for engineering workflows: safety, visibility, verification and governance.",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "type": "module",
   "packageManager": "pnpm@12.23.0",
   "engines": {
