@@ -2,6 +2,8 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
 import {
+  parseStrengthVerdict,
+  strengthGate,
   type AgenticConfig,
   analyzeCommand,
   appendCapped,
@@ -19,6 +21,7 @@ import {
   loadConfig,
   overallVerdict,
   type Verdict,
+  violation,
   workingTreeChanges,
   registerCommand,
   detectStrengthCommand,
@@ -31,7 +34,7 @@ import {
   strengthTrend,
   type StrengthRun,
 } from '@agentic-mods/core'
-import type { EvidenceStatus } from '../types'
+import type { EvidenceStatus, StrengthVerdict } from '../types'
 import { band, card, chip, empty, header, verdictLook } from '../../../packages/core/src/ui'
 
 const PANE = 'evidence-gate'
@@ -41,6 +44,16 @@ const MAX_TIMEOUT_MS = 600_000
 const CHECK_ORDER: readonly CheckName[] = ['build', 'test', 'strength', 'lint', 'typecheck', 'security']
 
 const IDLE: EvidenceStatus = { overall: 'UNKNOWN', checks: [], fingerprint: null }
+const STRENGTH_IDLE: StrengthVerdict = {
+  verdict: 'UNKNOWN',
+  score: null,
+  threshold: null,
+  tool: null,
+  reason: 'no strength run recorded; run /evidence-strength',
+}
+const strength = atom({ plugin: 'evidence-gate', key: 'strength' } as const, STRENGTH_IDLE, {
+  shape: 'strength-1',
+})
 const status = atom({ plugin: 'evidence-gate', key: 'status' } as const, IDLE, {
   shape: 'status-1',
 })
@@ -90,6 +103,34 @@ function latestByCheck(records: readonly CheckRecord[]): Map<CheckName, CheckRec
   const latest = new Map<CheckName, CheckRecord>()
   for (const record of records) latest.set(record.check, record)
   return latest
+}
+
+/** A strength run as stored: its verdict, when it started, and the repository state it measured. */
+type StrengthRecord = { verdict: StrengthVerdict; ranAt: number; fingerprint: string | null }
+
+function isStrengthRecord(value: unknown): value is StrengthRecord {
+  if (typeof value !== 'object' || value === null) return false
+  const record = value as Partial<StrengthRecord>
+  return (
+    typeof record.verdict === 'object' &&
+    record.verdict !== null &&
+    typeof record.ranAt === 'number' &&
+    (record.fingerprint === null || typeof record.fingerprint === 'string')
+  )
+}
+
+/** Whether the latest strength run can pass a git gate now. Anything unproven is refused. */
+async function strengthNow($: EngineInterface, config: AgenticConfig) {
+  const stored: unknown = await $.store.get('strengthRun')
+  const run = isStrengthRecord(stored) ? stored : null
+  return strengthGate({
+    verdict: run?.verdict ?? null,
+    ranAt: run?.ranAt ?? null,
+    fingerprint: run?.fingerprint ?? null,
+    currentFingerprint: await repoFingerprint($),
+    nowMs: await $.clock.now(),
+    maxAgeMs: config.evidence.maxAgeMinutes * 60_000,
+  })
 }
 
 async function snapshotOf($: EngineInterface): Promise<Snapshot> {
@@ -179,7 +220,7 @@ const bounded = (summary: string) => summary.slice(0, 300)
  * A run that exceeds its budget, that cannot launch, or whose output cannot be parsed is
  * `incomplete`: recorded, never skipped, and never a fabricated score.
  */
-async function runStrength(
+async function runStrengthCheck(
   $: EngineInterface,
   config: AgenticConfig,
 ): Promise<CheckRecord> {
@@ -366,13 +407,47 @@ function summaryOf(snap: Snapshot, records: readonly CheckRecord[]): string {
   return [`evidence: ${snap.overall}`, ...lines, ...trendLine, ...notice].join('\n')
 }
 
+// Runs `kit verify --strength --json` and records the test-strength verdict. The kit runs the
+// mutation tool inside its own budget; this mod only reads what the kit reports. A run that cannot
+// be read is UNKNOWN, never a pass.
+async function runKitStrength($: EngineInterface): Promise<StrengthVerdict> {
+  const config = (await loadConfig((path) => $.fs.read(path))).value
+  const timeoutMs = Math.min(config.evidence.runTimeoutMs, MAX_TIMEOUT_MS)
+  // Taken before the mutation run starts: the verdict describes the tree as it was then.
+  const ranAt = await $.clock.now()
+  const fingerprint = await repoFingerprint($)
+  let result: StrengthVerdict
+  try {
+    const run = await $.process.run(['kit', 'verify', '--strength', '--json'], { timeoutMs })
+    result = parseStrengthVerdict(run.stdout ?? '')
+    if ((run.exitCode ?? 1) === 127) {
+      result = { ...STRENGTH_IDLE, reason: 'the Agentic SDLC Kit is not installed; install it to measure test strength' }
+    }
+  } catch {
+    result = { ...STRENGTH_IDLE, reason: 'the strength run could not start; no verdict' }
+  }
+  await $.store.set('strengthRun', { verdict: result, ranAt, fingerprint })
+  await update($, strength, () => result)
+  return result
+}
+
 export function register(on: On): void {
   on('session.start', async ($, e, next) => {
     await registerCommand($, {
       name: 'evidence',
       description: 'Show or run the verification checks: /evidence [run [check...] | clear]',
     })
+    await registerCommand($, {
+      name: 'evidence-strength',
+      description: 'Run the kit mutation-score strength check and show the verdict (informational)',
+    })
     return next(e)
+  })
+
+  on('command.run', { command: 'evidence-strength' }, async ($) => {
+    const verdict = await runKitStrength($)
+    const score = verdict.score === null ? 'no score' : `${verdict.score}%`
+    return { text: `test strength: ${verdict.verdict} (${score}). ${verdict.reason}` }
   })
 
   on('command.run', { command: 'evidence' }, async ($, e) => {
@@ -397,7 +472,9 @@ export function register(on: On): void {
       let records = await storedRecords($)
       for (const check of ordered) {
         const record =
-          check === 'strength' ? await runStrength($, before.config) : await runCheck($, before.config, check)
+          check === 'strength'
+            ? await runStrengthCheck($, before.config)
+            : await runCheck($, before.config, check)
         records = appendCapped(records, record, MAX_RECORDS)
         await $.store.set('records', records)
       }
@@ -422,12 +499,27 @@ export function register(on: On): void {
     if (actions.length === 0) return next(e)
     const snap = await snapshotOf($)
     await publish($, snap)
+    // Read once per call: the strength verdict does not depend on which git action is asked for.
+    const strengthCheck = snap.config.evidence.strength.required
+      ? await strengthNow($, snap.config)
+      : null
     for (const action of actions) {
       // Without configured commands no check can ever pass, so enforcing would refuse every commit.
       const mode = snap.configured ? snap.config.evidence.gateMode : 'warn'
       const decision = gateDecision(action, snap.statuses, mode)
       if (decision.decision === 'block') return { deny: describeDecision(decision) }
       if (decision.decision === 'warn') $.ui.toast(describeDecision(decision))
+      if (strengthCheck !== null && strengthCheck.verdict !== 'PASS') {
+        const label = action === 'pr-create' ? 'pull request' : action
+        const strengthDecision = violation(
+          mode,
+          'evidence-gate',
+          `${label} needs a current test strength run: ${strengthCheck.verdict} (${strengthCheck.reason})`,
+          'Run /evidence-strength to measure it, then retry.',
+        )
+        if (strengthDecision.decision === 'block') return { deny: describeDecision(strengthDecision) }
+        if (strengthDecision.decision === 'warn') $.ui.toast(describeDecision(strengthDecision))
+      }
     }
     return next(e)
   }).catch((_$, e, next) =>
