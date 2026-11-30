@@ -11,6 +11,7 @@ import type { EvidenceStatus } from '../../evidence-gate/types'
 import type { ContractStatus } from '../../change-contract/types'
 import type { ReviewGate } from '../../review-tracker/types'
 import type { ArchitectureStatus } from '../../architecture-guard/types'
+import type { KitBridgeState } from '../../kit-bridge/types'
 import { card, chip, header, verdictLook } from '../../../packages/core/src/ui'
 
 const PANE = 'pr-readiness'
@@ -30,6 +31,16 @@ const ARCH_IDLE: ArchitectureStatus = {
   baseline: 0,
 }
 
+const KIT_IDLE: KitBridgeState = {
+  status: 'idle',
+  fetchedAt: null,
+  reason: null,
+  required: false,
+  verdict: { verdict: 'unavailable', reason: 'no kit context has been fetched yet' },
+  context: null,
+  changedFiles: [],
+}
+
 // Read-only views of the states other mods publish.
 const evidence = atom({ plugin: 'evidence-gate', key: 'status' } as const, EVIDENCE_IDLE, {
   shape: 'status-1',
@@ -43,15 +54,27 @@ const review = atom({ plugin: 'review-tracker', key: 'gate' } as const, REVIEW_I
 const architecture = atom({ plugin: 'architecture-guard', key: 'status' } as const, ARCH_IDLE, {
   shape: 'status-1',
 })
+const kit = atom({ plugin: 'kit-bridge', key: 'context' } as const, KIT_IDLE, {
+  shape: 'kit-context-1',
+})
 
 async function inputOf($: EngineInterface): Promise<ReadinessInput> {
-  const [ev, ct, rv, ar] = await Promise.all([
+  const [ev, ct, rv, ar, kt] = await Promise.all([
     read($, evidence),
     read($, contract),
     read($, review),
     read($, architecture),
+    read($, kit),
   ])
-  return { contract: ct, evidence: ev, review: rv, architecture: ar }
+  // kit-bridge publishes its state once it has run. A project that does not require a
+  // constitution adds no readiness item (the readiness check ignores a non-required kit input).
+  return {
+    contract: ct,
+    evidence: ev,
+    review: rv,
+    architecture: ar,
+    kit: { required: kt.required, verdict: kt.verdict.verdict, reason: kt.verdict.reason },
+  }
 }
 
 export function register(on: On): void {
