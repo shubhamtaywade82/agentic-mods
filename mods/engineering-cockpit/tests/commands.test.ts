@@ -42,3 +42,9 @@ test('engineering-cockpit lets a harmless Bash call through', async ($, on) => {
   )
   expect(outcome).toBe('allowed')
 })
+
+test('/agentic lists the code-graph row, unknown until RFE has a snapshot', async ($, on) => {
+  stubEngine(on)
+  const answer = await $.command.run(commandInput('agentic'))
+  expect(answer.text).toMatch(/CODE GRAPH\s+UNKNOWN/)
+})

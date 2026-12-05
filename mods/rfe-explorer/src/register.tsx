@@ -1,0 +1,317 @@
+// The RFE explorer pane. Shows the Rails Flow Explorer impact snapshot that the Agentic SDLC Kit
+// saves under .ai-kit/runs when a feature is verified, and whether it still describes this
+// checkout. It only reads files and `git rev-parse`: no model call, no MCP client, and no graph
+// is ever sent into the conversation. It opens itself once per snapshot (never taking focus) and
+// once when an rfe_* tool is used, so a pane the person closed stays closed until the next run.
+
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, On } from 'claude-code'
+import {
+  RFE_RUNS_DIR,
+  RFE_SNAPSHOT_FILE,
+  editedAfterSnapshot,
+  isRfeToolCall,
+  newestSnapshot,
+  parseImpactSnapshot,
+  parseRfeMode,
+  profileEnablesRfe,
+  registerCommand,
+  snapshotFreshness,
+  type ImpactSnapshot,
+  type RfeMode,
+} from '@agentic-mods/core'
+import { chip, empty, header, mark, verdictLook, type Kit } from '../../../packages/core/src/ui'
+import type { RfeExplorerState } from '../types'
+
+const PANE = 'rfe-explorer'
+const GIT_TIMEOUT_MS = 10_000
+const MAX_RUNS_READ = 20
+const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+
+const IDLE: RfeExplorerState = {
+  status: 'idle',
+  runId: null,
+  impact: null,
+  freshness: null,
+  reason: null,
+  loadedAt: null,
+}
+
+const view = atom({ plugin: 'rfe-explorer', key: 'view' } as const, IDLE, { shape: 'rfe-view-1' })
+
+async function currentMode($: EngineInterface): Promise<RfeMode> {
+  return parseRfeMode(String((await $.store.get('mode')) ?? '')) ?? 'auto'
+}
+
+let inFlight: Promise<RfeExplorerState> | null = null
+let openedFor = ''
+let openedByTool = false
+
+async function readText($: EngineInterface, path: string): Promise<string | null> {
+  try {
+    return await $.fs.read(path)
+  } catch {
+    return null
+  }
+}
+
+async function runNames($: EngineInterface): Promise<string[]> {
+  try {
+    const entries = await $.fs.list(RFE_RUNS_DIR)
+    return entries
+      .filter((entry) => entry.kind === 'dir' && RUN_ID.test(entry.name))
+      .sort((a, b) => b.mtimeMs - a.mtimeMs)
+      .slice(0, MAX_RUNS_READ)
+      .map((entry) => entry.name)
+  } catch {
+    return []
+  }
+}
+
+type Run = { runId: string; snapshot: ImpactSnapshot }
+
+async function loadRuns($: EngineInterface): Promise<{ runs: Run[]; refused: string[] }> {
+  const runs: Run[] = []
+  const refused: string[] = []
+  for (const runId of await runNames($)) {
+    const body = await readText($, `${RFE_RUNS_DIR}/${runId}/${RFE_SNAPSHOT_FILE}`)
+    if (body === null) continue
+    const parsed = parseImpactSnapshot(body)
+    if (parsed.ok) runs.push({ runId, snapshot: parsed.value })
+    else refused.push(`${runId}: ${parsed.error}`)
+  }
+  return { runs, refused }
+}
+
+async function headCommit($: EngineInterface): Promise<string | null> {
+  const res = await $.process.run(['git', 'rev-parse', 'HEAD'], { timeoutMs: GIT_TIMEOUT_MS })
+  const out = (res.stdout ?? '').trim()
+  return res.exitCode === 0 && /^[0-9a-f]{7,64}$/.test(out) ? out : null
+}
+
+async function modifiedTimes(
+  $: EngineInterface,
+  files: readonly string[],
+): Promise<Record<string, number>> {
+  const times: Record<string, number> = {}
+  for (const file of files) {
+    try {
+      times[file] = (await $.fs.stat(file)).mtimeMs
+    } catch {
+      // A deleted file has no time to compare; the commit check still covers it.
+    }
+  }
+  return times
+}
+
+async function buildView($: EngineInterface): Promise<RfeExplorerState> {
+  const loadedAt = new Date(await $.clock.now()).toISOString()
+  const profile = await readText($, '.ai-kit/project.yml')
+  if (profile === null || !profileEnablesRfe(profile))
+    return { ...IDLE, status: 'disabled', loadedAt }
+  const { runs, refused } = await loadRuns($)
+  const newest = newestSnapshot(runs)
+  if (newest === null) {
+    const reason = refused.length > 0 ? refused.join('; ') : null
+    return { ...IDLE, status: reason === null ? 'empty' : 'unavailable', reason, loadedAt }
+  }
+  const times = await modifiedTimes($, newest.snapshot.changedFiles)
+  const freshness = snapshotFreshness(newest.snapshot, {
+    commit: await headCommit($),
+    editedSince: editedAfterSnapshot(newest.snapshot, times),
+  })
+  return {
+    status: 'ready',
+    runId: newest.runId,
+    impact: newest.snapshot,
+    freshness,
+    reason: null,
+    loadedAt,
+  }
+}
+
+async function refresh($: EngineInterface): Promise<RfeExplorerState> {
+  if (inFlight !== null) return inFlight
+  inFlight = (async () => {
+    try {
+      const next = await buildView($)
+      await update($, view, () => next)
+      return next
+    } catch (cause) {
+      const failed: RfeExplorerState = {
+        ...IDLE,
+        status: 'unavailable',
+        reason: cause instanceof Error ? cause.message : String(cause),
+      }
+      await update($, view, () => failed)
+      return failed
+    } finally {
+      inFlight = null
+    }
+  })()
+  return inFlight
+}
+
+async function openPane($: EngineInterface): Promise<void> {
+  const opened = await $.ui.open({ id: PANE, title: 'RFE impact' })
+  if (!opened.isPlaced) $.ui.toast('RFE impact is ready: run /rfe to open it.')
+}
+
+function summaryLine(state: RfeExplorerState): string {
+  if (state.status === 'disabled') {
+    return 'RFE is not enabled: set codeIntelligence.provider in .ai-kit/project.yml.'
+  }
+  if (state.status === 'empty') return 'No impact snapshot yet: run `kit feature <ID> verify`.'
+  if (state.impact === null || state.freshness === null) {
+    return `RFE impact unavailable: ${state.reason ?? 'unknown reason'}`
+  }
+  const i = state.impact
+  const callers = i.invocationCallers.direct.length + i.invocationCallers.transitive.length
+  return `${state.runId}: ${i.matchedSymbols.length} symbol(s), ${callers} caller(s), ${i.relatedTests.length} test(s); ${state.freshness.state} (${state.freshness.reason})`
+}
+
+function freshnessChip(kit: Kit, state: RfeExplorerState) {
+  const word = state.freshness?.state ?? 'unknown'
+  const verdict = word === 'current' ? 'PASS' : word === 'unknown' ? 'UNKNOWN' : 'STALE'
+  return chip(kit, word, verdictLook(verdict))
+}
+
+function section(kit: Kit, title: string, rows: readonly string[]) {
+  const { Box, Text } = kit
+  if (rows.length === 0) return null
+  return (
+    <Box flexDirection="column" marginTop={1}>
+      <Text weight="bold">
+        {title} ({rows.length})
+      </Text>
+      {rows.map((row) => (
+        <Text dimColor wrap="truncate-end">
+          {row}
+        </Text>
+      ))}
+    </Box>
+  )
+}
+
+function symbolRow(s: { label: string; kind: string; file?: string }): string {
+  return `${s.label}  ${s.file ?? s.kind}`
+}
+
+function renderImpact(kit: Kit, state: RfeExplorerState, impact: ImpactSnapshot) {
+  const { Box, Text } = kit
+  const { direct, transitive } = impact.invocationCallers
+  const callerRow = (c: { label: string; confidence: string }) => `${c.label}  [${c.confidence}]`
+  const dataRow = (d: { label: string; relation: string; confidence: string }) =>
+    `${d.label}  ${d.relation} [${d.confidence}]`
+  return (
+    <Box flexDirection="column">
+      {header(kit, {
+        title: 'RFE impact',
+        meta: `${state.runId ?? ''} · ${impact.provenance.revision}`,
+        badge: freshnessChip(kit, state),
+      })}
+      <Text dimColor wrap="truncate-end">
+        {state.freshness?.reason ?? ''}
+      </Text>
+      {section(kit, 'Changed files', impact.changedFiles)}
+      {section(kit, 'Affected symbols', impact.matchedSymbols.map(symbolRow))}
+      {section(kit, 'Direct callers', direct.map(callerRow))}
+      {section(kit, 'Transitive callers', transitive.map(callerRow))}
+      {section(kit, 'Data dependencies', impact.dataDependencies.map(dataRow))}
+      {section(kit, 'Related tests', impact.relatedTests.map(symbolRow))}
+      {section(kit, 'Unverified risks', impact.unverifiedRisks)}
+      {impact.omitted > 0 ? <Text dimColor>+{impact.omitted} more row(s) not shown</Text> : null}
+      <Box marginTop={1}>
+        <Text dimColor wrap="wrap">
+          Static analysis: [inferred] links are not runtime facts. Read the source before relying on
+          one.
+        </Text>
+      </Box>
+    </Box>
+  )
+}
+
+const IDLE_TEXT = ['Looking for an impact snapshot.', '/rfe'] as const
+
+const EMPTY_TEXT: Record<string, readonly [string, string]> = {
+  disabled: [
+    'RFE is not enabled for this project.',
+    'add codeIntelligence: provider: rails-flow-explorer to .ai-kit/project.yml',
+  ],
+  empty: ['No impact snapshot has been saved yet.', 'kit feature <ID> verify'],
+}
+
+function renderEmpty(kit: Kit, state: RfeExplorerState) {
+  const { Box } = kit
+  const [text, hint] =
+    state.status === 'unavailable'
+      ? [`No readable snapshot: ${state.reason ?? 'unknown reason'}`, '/rfe to retry']
+      : (EMPTY_TEXT[state.status] ?? IDLE_TEXT)
+  return (
+    <Box flexDirection="column">
+      {header(kit, { title: 'RFE impact', badge: chip(kit, state.status, verdictLook('UNKNOWN')) })}
+      {empty(kit, text, hint)}
+      {state.status === 'unavailable'
+        ? mark(kit, 'a snapshot is never shown unparsed', verdictLook('WARN'))
+        : null}
+    </Box>
+  )
+}
+
+export function register(on: On): void {
+  on('session.start', async ($, e, next) => {
+    await registerCommand($, {
+      name: 'rfe',
+      description: 'Refresh and open the Rails Flow Explorer impact pane',
+    })
+    await refresh($)
+    return next(e)
+  })
+
+  // The kit saves a snapshot at verify time, so a new turn is when a new one can appear. The read
+  // is a few small files and runs in the background: it never delays the turn.
+  on('turn.start', async ($, e, next) => {
+    const mode = await currentMode($)
+    if (mode === 'off') return next(e)
+    void refresh($)
+      .then(async (state) => {
+        const key = `${state.runId}@${state.impact?.provenance.generatedAt}`
+        if (mode !== 'auto' || state.status !== 'ready' || key === openedFor) return
+        openedFor = key
+        await openPane($)
+      })
+      .catch(() => undefined)
+    return next(e)
+  })
+
+  on('tool.call', async ($, e, next) => {
+    const result = await next(e)
+    if (isRfeToolCall(e.tool) && !openedByTool && (await currentMode($)) === 'auto') {
+      openedByTool = true
+      await refresh($)
+      await openPane($)
+    }
+    return result
+  })
+
+  on('command.run', { command: 'rfe' }, async ($, e) => {
+    const args = e.args.trim()
+    if (args !== '') {
+      const mode = parseRfeMode(args)
+      if (mode === null) return { text: 'Usage: /rfe [auto|manual|off]' }
+      await $.store.set('mode', mode)
+      return { text: `RFE pane mode: ${mode}` }
+    }
+    const state = await refresh($)
+    await $.ui.open({ id: PANE, title: 'RFE impact' })
+    return { text: summaryLine(state) }
+  })
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const kit = $.ui.resolve(e)
+    const state = await read($, view)
+    return state.status === 'ready' && state.impact !== null
+      ? renderImpact(kit, state, state.impact)
+      : renderEmpty(kit, state)
+  })
+}

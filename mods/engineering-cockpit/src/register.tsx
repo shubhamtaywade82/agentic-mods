@@ -16,6 +16,7 @@ import type { ArchitectureStatus } from '../../architecture-guard/types'
 import type { MigrationStatus } from '../../migration-sentinel/types'
 import type { RadarStatus } from '../../dependency-radar/types'
 import type { BudgetStatus } from '../../performance-budget/types'
+import type { RfeExplorerState } from '../../rfe-explorer/types'
 import type { CockpitRow } from '../types'
 import { chip, header, meter, verdictLook } from '../../../packages/core/src/ui'
 
@@ -70,6 +71,35 @@ const budget = atom({ plugin: 'performance-budget', key: 'status' } as const, BU
   shape: 'status-1',
 })
 
+const RFE_IDLE: RfeExplorerState = {
+  status: 'idle',
+  runId: null,
+  impact: null,
+  freshness: null,
+  reason: null,
+  loadedAt: null,
+}
+const codeGraph = atom({ plugin: 'rfe-explorer', key: 'view' } as const, RFE_IDLE, {
+  shape: 'rfe-view-1',
+})
+
+function codeGraphRow(rfe: RfeExplorerState): CockpitRow {
+  if (rfe.status !== 'ready' || rfe.impact === null || rfe.freshness === null) {
+    return {
+      label: 'CODE GRAPH',
+      verdict: 'UNKNOWN',
+      detail: rfe.reason ?? 'no impact snapshot (/rfe)',
+    }
+  }
+  const { matchedSymbols, invocationCallers } = rfe.impact
+  const callers = invocationCallers.direct.length + invocationCallers.transitive.length
+  return {
+    label: 'CODE GRAPH',
+    verdict: rfe.freshness.state === 'current' ? 'PASS' : 'STALE',
+    detail: `${rfe.freshness.state} · ${matchedSymbols.length} symbol(s) · ${callers} caller(s) (/rfe)`,
+  }
+}
+
 async function readinessInput($: EngineInterface): Promise<ReadinessInput> {
   const [ev, ct, rv, ar] = await Promise.all([
     read($, evidence),
@@ -81,7 +111,7 @@ async function readinessInput($: EngineInterface): Promise<ReadinessInput> {
 }
 
 async function rowsOf($: EngineInterface): Promise<CockpitRow[]> {
-  const [ct, im, ev, rv, ar, mg, rd, bd] = await Promise.all([
+  const [ct, im, ev, rv, ar, mg, rd, bd, rfe] = await Promise.all([
     read($, contract),
     read($, impact),
     read($, evidence),
@@ -90,6 +120,7 @@ async function rowsOf($: EngineInterface): Promise<CockpitRow[]> {
     read($, migration),
     read($, radar),
     read($, budget),
+    read($, codeGraph),
   ])
   const impactVerdict: Verdict = im.full || im.untested.length > 0 ? 'UNKNOWN' : 'PASS'
   const readiness = assessReadiness(await readinessInput($))
@@ -123,6 +154,7 @@ async function rowsOf($: EngineInterface): Promise<CockpitRow[]> {
     },
     { label: 'DEPENDENCIES', verdict: rd.verdict, detail: rd.changes[0] ?? rd.scan },
     { label: 'PERFORMANCE', verdict: bd.verdict, detail: bd.rows[0] ?? 'no measurement checked' },
+    codeGraphRow(rfe),
     {
       label: 'RELEASE',
       verdict:
