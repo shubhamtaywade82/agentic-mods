@@ -1,0 +1,49 @@
+# Vendored Kit plugin provenance check (plan section E2 / P7-1, ticket MOD-002).
+#
+# The four plugins under plugins/ are vendored artifacts of the Agentic SDLC Kit, pinned
+# to the exact commit in plugins/PROVENANCE.json. This workflow verifies they still match
+# the pinned source: file structure (exclusions honoured), JSON semantics, and normalised
+# text content. Any drift fails the check; the Mods release is blocked until the pin is
+# moved deliberately with `scripts/sync-vendored-plugins.mjs --update <kit-commit>`.
+#
+# Token: the Kit repository is public, so the default github.token is sufficient. Nothing
+# is written: permissions are contents: read only.
+
+name: Vendored plugin sync
+
+on:
+  pull_request:
+    paths:
+      - 'plugins/**'
+      - 'scripts/sync-vendored-plugins.mjs'
+      - '.github/workflows/vendored-sync.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'plugins/**'
+      - 'scripts/sync-vendored-plugins.mjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vendored-sync-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    name: provenance vs pinned Kit source
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Verify vendored plugins against the pinned Kit commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/sync-vendored-plugins.mjs

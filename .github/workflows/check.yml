@@ -25,6 +25,14 @@ jobs:
         with:
           node-version: 22
 
+      # Vendored plugin provenance (plan E2 item 7): the Mods release may not proceed when the
+      # vendored plugins do not match the pinned Kit source. Zero-dependency node script; the
+      # Kit repository is public so github.token is sufficient.
+      - name: Vendored plugin provenance (release gate)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/sync-vendored-plugins.mjs
+
       - name: Install pinned tooling
         run: |
           sudo apt-get update && sudo apt-get install -y jq shellcheck

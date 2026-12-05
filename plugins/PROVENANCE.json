@@ -3,5 +3,81 @@
   "commit": "2094bacf5da8ea199fbf65d4665d63bfa1b508c1",
   "plugins": ["sdlc-guard", "secret-guard", "model-router", "run-observer"],
   "licence": "MIT",
-  "excluded": ["tests", "vitest.config.ts", "package.json", "tsconfig.json", ".claude-plugin/types"]
+  "excluded": [
+    "tests",
+    "vitest.config.ts",
+    "package.json",
+    "tsconfig.json",
+    ".claude-plugin/types"
+  ],
+  "generatedAt": "2026-12-05T00:00:00Z",
+  "syncVerifiedBy": "scripts/sync-vendored-plugins.mjs",
+  "sourcePluginPaths": {
+    "sdlc-guard": "plugins/sdlc-guard",
+    "secret-guard": "plugins/secret-guard",
+    "model-router": "plugins/model-router",
+    "run-observer": "plugins/run-observer"
+  },
+  "pluginSnapshots": {
+    "sdlc-guard": {
+      "sourcePath": "plugins/sdlc-guard",
+      "files": {
+        "README.md": "sha256:7f04d6198acb4c542347901f75e2f6f9a467db9bddd0e36ccdff0bf6f8622c59",
+        "contract.d.ts": "sha256:40970a112034669c0dda53d6daa9eb64e88310c604089f7e9502a289d20fcc9d",
+        "hooks/hooks.json": "sha256:9a100fb85c00d7bebd8c6beb02d88a8b9cb3fcc208228e713c41dbdf0a1454d9",
+        "hooks/register.ts": "sha256:55b919b31de74ec5fad6515d5bf469ad5ef21f5b4ae172a2761ca683fe3c8f9d",
+        ".claude-plugin/capabilities.json": "sha256:abb29f24c2cb758637d5feca83b693f5b915715127353669cf981e62c14d6c99",
+        ".claude-plugin/plugin.json": "sha256:68aa556751089ffd4c3ce2043f1b502026f5a303696e9c1c185c8243bb83e190",
+        "policies/classify.ts": "sha256:ae6935fcfc5f8f8096fa851e22a2369aedee8be6d3a35f6feaca44a7787adc2b",
+        "policies/command-parser.ts": "sha256:3a83b908a8a97e372396812435e7767db9098d27254c2a12612b3630977b512d",
+        "policies/decision.ts": "sha256:5e2258ebe0140d34e2f74be6bc753233daabecba14853b8fe2acd62aa304621c",
+        "policies/evaluator.ts": "sha256:7d2cd5cbd8982b1911f6d177e06d56b774e8ec5ba3cbb035c23db601d60314ce",
+        "policies/types.ts": "sha256:0c7b3bbb94017b41b17fdb02b80aee4e5652212108e151871a3b036ba31dd009"
+      }
+    },
+    "secret-guard": {
+      "sourcePath": "plugins/secret-guard",
+      "files": {
+        "README.md": "sha256:ebf44900927e4d797cc194092ab941d7e5431c932625aa8ac84490654e70df2d",
+        "contract.d.ts": "sha256:83b9fba40d9f0610eaa84b9df5f30cfbf55b7eb154dd7d179c81adc3e56a2785",
+        "hooks/hooks.json": "sha256:9ac5701a35a8594340a7fa6a80474497cd8ae2c5825f3cf2c9828bd342d2df45",
+        "hooks/register.ts": "sha256:17fe733231f3151c393e06336807a73910db2df8188fc8efb756204cc374084a",
+        ".claude-plugin/capabilities.json": "sha256:3c2832fe7bcc8772099b803dac553de42bbdfcc2cbeabca23392674230d55735",
+        ".claude-plugin/plugin.json": "sha256:1ba35bdedf2fc8eb4663e831dbc2bb44d76aca9c6d0ecf95e9b2a3d225c08cb9",
+        "policies/command-parser.ts": "sha256:61d1ec7cbfc198f0f6f4fd482f5b9a6136735fa1705014c6273215563bc2fa08",
+        "policies/detect.ts": "sha256:77113db08fc010f7c8ab914940478869e31b864a8a4fc2ab1565888375e90e75",
+        "policies/git-command.ts": "sha256:9ccbe24e13f454a9fbb7bed06867bc931487eb3f0d4ef4a7cbb58e5b612682c9"
+      }
+    },
+    "model-router": {
+      "sourcePath": "plugins/model-router",
+      "files": {
+        "README.md": "sha256:40157a250331bc15ec5a764a0def4118e6bdbd803e9c88cf3c8a442aae23e7a9",
+        "contract.d.ts": "sha256:f73045a6596c299840a6742162857ea06404c9e19a6db7a1ba61ff1eeffa4c35",
+        "hooks/hooks.json": "sha256:96faad9c43e1c98cc04fd159f21ef4cbbfe7382723ed077bf548a3893134d797",
+        "hooks/register.ts": "sha256:ffe1b42155b6c36007c81bcdd4a4947ac0e3facc4801d458e604da596985f974",
+        ".claude-plugin/capabilities.json": "sha256:474c1a7cf0d16844775ac4b7fd5b4da68ef884b7b5e87dbe68662b6ff7b351a5",
+        ".claude-plugin/plugin.json": "sha256:7c4b4bf683c9f0bd0ea8b1907b8524e94d6aa9877aab134dd2d6fd47d37650f2",
+        "policies/classifier.ts": "sha256:5b94a229ea05f0e50b23464903a4c4bd43586a9c8b2d163e223bce5f7f43ba37",
+        "policies/default-policy.ts": "sha256:fd943e7c3a193a8a9ac4c59358f4c57e92a79f8d029749bbbb45b2ceb7b73c23",
+        "policies/router.ts": "sha256:65c8de79bf78ffa57e14aa5b2211c67f900126e8955f2d44886234386041dcf7",
+        "policies/signals.ts": "sha256:b070a5593a67086890c17bc82bb5de0b4b98c997466261d8212a0cebe2cbfb55",
+        "policies/types.ts": "sha256:7911571002c80bd3fc9dcc057be317e0b4b1a5f045666bf9b55323a41f3a1848"
+      }
+    },
+    "run-observer": {
+      "sourcePath": "plugins/run-observer",
+      "files": {
+        "README.md": "sha256:5d55ef4d03a0211f15ca5dbe3df4d0c094be73a1664ca34ecc2e516d882d8102",
+        "contract.d.ts": "sha256:6b8db7251be4c222fe0b17d2d28f40a7e0c2ff298eca00b611ac5a99028e46d4",
+        "hooks/hooks.json": "sha256:e467a9b708dc1796cc0f697e002c709202f9bed6384b4a5f07cfcb8226cdd64e",
+        "hooks/register.ts": "sha256:f9b90add130782a757edd479ccc3b2c62da8f2462ab2ffc77a821b7d02982de7",
+        ".claude-plugin/capabilities.json": "sha256:f91be163ac210aaf19b5978b3c3af2f69abede750281b2be810c7b957660b653",
+        ".claude-plugin/plugin.json": "sha256:ce9f29626368229e8ba1089e545f43141bfed8ab03181ebcd08b3b3050fcf618",
+        "policies/trace-store.ts": "sha256:0c2c0dcc69b608f11c47468e6cd66555655ebf8df75a5c010a6ae42d64c8df8e",
+        "policies/types.ts": "sha256:0823ecbf36ba7857d392a456078551f3bd00fce06e4b36c3c16d0680c80e6a15"
+      }
+    }
+  },
+  "normalisation": "Vendoring applies deliberate, semantics-preserving restyling to Kit sources: TypeScript is emitted without semicolons/trailing commas (Claude Code mod style) and JSON arrays are compacted. The sync check compares JSON semantically (deep equality) and TypeScript/Markdown after whitespace/semicolon/comma normalisation, so style differences are not drift; content differences are."
 }
