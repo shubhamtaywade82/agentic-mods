@@ -768,7 +768,8 @@ var NATIVE_MODS = [
   "pulse",
   "sdlc",
   "trace",
-  "verify"
+  "verify",
+  "rfe-explorer"
 ];
 function isNativeMod(name) {
   return NATIVE_MODS.includes(name);
