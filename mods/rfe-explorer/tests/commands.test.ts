@@ -1,0 +1,105 @@
+import { expect, test } from 'claude-code/testing'
+
+const NOW = Date.parse('2026-12-05T12:00:00.000Z')
+const PROFILE = 'name: shop\ncodeIntelligence:\n  provider: rails-flow-explorer\n'
+const SNAPSHOT = JSON.stringify({
+  provenance: {
+    repository: '/work/shop',
+    revision: 'abc1234',
+    dirty: false,
+    generatedAt: '2026-12-05T10:00:00.000Z',
+    stale: false,
+  },
+  changedFiles: ['app/services/charge.rb'],
+  matchedSymbols: [{ id: 's:Charge', kind: 'service', label: 'Charge' }],
+  invocationCallers: { direct: [], transitive: [] },
+  dataDependencies: [],
+  relatedTests: [],
+  unverifiedRisks: [],
+})
+
+type Files = Record<string, string>
+const saved: Record<string, unknown> = {}
+
+function input(command: string, args = '') {
+  return {
+    command,
+    args,
+    origin: { kind: 'plugin', name: 'rfe-explorer' },
+    presentation: { isFullscreen: false, columns: 80 },
+  } as const
+}
+
+function stubEngine(on: Parameters<Parameters<typeof test>[1]>[1], files: Files, head: string) {
+  on('clock.now', () => ({ value: NOW }))
+  on('store.get', () => ({ value: undefined }))
+  on('store.set', (_$, e) => {
+    saved[e.key] = e.value
+    return { value: undefined }
+  })
+  on('fs.read', (_$, e) => {
+    const key = Object.keys(files).find((f) => e.path.endsWith(f))
+    const body = key === undefined ? undefined : files[key]
+    if (body === undefined) throw new Error('ENOENT')
+    return { value: body }
+  })
+  on('fs.list', () => ({
+    value: Object.keys(files)
+      .filter((p) => p.endsWith('impact-analysis.json'))
+      .map((p) => ({
+        name: p.split('/')[2] ?? '',
+        kind: 'dir',
+        size: 0,
+        mtimeMs: NOW,
+        isLink: false,
+      })),
+  }))
+  on('fs.stat', () => ({
+    value: { kind: 'file', size: 1, mtimeMs: NOW - 3 * 3_600_000, isLink: false },
+  }))
+  on('process.run', () => ({ value: { stdout: head, stderr: '', exitCode: head === '' ? 1 : 0 } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.toast', () => ({ value: undefined }))
+}
+
+const RUN = '.ai-kit/runs/FEAT-001/code-intelligence/impact-analysis.json'
+
+test('/rfe says RFE is off when the profile does not select it', async ($, on) => {
+  stubEngine(on, { '.ai-kit/project.yml': 'name: shop\n' }, 'abc1234def')
+  const answer = await $.command.run(input('rfe'))
+  expect(answer.text).toContain('not enabled')
+})
+
+test('/rfe points at kit verify when no snapshot exists yet', async ($, on) => {
+  stubEngine(on, { '.ai-kit/project.yml': PROFILE }, 'abc1234def')
+  const answer = await $.command.run(input('rfe'))
+  expect(answer.text).toContain('kit feature <ID> verify')
+})
+
+test('/rfe summarises a current snapshot', async ($, on) => {
+  stubEngine(on, { '.ai-kit/project.yml': PROFILE, [RUN]: SNAPSHOT }, 'abc1234def')
+  const answer = await $.command.run(input('rfe'))
+  expect(answer.text).toContain('FEAT-001')
+  expect(answer.text).toContain('current')
+})
+
+test('/rfe reports a moved HEAD as changed, never current', async ($, on) => {
+  stubEngine(on, { '.ai-kit/project.yml': PROFILE, [RUN]: SNAPSHOT }, 'ffff9990000')
+  const answer = await $.command.run(input('rfe'))
+  expect(answer.text).toContain('changed')
+})
+
+test('/rfe refuses a malformed snapshot instead of showing it', async ($, on) => {
+  stubEngine(on, { '.ai-kit/project.yml': PROFILE, [RUN]: '{"nope":1}' }, 'abc1234def')
+  const answer = await $.command.run(input('rfe'))
+  expect(answer.text).toContain('unavailable')
+})
+
+test('/rfe off is stored, and a bad mode is refused', async ($, on) => {
+  stubEngine(on, { '.ai-kit/project.yml': PROFILE }, 'abc1234def')
+  const ok = await $.command.run(input('rfe', 'off'))
+  expect(ok.text).toContain('off')
+  expect(saved.mode).toBe('off')
+  const bad = await $.command.run(input('rfe', 'sometimes'))
+  expect(bad.text).toContain('Usage')
+})

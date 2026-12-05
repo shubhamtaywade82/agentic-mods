@@ -432,6 +432,33 @@ var radar = atom({ plugin: "dependency-radar", key: "status" }, RADAR_IDLE, {
 var budget = atom({ plugin: "performance-budget", key: "status" }, BUDGET_IDLE, {
   shape: "status-1"
 });
+var RFE_IDLE = {
+  status: "idle",
+  runId: null,
+  impact: null,
+  freshness: null,
+  reason: null,
+  loadedAt: null
+};
+var codeGraph = atom({ plugin: "rfe-explorer", key: "view" }, RFE_IDLE, {
+  shape: "rfe-view-1"
+});
+function codeGraphRow(rfe) {
+  if (rfe.status !== "ready" || rfe.impact === null || rfe.freshness === null) {
+    return {
+      label: "CODE GRAPH",
+      verdict: "UNKNOWN",
+      detail: rfe.reason ?? "no impact snapshot (/rfe)"
+    };
+  }
+  const { matchedSymbols, invocationCallers } = rfe.impact;
+  const callers = invocationCallers.direct.length + invocationCallers.transitive.length;
+  return {
+    label: "CODE GRAPH",
+    verdict: rfe.freshness.state === "current" ? "PASS" : "STALE",
+    detail: `${rfe.freshness.state} · ${matchedSymbols.length} symbol(s) · ${callers} caller(s) (/rfe)`
+  };
+}
 async function readinessInput($) {
   const [ev, ct, rv, ar] = await Promise.all([
     read($, evidence),
@@ -442,7 +469,7 @@ async function readinessInput($) {
   return { contract: ct, evidence: ev, review: rv, architecture: ar };
 }
 async function rowsOf($) {
-  const [ct, im, ev, rv, ar, mg, rd, bd] = await Promise.all([
+  const [ct, im, ev, rv, ar, mg, rd, bd, rfe] = await Promise.all([
     read($, contract),
     read($, impact),
     read($, evidence),
@@ -450,7 +477,8 @@ async function rowsOf($) {
     read($, architecture),
     read($, migration),
     read($, radar),
-    read($, budget)
+    read($, budget),
+    read($, codeGraph)
   ]);
   const impactVerdict = im.full || im.untested.length > 0 ? "UNKNOWN" : "PASS";
   const readiness = assessReadiness(await readinessInput($));
@@ -479,6 +507,7 @@ async function rowsOf($) {
     },
     { label: "DEPENDENCIES", verdict: rd.verdict, detail: rd.changes[0] ?? rd.scan },
     { label: "PERFORMANCE", verdict: bd.verdict, detail: bd.rows[0] ?? "no measurement checked" },
+    codeGraphRow(rfe),
     {
       label: "RELEASE",
       verdict: readiness.verdict === "READY" ? "PASS" : readiness.verdict === "NOT READY" ? "FAIL" : "UNKNOWN",

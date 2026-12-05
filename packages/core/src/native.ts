@@ -59,6 +59,7 @@ export const NATIVE_MODS: readonly string[] = [
   'sdlc',
   'trace',
   'verify',
+  'rfe-explorer',
 ]
 
 export function isNativeMod(name: string): boolean {
