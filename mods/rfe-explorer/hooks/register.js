@@ -240,6 +240,7 @@ var view = atom({ plugin: "rfe-explorer", key: "view" }, IDLE, { shape: "rfe-vie
 async function currentMode($) {
   return parseRfeMode(String(await $.store.get("mode") ?? "")) ?? "auto";
 }
+var ENABLE_SNIPPET = ["codeIntelligence:", "  provider: rails-flow-explorer"];
 var inFlight = null;
 var openedFor = "";
 var openedByTool = false;
@@ -337,7 +338,8 @@ async function openPane($) {
 }
 function summaryLine(state) {
   if (state.status === "disabled") {
-    return "RFE is not enabled: set codeIntelligence.provider in .ai-kit/project.yml.";
+    return `RFE is not enabled for this project. Add to .ai-kit/project.yml:
+${ENABLE_SNIPPET.join("\n")}`;
   }
   if (state.status === "empty") return "No impact snapshot yet: run `kit feature <ID> verify`.";
   if (state.impact === null || state.freshness === null) {
@@ -373,16 +375,17 @@ function renderImpact(kit, state, impact) {
 }
 var IDLE_TEXT = ["Looking for an impact snapshot.", "/rfe"];
 var EMPTY_TEXT = {
-  disabled: [
-    "RFE is not enabled for this project.",
-    "add codeIntelligence: provider: rails-flow-explorer to .ai-kit/project.yml"
-  ],
+  disabled: ["RFE is not enabled for this project.", "add to .ai-kit/project.yml:"],
   empty: ["No impact snapshot has been saved yet.", "kit feature <ID> verify"]
 };
+function snippet(kit) {
+  const { Box, Text } = kit;
+  return /* @__PURE__ */ h(Box, { flexDirection: "column", paddingLeft: 2 }, ENABLE_SNIPPET.map((line) => /* @__PURE__ */ h(Text, { color: "suggestion" }, line)));
+}
 function renderEmpty(kit, state) {
   const { Box } = kit;
   const [text2, hint] = state.status === "unavailable" ? [`No readable snapshot: ${state.reason ?? "unknown reason"}`, "/rfe to retry"] : EMPTY_TEXT[state.status] ?? IDLE_TEXT;
-  return /* @__PURE__ */ h(Box, { flexDirection: "column" }, header(kit, { title: "RFE impact", badge: chip(kit, state.status, verdictLook("UNKNOWN")) }), empty(kit, text2, hint), state.status === "unavailable" ? mark(kit, "a snapshot is never shown unparsed", verdictLook("WARN")) : null);
+  return /* @__PURE__ */ h(Box, { flexDirection: "column" }, header(kit, { title: "RFE impact", badge: chip(kit, state.status, verdictLook("UNKNOWN")) }), empty(kit, text2, hint), state.status === "disabled" ? snippet(kit) : null, state.status === "unavailable" ? mark(kit, "a snapshot is never shown unparsed", verdictLook("WARN")) : null);
 }
 function register(on) {
   on("session.start", async ($, e, next) => {
