@@ -68,6 +68,8 @@ test('/rfe says RFE is off when the profile does not select it', async ($, on) =
   stubEngine(on, { '.ai-kit/project.yml': 'name: shop\n' }, 'abc1234def')
   const answer = await $.command.run(input('rfe'))
   expect(answer.text).toContain('not enabled')
+  // Nested YAML: a one-line "codeIntelligence: provider: ..." is invalid and gets pasted as-is.
+  expect(answer.text).toContain('codeIntelligence:\n  provider: rails-flow-explorer')
 })
 
 test('/rfe points at kit verify when no snapshot exists yet', async ($, on) => {

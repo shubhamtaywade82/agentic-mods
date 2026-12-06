@@ -43,6 +43,9 @@ async function currentMode($: EngineInterface): Promise<RfeMode> {
   return parseRfeMode(String((await $.store.get('mode')) ?? '')) ?? 'auto'
 }
 
+// The profile key is nested YAML; written on one line it is invalid and would be pasted as-is.
+const ENABLE_SNIPPET = ['codeIntelligence:', '  provider: rails-flow-explorer'] as const
+
 let inFlight: Promise<RfeExplorerState> | null = null
 let openedFor = ''
 let openedByTool = false
@@ -159,7 +162,7 @@ async function openPane($: EngineInterface): Promise<void> {
 
 function summaryLine(state: RfeExplorerState): string {
   if (state.status === 'disabled') {
-    return 'RFE is not enabled: set codeIntelligence.provider in .ai-kit/project.yml.'
+    return `RFE is not enabled for this project. Add to .ai-kit/project.yml:\n${ENABLE_SNIPPET.join('\n')}`
   }
   if (state.status === 'empty') return 'No impact snapshot yet: run `kit feature <ID> verify`.'
   if (state.impact === null || state.freshness === null) {
@@ -234,11 +237,19 @@ function renderImpact(kit: Kit, state: RfeExplorerState, impact: ImpactSnapshot)
 const IDLE_TEXT = ['Looking for an impact snapshot.', '/rfe'] as const
 
 const EMPTY_TEXT: Record<string, readonly [string, string]> = {
-  disabled: [
-    'RFE is not enabled for this project.',
-    'add codeIntelligence: provider: rails-flow-explorer to .ai-kit/project.yml',
-  ],
+  disabled: ['RFE is not enabled for this project.', 'add to .ai-kit/project.yml:'],
   empty: ['No impact snapshot has been saved yet.', 'kit feature <ID> verify'],
+}
+
+function snippet(kit: Kit) {
+  const { Box, Text } = kit
+  return (
+    <Box flexDirection="column" paddingLeft={2}>
+      {ENABLE_SNIPPET.map((line) => (
+        <Text color="suggestion">{line}</Text>
+      ))}
+    </Box>
+  )
 }
 
 function renderEmpty(kit: Kit, state: RfeExplorerState) {
@@ -251,6 +262,7 @@ function renderEmpty(kit: Kit, state: RfeExplorerState) {
     <Box flexDirection="column">
       {header(kit, { title: 'RFE impact', badge: chip(kit, state.status, verdictLook('UNKNOWN')) })}
       {empty(kit, text, hint)}
+      {state.status === 'disabled' ? snippet(kit) : null}
       {state.status === 'unavailable'
         ? mark(kit, 'a snapshot is never shown unparsed', verdictLook('WARN'))
         : null}
