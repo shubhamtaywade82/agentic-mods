@@ -26,7 +26,42 @@ var CONFIG_PATH = `${STATE_DIR}/config.json`;
 // packages/core/src/hash.ts
 var encoder = new TextEncoder();
 
+// packages/core/src/kit-bridge.ts
+function parseKitVersion(output) {
+  const match = /(\d+\.\d+\.\d+)/.exec(output);
+  return match?.[1] ?? null;
+}
+
 // packages/core/src/rfe-live.ts
+var KIT_CODE_MIN_VERSION = "1.14.0";
+function kitVersionArgv() {
+  return ["kit", "--version"];
+}
+function compareVersions(a, b) {
+  const x = a.split(".").map(Number);
+  const y = b.split(".").map(Number);
+  for (let i = 0; i < 3; i++) {
+    const diff = (x[i] ?? 0) - (y[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+function checkKitVersion(exitCode, stdout) {
+  const version = exitCode === 0 ? parseKitVersion(stdout) : null;
+  if (version === null) {
+    return {
+      status: "unavailable",
+      message: "the Agentic SDLC Kit is not installed or not on PATH. Install it with: npm install -g @agentic-sdlc-kit/cli"
+    };
+  }
+  if (compareVersions(version, KIT_CODE_MIN_VERSION) < 0) {
+    return {
+      status: "unsupported",
+      message: `the installed Agentic SDLC Kit is ${version}; ${KIT_CODE_MIN_VERSION} or later is needed for kit code. Update with: npm install -g @agentic-sdlc-kit/cli`
+    };
+  }
+  return { status: "ok", version };
+}
 var KIT_WITHOUT_CODE = /kit: unknown command 'code'/;
 var UNSUPPORTED_MESSAGE = "the installed Agentic SDLC Kit has no `kit code` command. Update it with: npm install -g @agentic-sdlc-kit/cli";
 function kitCodeSearchArgv(query, projectDir) {
@@ -302,6 +337,7 @@ var IDLE_LIVE = { query: null, outcome: null };
 var liveView = atom({ plugin: "rfe-explorer", key: "live" }, IDLE_LIVE, {
   shape: "rfe-live-1"
 });
+var VERSION_TIMEOUT_MS = 1e4;
 var LIVE_TIMEOUT_MS = 6e4;
 var MAX_QUERY_CHARS = 200;
 function plural(n, word) {
@@ -315,6 +351,9 @@ function summarise(query, outcome) {
 }
 async function askKit($, query) {
   try {
+    const version = await $.process.run(kitVersionArgv(), { timeoutMs: VERSION_TIMEOUT_MS });
+    const check = checkKitVersion(version.exitCode, version.stdout ?? "");
+    if (check.status !== "ok") return { status: check.status, message: check.message };
     const res = await $.process.run(kitCodeSearchArgv(query, "."), { timeoutMs: LIVE_TIMEOUT_MS });
     return parseKitCodeSearch(query, res.exitCode, res.stdout ?? "", res.stderr ?? "");
   } catch (cause) {

@@ -33,12 +33,17 @@ function input(command: string, args = '') {
 type ProcessOutput = { stdout: string; stderr: string; exitCode: number }
 type ProcessRunner = (argv: string[]) => ProcessOutput
 
+// The answer to `kit --version`. Every stub starts at a supported kit; a test may replace it after stubEngine.
+const SUPPORTED_KIT: ProcessOutput = { stdout: '1.14.0\n', stderr: '', exitCode: 0 }
+let kitVersion: ProcessOutput = SUPPORTED_KIT
+
 function stubEngine(
   on: Parameters<Parameters<typeof test>[1]>[1],
   files: Files,
   head: string,
   run: ProcessRunner = () => ({ stdout: head, stderr: '', exitCode: head === '' ? 1 : 0 }),
 ) {
+  kitVersion = SUPPORTED_KIT
   on('clock.now', () => ({ value: NOW }))
   on('store.get', () => ({ value: undefined }))
   on('store.set', (_$, e) => {
@@ -65,7 +70,10 @@ function stubEngine(
   on('fs.stat', () => ({
     value: { kind: 'file', size: 1, mtimeMs: NOW - 3 * 3_600_000, isLink: false },
   }))
-  on('process.run', (_$, e) => ({ value: run([...((e as { argv?: string[] }).argv ?? [])]) }))
+  on('process.run', (_$, e) => {
+    const argv = [...((e as { argv?: string[] }).argv ?? [])]
+    return { value: argv[1] === '--version' ? kitVersion : run(argv) }
+  })
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.toast', () => ({ value: undefined }))
 }
@@ -173,5 +181,26 @@ test('/rfe search against a kit without `kit code` says what to update, not a ra
   }))
   const answer = await $.command.run(input('rfe', 'search Widget'))
   expect(answer.text).toContain('RFE search unsupported: the installed Agentic SDLC Kit has no `kit code` command')
+  expect(answer.text).toContain('npm install -g @agentic-sdlc-kit/cli')
+})
+
+test('/rfe search checks the kit version first, and an older kit is unsupported with no search made', async ($, on) => {
+  const calls: string[][] = []
+  stubEngine(on, { '.ai-kit/project.yml': PROFILE }, 'abc1234def', (argv) => {
+    calls.push(argv)
+    return { stdout: KIT_SEARCH, stderr: '', exitCode: 0 }
+  })
+  kitVersion = { stdout: '1.13.0\n', stderr: '', exitCode: 0 }
+  const answer = await $.command.run(input('rfe', 'search Widget'))
+  expect(answer.text).toContain('RFE search unsupported: the installed Agentic SDLC Kit is 1.13.0')
+  expect(answer.text).toContain('1.14.0 or later is needed')
+  expect(calls).toEqual([])
+})
+
+test('/rfe search with no kit installed says the kit is unavailable, and names the install command', async ($, on) => {
+  stubEngine(on, { '.ai-kit/project.yml': PROFILE }, 'abc1234def', () => ({ stdout: '', stderr: '', exitCode: 0 }))
+  kitVersion = { stdout: '', stderr: 'kit: command not found', exitCode: 127 }
+  const answer = await $.command.run(input('rfe', 'search Widget'))
+  expect(answer.text).toContain('RFE search unavailable: the Agentic SDLC Kit is not installed or not on PATH')
   expect(answer.text).toContain('npm install -g @agentic-sdlc-kit/cli')
 })

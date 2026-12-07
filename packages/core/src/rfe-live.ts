@@ -2,7 +2,48 @@
 // the mod runs the process and passes its exit code and stdout here. Parsing is strict. Output that is
 // not the kit's documented shape is refused with a reason, never shown as if it were a result.
 
-import type { ParseResult } from './kit-bridge'
+import { parseKitVersion, type ParseResult } from './kit-bridge'
+
+/** The first kit release that ships `kit code`. The pane checks the installed version before it searches. */
+export const KIT_CODE_MIN_VERSION = '1.14.0'
+
+export type KitVersionCheck =
+  | { status: 'ok'; version: string }
+  | { status: 'unsupported' | 'unavailable'; message: string }
+
+export function kitVersionArgv(): string[] {
+  return ['kit', '--version']
+}
+
+/** Numeric comparison of dotted versions, so 1.9.0 is older than 1.14.0. */
+function compareVersions(a: string, b: string): number {
+  const x = a.split('.').map(Number)
+  const y = b.split('.').map(Number)
+  for (let i = 0; i < 3; i++) {
+    const diff = (x[i] ?? 0) - (y[i] ?? 0)
+    if (diff !== 0) return diff
+  }
+  return 0
+}
+
+/** Reads `kit --version`. A kit that does not answer is unavailable; a kit below the minimum is unsupported. */
+export function checkKitVersion(exitCode: number, stdout: string): KitVersionCheck {
+  const version = exitCode === 0 ? parseKitVersion(stdout) : null
+  if (version === null) {
+    return {
+      status: 'unavailable',
+      message:
+        'the Agentic SDLC Kit is not installed or not on PATH. Install it with: npm install -g @agentic-sdlc-kit/cli',
+    }
+  }
+  if (compareVersions(version, KIT_CODE_MIN_VERSION) < 0) {
+    return {
+      status: 'unsupported',
+      message: `the installed Agentic SDLC Kit is ${version}; ${KIT_CODE_MIN_VERSION} or later is needed for kit code. Update with: npm install -g @agentic-sdlc-kit/cli`,
+    }
+  }
+  return { status: 'ok', version }
+}
 
 export type LiveMatch = { id: string; kind: string; label: string; file?: string; matchedBy?: string }
 
