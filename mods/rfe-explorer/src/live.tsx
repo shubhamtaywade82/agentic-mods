@@ -6,7 +6,9 @@ import { atom, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import {
   MAX_ROWS_PER_LIST,
+  checkKitVersion,
   kitCodeSearchArgv,
+  kitVersionArgv,
   parseKitCodeSearch,
   type LiveOutcome,
 } from '@agentic-mods/core'
@@ -20,6 +22,7 @@ export const liveView = atom({ plugin: 'rfe-explorer', key: 'live' } as const, I
   shape: 'rfe-live-1',
 })
 
+const VERSION_TIMEOUT_MS = 10_000
 const LIVE_TIMEOUT_MS = 60_000
 const MAX_QUERY_CHARS = 200
 
@@ -35,8 +38,12 @@ export function summarise(query: string, outcome: LiveOutcome): string {
   return `RFE search "${query}": ${plural(search.matches.length, 'match')} at ${search.revision}${state}.`
 }
 
+/** The version check runs first: a missing or older kit is reported as such, before any search is attempted. */
 async function askKit($: EngineInterface, query: string): Promise<LiveOutcome> {
   try {
+    const version = await $.process.run(kitVersionArgv(), { timeoutMs: VERSION_TIMEOUT_MS })
+    const check = checkKitVersion(version.exitCode, version.stdout ?? '')
+    if (check.status !== 'ok') return { status: check.status, message: check.message }
     const res = await $.process.run(kitCodeSearchArgv(query, '.'), { timeoutMs: LIVE_TIMEOUT_MS })
     return parseKitCodeSearch(query, res.exitCode, res.stdout ?? '', res.stderr ?? '')
   } catch (cause) {

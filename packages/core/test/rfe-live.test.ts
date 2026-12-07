@@ -5,7 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { kitCodeSearchArgv, parseKitCodeSearch } from '../src/rfe-live'
+import { checkKitVersion, kitCodeSearchArgv, kitVersionArgv, parseKitCodeSearch } from '../src/rfe-live'
 
 const REAL_SEARCH_STDOUT =
   '{"ok":true,"tool":"search","result":{"status":"ok","result":{"provenance":{"repository":"5176031539f6",' +
@@ -161,3 +161,40 @@ for (const [label, stdout] of malformed) {
     assert.equal(parseKitCodeSearch('x', 0, stdout).status, 'failed')
   })
 }
+
+test('the version probe is `kit --version`', () => {
+  assert.deepEqual(kitVersionArgv(), ['kit', '--version'])
+})
+
+// Version comparison is numeric, so 1.9.0 is older than 1.14.0 even though it sorts after it as text.
+const versions: Array<[string, 'ok' | 'unsupported']> = [
+  ['1.13.0\n', 'unsupported'],
+  ['1.9.0\n', 'unsupported'],
+  ['1.14.0\n', 'ok'],
+  ['1.20.1\n', 'ok'],
+  ['2.0.0\n', 'ok'],
+]
+for (const [stdout, status] of versions) {
+  test(`kit ${stdout.trim()} is ${status}`, () => {
+    assert.equal(checkKitVersion(0, stdout).status, status)
+  })
+}
+
+test('an unsupported kit names the installed version and the minimum', () => {
+  const check = checkKitVersion(0, '1.13.0\n')
+  assert.equal(check.status, 'unsupported')
+  if (check.status === 'unsupported') {
+    assert.match(check.message, /is 1\.13\.0; 1\.14\.0 or later is needed/)
+  }
+})
+
+test('a kit that does not run, or prints no version, is unavailable with the install command', () => {
+  for (const [exitCode, stdout] of [
+    [127, ''],
+    [0, 'hello'],
+  ] as const) {
+    const check = checkKitVersion(exitCode, stdout)
+    assert.equal(check.status, 'unavailable')
+    if (check.status === 'unavailable') assert.match(check.message, /npm install -g @agentic-sdlc-kit\/cli/)
+  }
+})
