@@ -34,10 +34,30 @@ export type RfeExplorerState = {
   loadedAt: string | null
 }
 
+// The live search after `/rfe search <query>`: what `kit code search` answered, parsed strictly. A kit answer
+// with any other shape is an outcome of status 'failed' with its reason, never a list of matches.
+export type RfeLiveMatch = { id: string; kind: string; label: string; file?: string; matchedBy?: string }
+
+export type RfeLiveSearch = {
+  query: string
+  revision: string
+  dirty: boolean
+  stale: boolean
+  notes: string[]
+  matches: RfeLiveMatch[]
+}
+
+export type RfeLiveOutcome =
+  | { status: 'ok'; search: RfeLiveSearch }
+  | { status: 'disabled' | 'unavailable' | 'refused' | 'unsupported' | 'failed'; message: string }
+
+export type RfeLiveState = { query: string | null; outcome: RfeLiveOutcome | null }
+
 declare module 'claude-code' {
   interface PluginState {
     'rfe-explorer': {
       view: Shaped<RfeExplorerState>
+      live: Shaped<RfeLiveState>
     }
   }
 }

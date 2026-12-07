@@ -30,7 +30,15 @@ function input(command: string, args = '') {
   } as const
 }
 
-function stubEngine(on: Parameters<Parameters<typeof test>[1]>[1], files: Files, head: string) {
+type ProcessOutput = { stdout: string; stderr: string; exitCode: number }
+type ProcessRunner = (argv: string[]) => ProcessOutput
+
+function stubEngine(
+  on: Parameters<Parameters<typeof test>[1]>[1],
+  files: Files,
+  head: string,
+  run: ProcessRunner = () => ({ stdout: head, stderr: '', exitCode: head === '' ? 1 : 0 }),
+) {
   on('clock.now', () => ({ value: NOW }))
   on('store.get', () => ({ value: undefined }))
   on('store.set', (_$, e) => {
@@ -57,7 +65,7 @@ function stubEngine(on: Parameters<Parameters<typeof test>[1]>[1], files: Files,
   on('fs.stat', () => ({
     value: { kind: 'file', size: 1, mtimeMs: NOW - 3 * 3_600_000, isLink: false },
   }))
-  on('process.run', () => ({ value: { stdout: head, stderr: '', exitCode: head === '' ? 1 : 0 } }))
+  on('process.run', (_$, e) => ({ value: run([...((e as { argv?: string[] }).argv ?? [])]) }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.toast', () => ({ value: undefined }))
 }
@@ -104,4 +112,66 @@ test('/rfe off is stored, and a bad mode is refused', async ($, on) => {
   expect(saved.mode).toBe('off')
   const bad = await $.command.run(input('rfe', 'sometimes'))
   expect(bad.text).toContain('Usage')
+})
+
+// The kit's real stdout for `kit code search --args '{"query":"ApplicationController"}'` on an external project.
+const KIT_SEARCH =
+  '{"ok":true,"tool":"search","result":{"status":"ok","result":{"provenance":{"repository":"5176031539f6",' +
+  '"revision":"89ab229+dirty.aecb867f","dirty":true,"dirtyHash":"aecb867f","generatedAt":"2026-12-07T03:12:46.361Z",' +
+  '"stale":false,"sources":["rails-flow-explorer"]},"notes":["Static analysis only."],"matches":[{"id":' +
+  '"controller:ApplicationController","kind":"controller","label":"ApplicationController",' +
+  '"file":"app/controllers/application_controller.rb","matchedBy":"label"}]}}}'
+
+test('/rfe search asks the kit for the query and summarises its answer', async ($, on) => {
+  const calls: string[][] = []
+  stubEngine(on, { '.ai-kit/project.yml': PROFILE }, 'abc1234def', (argv) => {
+    calls.push(argv)
+    return { stdout: KIT_SEARCH, stderr: '', exitCode: 0 }
+  })
+  const answer = await $.command.run(input('rfe', 'search ApplicationController'))
+  expect(calls[0]).toEqual(['kit', 'code', 'search', '--args', '{"query":"ApplicationController"}', '--project', '.'])
+  expect(answer.text).toContain('1 match at 89ab229+dirty.aecb867f')
+  expect(answer.text).toContain('uncommitted changes')
+})
+
+test('/rfe search shows a state the kit reports, with its reason', async ($, on) => {
+  stubEngine(on, { '.ai-kit/project.yml': PROFILE }, 'abc1234def', () => ({
+    stdout: '{"ok":true,"tool":"search","result":{"status":"unavailable","reason":"provider down"}}',
+    stderr: '',
+    exitCode: 0,
+  }))
+  const answer = await $.command.run(input('rfe', 'search Widget'))
+  expect(answer.text).toBe('RFE search unavailable: provider down')
+})
+
+test('/rfe search refuses output that is not the kit shape, and never shows it as matches', async ($, on) => {
+  stubEngine(on, { '.ai-kit/project.yml': PROFILE }, 'abc1234def', () => ({
+    stdout: '{"nope":1}',
+    stderr: '',
+    exitCode: 0,
+  }))
+  const answer = await $.command.run(input('rfe', 'search Widget'))
+  expect(answer.text).toBe('RFE search failed: the kit printed an unexpected shape')
+})
+
+test('/rfe search with no query prints usage and asks the kit nothing', async ($, on) => {
+  const calls: string[][] = []
+  stubEngine(on, { '.ai-kit/project.yml': PROFILE }, 'abc1234def', (argv) => {
+    calls.push(argv)
+    return { stdout: '', stderr: '', exitCode: 0 }
+  })
+  const answer = await $.command.run(input('rfe', 'search'))
+  expect(answer.text).toBe('Usage: /rfe search <query>')
+  expect(calls).toEqual([])
+})
+
+test('/rfe search against a kit without `kit code` says what to update, not a raw failure', async ($, on) => {
+  stubEngine(on, { '.ai-kit/project.yml': PROFILE }, 'abc1234def', () => ({
+    stdout: '',
+    stderr: "kit: unknown command 'code'\nRun 'kit --help' for usage.\n",
+    exitCode: 1,
+  }))
+  const answer = await $.command.run(input('rfe', 'search Widget'))
+  expect(answer.text).toContain('RFE search unsupported: the installed Agentic SDLC Kit has no `kit code` command')
+  expect(answer.text).toContain('npm install -g @agentic-sdlc-kit/cli')
 })
