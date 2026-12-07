@@ -288,9 +288,21 @@ var RFE_TOOLS = [
   "rfe_get_changed_impact",
   "rfe_refresh_graph"
 ];
+var KIT_CODE_TOOLS = [
+  "kit_code_search",
+  "kit_code_graph",
+  "kit_code_symbol",
+  "kit_code_source",
+  "kit_code_path",
+  "kit_code_impact",
+  "kit_code_changed_impact",
+  "kit_code_explain",
+  "kit_code_context"
+];
 function isRfeToolCall(tool) {
   if (!tool.startsWith("mcp__")) return false;
-  return RFE_TOOLS.includes(tool.slice(tool.lastIndexOf("__") + 2));
+  const name = tool.slice(tool.lastIndexOf("__") + 2);
+  return RFE_TOOLS.includes(name) || KIT_CODE_TOOLS.includes(name);
 }
 function parseRfeMode(input) {
   const word = (input ?? "").trim().toLowerCase();
