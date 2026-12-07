@@ -27,6 +27,8 @@ var CONFIG_PATH = `${STATE_DIR}/config.json`;
 var encoder = new TextEncoder();
 
 // packages/core/src/rfe-live.ts
+var KIT_WITHOUT_CODE = /kit: unknown command 'code'/;
+var UNSUPPORTED_MESSAGE = "the installed Agentic SDLC Kit has no `kit code` command. Update it with: npm install -g @agentic-sdlc-kit/cli";
 function kitCodeSearchArgv(query, projectDir) {
   return ["kit", "code", "search", "--args", JSON.stringify({ query }), "--project", projectDir];
 }
@@ -83,7 +85,8 @@ function envelopeOutcome(query, env) {
   }
   return failed(`unknown status: ${env.status}`);
 }
-function parseKitCodeSearch(query, exitCode, stdout) {
+function parseKitCodeSearch(query, exitCode, stdout, stderr = "") {
+  if (exitCode !== 0 && KIT_WITHOUT_CODE.test(stderr)) return { status: "unsupported", message: UNSUPPORTED_MESSAGE };
   let doc;
   try {
     doc = JSON.parse(stdout);
@@ -313,7 +316,7 @@ function summarise(query, outcome) {
 async function askKit($, query) {
   try {
     const res = await $.process.run(kitCodeSearchArgv(query, "."), { timeoutMs: LIVE_TIMEOUT_MS });
-    return parseKitCodeSearch(query, res.exitCode, res.stdout ?? "");
+    return parseKitCodeSearch(query, res.exitCode, res.stdout ?? "", res.stderr ?? "");
   } catch (cause) {
     return { status: "failed", message: cause instanceof Error ? cause.message : String(cause) };
   }

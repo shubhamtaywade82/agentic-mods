@@ -49,7 +49,7 @@ export type RfeLiveSearch = {
 
 export type RfeLiveOutcome =
   | { status: 'ok'; search: RfeLiveSearch }
-  | { status: 'disabled' | 'unavailable' | 'refused' | 'failed'; message: string }
+  | { status: 'disabled' | 'unavailable' | 'refused' | 'unsupported' | 'failed'; message: string }
 
 export type RfeLiveState = { query: string | null; outcome: RfeLiveOutcome | null }
 

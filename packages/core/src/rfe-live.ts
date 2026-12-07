@@ -15,10 +15,19 @@ export type LiveSearch = {
   matches: LiveMatch[]
 }
 
-/** `disabled`, `unavailable` and `refused` come from the kit with a reason; `failed` is anything else. */
+/**
+ * `disabled`, `unavailable` and `refused` come from the kit with a reason. `unsupported` means the installed kit
+ * predates `kit code`. `failed` is anything else.
+ */
 export type LiveOutcome =
   | { status: 'ok'; search: LiveSearch }
-  | { status: 'disabled' | 'unavailable' | 'refused' | 'failed'; message: string }
+  | { status: 'disabled' | 'unavailable' | 'refused' | 'unsupported' | 'failed'; message: string }
+
+/** What an older kit prints for a command it does not have: the name is the only stable signal. */
+const KIT_WITHOUT_CODE = /kit: unknown command 'code'/
+
+const UNSUPPORTED_MESSAGE =
+  'the installed Agentic SDLC Kit has no `kit code` command. Update it with: npm install -g @agentic-sdlc-kit/cli'
 
 /** The argv the mod runs. The query travels as one JSON value, so no shell quoting is involved. */
 export function kitCodeSearchArgv(query: string, projectDir: string): string[] {
@@ -88,8 +97,12 @@ function envelopeOutcome(query: string, env: Record<string, unknown>): LiveOutco
   return failed(`unknown status: ${env.status}`)
 }
 
-/** Reads `kit code search` output. Exit code and stdout together decide; stderr is never shown as a result. */
-export function parseKitCodeSearch(query: string, exitCode: number, stdout: string): LiveOutcome {
+/**
+ * Reads `kit code search` output. Exit code and stdout decide the result. Stderr is never shown as a result; it is
+ * read only to recognise a kit that has no `kit code` command.
+ */
+export function parseKitCodeSearch(query: string, exitCode: number, stdout: string, stderr = ''): LiveOutcome {
+  if (exitCode !== 0 && KIT_WITHOUT_CODE.test(stderr)) return { status: 'unsupported', message: UNSUPPORTED_MESSAGE }
   let doc: unknown
   try {
     doc = JSON.parse(stdout)

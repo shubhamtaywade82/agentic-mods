@@ -94,6 +94,25 @@ test('a usage error (exit 2) with no JSON is a failure naming the exit code', ()
   assert.deepEqual(parseKitCodeSearch('x', 2, ''), { status: 'failed', message: 'kit code exited 2' })
 })
 
+// The exact stderr and exit code the published kit 1.13.0 prints for `kit code`, which predates the command.
+const OLD_KIT_STDERR = "kit: unknown command 'code'\nRun 'kit --help' for usage.\n"
+
+test('a kit that predates `kit code` is unsupported, with the update command', () => {
+  const outcome = parseKitCodeSearch('x', 1, '', OLD_KIT_STDERR)
+  assert.equal(outcome.status, 'unsupported')
+  if (outcome.status === 'unsupported') assert.match(outcome.message, /npm install -g @agentic-sdlc-kit\/cli/)
+})
+
+test('an unknown command other than `code` is a plain failure, not an unsupported kit', () => {
+  const outcome = parseKitCodeSearch('x', 1, '', "kit: unknown command 'explode'\n")
+  assert.equal(outcome.status, 'failed')
+})
+
+test('stderr never turns a successful run into unsupported', () => {
+  const stdout = envelope({ status: 'disabled', reason: 'off' })
+  assert.deepEqual(parseKitCodeSearch('x', 0, stdout, OLD_KIT_STDERR), { status: 'disabled', message: 'off' })
+})
+
 test('output that is not JSON is never shown as a result', () => {
   assert.equal(parseKitCodeSearch('x', 0, 'kit: command not found').status, 'failed')
 })

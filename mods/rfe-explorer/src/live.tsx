@@ -38,7 +38,7 @@ export function summarise(query: string, outcome: LiveOutcome): string {
 async function askKit($: EngineInterface, query: string): Promise<LiveOutcome> {
   try {
     const res = await $.process.run(kitCodeSearchArgv(query, '.'), { timeoutMs: LIVE_TIMEOUT_MS })
-    return parseKitCodeSearch(query, res.exitCode, res.stdout ?? '')
+    return parseKitCodeSearch(query, res.exitCode, res.stdout ?? '', res.stderr ?? '')
   } catch (cause) {
     return { status: 'failed', message: cause instanceof Error ? cause.message : String(cause) }
   }

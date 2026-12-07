@@ -164,3 +164,14 @@ test('/rfe search with no query prints usage and asks the kit nothing', async ($
   expect(answer.text).toBe('Usage: /rfe search <query>')
   expect(calls).toEqual([])
 })
+
+test('/rfe search against a kit without `kit code` says what to update, not a raw failure', async ($, on) => {
+  stubEngine(on, { '.ai-kit/project.yml': PROFILE }, 'abc1234def', () => ({
+    stdout: '',
+    stderr: "kit: unknown command 'code'\nRun 'kit --help' for usage.\n",
+    exitCode: 1,
+  }))
+  const answer = await $.command.run(input('rfe', 'search Widget'))
+  expect(answer.text).toContain('RFE search unsupported: the installed Agentic SDLC Kit has no `kit code` command')
+  expect(answer.text).toContain('npm install -g @agentic-sdlc-kit/cli')
+})
