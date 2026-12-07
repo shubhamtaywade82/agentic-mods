@@ -157,6 +157,14 @@ test('recognises rfe tool calls by their MCP name, from any server alias', () =>
   assert.equal(isRfeToolCall('Bash'), false)
 })
 
+test('recognises the kit code-intelligence calls that answer from rfe-mcp, but not kit_code_health', () => {
+  assert.equal(isRfeToolCall('mcp__agentic-sdlc-kit__kit_code_context'), true)
+  assert.equal(isRfeToolCall('mcp__agentic-sdlc-kit__kit_code_changed_impact'), true)
+  assert.equal(isRfeToolCall('mcp__agentic-sdlc-kit__kit_code_health'), false)
+  assert.equal(isRfeToolCall('mcp__agentic-sdlc-kit__kit_next'), false)
+  assert.equal(isRfeToolCall('mcp__agentic-sdlc-kit__kit_external_call'), false)
+})
+
 test('the pane mode defaults to auto and accepts only auto, manual or off', () => {
   assert.equal(parseRfeMode(undefined), 'auto')
   assert.equal(parseRfeMode('manual'), 'manual')

@@ -237,10 +237,25 @@ const RFE_TOOLS = [
   'rfe_refresh_graph',
 ]
 
-/** An MCP call to one of rfe-mcp's tools, whatever the server was named in the host's config. */
+// The kit's code-intelligence tools that answer from rfe-mcp. A host reaches rfe-mcp through the kit's broker, so a
+// Kit-mediated call carries these names, not rfe_*. kit_code_health is left out: it returns no feature answer.
+const KIT_CODE_TOOLS = [
+  'kit_code_search',
+  'kit_code_graph',
+  'kit_code_symbol',
+  'kit_code_source',
+  'kit_code_path',
+  'kit_code_impact',
+  'kit_code_changed_impact',
+  'kit_code_explain',
+  'kit_code_context',
+]
+
+/** An MCP call to rfe-mcp, directly or through the kit's broker, whatever the server was named in the host's config. */
 export function isRfeToolCall(tool: string): boolean {
   if (!tool.startsWith('mcp__')) return false
-  return RFE_TOOLS.includes(tool.slice(tool.lastIndexOf('__') + 2))
+  const name = tool.slice(tool.lastIndexOf('__') + 2)
+  return RFE_TOOLS.includes(name) || KIT_CODE_TOOLS.includes(name)
 }
 
 export type RfeMode = 'auto' | 'manual' | 'off'
