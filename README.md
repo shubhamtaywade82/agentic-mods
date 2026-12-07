@@ -82,6 +82,7 @@ pnpm smoke:live      # load every mod in a headless Claude Code session and run 
 | python               | Python projects with pytest selection, dependency diffs and migrations.               | 13   |
 | go                   | Go modules with test selection and dependency diffs.                                  | 13   |
 | rust                 | Cargo projects with test selection and dependency diffs.                              | 13   |
+| rails                | Essential plus the Rails Flow Explorer impact pane, for Rails applications.           | 14   |
 | dotnet               | .NET solutions with test selection and layer rules.                                   | 13   |
 | monorepo             | Many packages in one repository, with worktree collisions visible.                    | 15   |
 | platform-engineering | Infrastructure-heavy work: migrations, releases and contract checks.                  | 16   |
