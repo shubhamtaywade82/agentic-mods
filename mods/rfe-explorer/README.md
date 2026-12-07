@@ -8,7 +8,7 @@ Shows the Rails Flow Explorer impact snapshot the Agentic SDLC Kit saved for the
 
 ## Shared state
 
-Publishes `view` for other mods and the engineering cockpit.
+Publishes `view`, `live` for other mods and the engineering cockpit.
 
 ## Configuration
 

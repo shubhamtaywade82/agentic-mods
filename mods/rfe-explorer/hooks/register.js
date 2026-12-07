@@ -1,5 +1,5 @@
 // mods/rfe-explorer/src/register.tsx
-import { atom, read, update } from "claude-code";
+import { atom as atom2, read, update as update2 } from "claude-code";
 
 // packages/core/src/paths.ts
 var STATE_DIR = ".agentic-mods";
@@ -26,12 +26,82 @@ var CONFIG_PATH = `${STATE_DIR}/config.json`;
 // packages/core/src/hash.ts
 var encoder = new TextEncoder();
 
+// packages/core/src/rfe-live.ts
+function kitCodeSearchArgv(query, projectDir) {
+  return ["kit", "code", "search", "--args", JSON.stringify({ query }), "--project", projectDir];
+}
+var isRecord = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isStringArray = (v) => Array.isArray(v) && v.every((item) => typeof item === "string");
+function parseMatch(v) {
+  if (!isRecord(v) || typeof v.id !== "string" || typeof v.kind !== "string" || typeof v.label !== "string") {
+    return { ok: false, error: "a match lacks id, kind or label" };
+  }
+  if (v.file !== void 0 && typeof v.file !== "string") return { ok: false, error: "a match has a non-text file" };
+  if (v.matchedBy !== void 0 && typeof v.matchedBy !== "string") {
+    return { ok: false, error: "a match has a non-text matchedBy" };
+  }
+  const match = { id: v.id, kind: v.kind, label: v.label };
+  if (typeof v.file === "string") match.file = v.file;
+  if (typeof v.matchedBy === "string") match.matchedBy = v.matchedBy;
+  return { ok: true, value: match };
+}
+function parseMatches(v) {
+  if (!Array.isArray(v)) return { ok: false, error: "matches is not a list" };
+  const out = [];
+  for (const item of v) {
+    const parsed = parseMatch(item);
+    if (!parsed.ok) return parsed;
+    out.push(parsed.value);
+  }
+  return { ok: true, value: out };
+}
+function parseSearchBody(query, body) {
+  if (!isRecord(body) || !isRecord(body.provenance)) return { ok: false, error: "the search result has no provenance" };
+  const p = body.provenance;
+  if (typeof p.revision !== "string" || typeof p.dirty !== "boolean" || typeof p.stale !== "boolean") {
+    return { ok: false, error: "the provenance lacks revision, dirty or stale" };
+  }
+  if (!isStringArray(body.notes)) return { ok: false, error: "the search notes are not a list of text" };
+  const matches = parseMatches(body.matches);
+  if (!matches.ok) return matches;
+  return {
+    ok: true,
+    value: { query, revision: p.revision, dirty: p.dirty, stale: p.stale, notes: body.notes, matches: matches.value }
+  };
+}
+function failed(message) {
+  return { status: "failed", message };
+}
+function envelopeOutcome(query, env) {
+  if (typeof env.status !== "string") return failed("the kit answered without a status");
+  if (env.status === "ok") {
+    const parsed = parseSearchBody(query, env.result);
+    return parsed.ok ? { status: "ok", search: parsed.value } : failed(parsed.error);
+  }
+  if (env.status === "disabled" || env.status === "unavailable" || env.status === "refused") {
+    return { status: env.status, message: typeof env.reason === "string" ? env.reason : env.status };
+  }
+  return failed(`unknown status: ${env.status}`);
+}
+function parseKitCodeSearch(query, exitCode, stdout) {
+  let doc;
+  try {
+    doc = JSON.parse(stdout);
+  } catch {
+    return failed(exitCode === 0 ? "the kit did not print JSON" : `kit code exited ${exitCode}`);
+  }
+  if (!isRecord(doc)) return failed("the kit printed a value that is not an object");
+  if (doc.ok === false) return failed(typeof doc.error === "string" ? doc.error : "the tool failed");
+  if (doc.ok !== true || !isRecord(doc.result)) return failed("the kit printed an unexpected shape");
+  return envelopeOutcome(query, doc.result);
+}
+
 // packages/core/src/rfe-snapshot.ts
 var RFE_RUNS_DIR = ".ai-kit/runs";
 var RFE_SNAPSHOT_FILE = "code-intelligence/impact-analysis.json";
 var MAX_ROWS_PER_LIST = 50;
 var CONFIDENCES = ["explicit", "inferred", "observed"];
-function isRecord(value) {
+function isRecord2(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function text(value) {
@@ -41,7 +111,7 @@ function strings(value) {
   return Array.isArray(value) && value.every((v) => typeof v === "string") ? [...value] : null;
 }
 function symbolOf(value) {
-  if (!isRecord(value) || !text(value.id) || !text(value.kind) || !text(value.label)) return null;
+  if (!isRecord2(value) || !text(value.id) || !text(value.kind) || !text(value.label)) return null;
   return {
     id: value.id,
     kind: value.kind,
@@ -51,14 +121,14 @@ function symbolOf(value) {
 }
 function callerOf(value) {
   const base = symbolOf(value);
-  const confidence = isRecord(value) ? value.confidence : void 0;
+  const confidence = isRecord2(value) ? value.confidence : void 0;
   if (base === null || typeof confidence !== "string" || !CONFIDENCES.includes(confidence))
     return null;
   return { ...base, confidence };
 }
 function dependencyOf(value) {
   const base = callerOf(value);
-  const relation = isRecord(value) ? value.relation : void 0;
+  const relation = isRecord2(value) ? value.relation : void 0;
   return base !== null && text(relation) ? { ...base, relation } : null;
 }
 function listOf(value, one) {
@@ -67,7 +137,7 @@ function listOf(value, one) {
   return items.every((item) => item !== null) ? items : null;
 }
 function provenanceOf(value) {
-  if (!isRecord(value)) return null;
+  if (!isRecord2(value)) return null;
   const { repository, revision, generatedAt, dirty, stale } = value;
   if (!text(repository) || !text(revision) || !text(generatedAt)) return null;
   if (typeof dirty !== "boolean" || typeof stale !== "boolean") return null;
@@ -86,7 +156,7 @@ function parseImpactSnapshot(input) {
   } catch {
     return { ok: false, error: "the impact snapshot is not valid JSON" };
   }
-  if (!isRecord(raw) || !isRecord(raw.invocationCallers)) {
+  if (!isRecord2(raw) || !isRecord2(raw.invocationCallers)) {
     return { ok: false, error: "the impact snapshot is missing its required sections" };
   }
   const provenance = provenanceOf(raw.provenance);
@@ -223,6 +293,55 @@ function empty(kit, text2, hint) {
   return /* @__PURE__ */ h(Box, { flexDirection: "column" }, /* @__PURE__ */ h(Text, { dimColor: true, italic: true }, text2), hint === void 0 ? null : /* @__PURE__ */ h(Text, { color: "suggestion" }, "→ ", hint));
 }
 
+// mods/rfe-explorer/src/live.tsx
+import { atom, update } from "claude-code";
+var IDLE_LIVE = { query: null, outcome: null };
+var liveView = atom({ plugin: "rfe-explorer", key: "live" }, IDLE_LIVE, {
+  shape: "rfe-live-1"
+});
+var LIVE_TIMEOUT_MS = 6e4;
+var MAX_QUERY_CHARS = 200;
+function plural(n, word) {
+  return `${n} ${word}${n === 1 ? "" : "es"}`;
+}
+function summarise(query, outcome) {
+  if (outcome.status !== "ok") return `RFE search ${outcome.status}: ${outcome.message}`;
+  const { search } = outcome;
+  const state = search.stale ? ", marked stale by the kit" : search.dirty ? ", uncommitted changes" : "";
+  return `RFE search "${query}": ${plural(search.matches.length, "match")} at ${search.revision}${state}.`;
+}
+async function askKit($, query) {
+  try {
+    const res = await $.process.run(kitCodeSearchArgv(query, "."), { timeoutMs: LIVE_TIMEOUT_MS });
+    return parseKitCodeSearch(query, res.exitCode, res.stdout ?? "");
+  } catch (cause) {
+    return { status: "failed", message: cause instanceof Error ? cause.message : String(cause) };
+  }
+}
+async function runLiveSearch($, rawQuery) {
+  const query = rawQuery.trim();
+  if (query === "") return "Usage: /rfe search <query>";
+  if (query.length > MAX_QUERY_CHARS) return `The query is longer than ${MAX_QUERY_CHARS} characters.`;
+  const outcome = await askKit($, query);
+  await update($, liveView, () => ({ query, outcome }));
+  return summarise(query, outcome);
+}
+function noticeFor(search) {
+  if (search.stale) return "The kit marked this answer stale.";
+  return search.dirty ? "The checkout has uncommitted changes." : "The checkout is clean.";
+}
+function renderLive(kit, live) {
+  const { Box, Text } = kit;
+  const outcome = live.outcome;
+  if (outcome === null) return null;
+  if (outcome.status !== "ok") {
+    return /* @__PURE__ */ h(Box, { flexDirection: "column" }, header(kit, { title: "RFE live search", meta: live.query ?? "" }), empty(kit, `${outcome.status}: ${outcome.message}`, "/rfe returns to the impact snapshot"));
+  }
+  const { search } = outcome;
+  const shown = search.matches.slice(0, MAX_ROWS_PER_LIST);
+  return /* @__PURE__ */ h(Box, { flexDirection: "column" }, header(kit, { title: "RFE live search", meta: `${search.query} · ${search.revision}` }), /* @__PURE__ */ h(Text, { dimColor: true, wrap: "truncate-end" }, noticeFor(search)), search.matches.length === 0 ? /* @__PURE__ */ h(Text, { dimColor: true }, "No matches.") : null, shown.map((m) => /* @__PURE__ */ h(Text, { wrap: "truncate-end" }, `${m.label}  ${m.file ?? m.kind}${m.matchedBy ? `  [${m.matchedBy}]` : ""}`)), search.matches.length > shown.length ? /* @__PURE__ */ h(Text, { dimColor: true }, "+", search.matches.length - shown.length, " more match(es) not shown") : null, search.notes.map((note) => /* @__PURE__ */ h(Text, { dimColor: true, wrap: "wrap" }, note)));
+}
+
 // mods/rfe-explorer/src/register.tsx
 var PANE = "rfe-explorer";
 var GIT_TIMEOUT_MS = 1e4;
@@ -236,7 +355,7 @@ var IDLE = {
   reason: null,
   loadedAt: null
 };
-var view = atom({ plugin: "rfe-explorer", key: "view" }, IDLE, { shape: "rfe-view-1" });
+var view = atom2({ plugin: "rfe-explorer", key: "view" }, IDLE, { shape: "rfe-view-1" });
 async function currentMode($) {
   return parseRfeMode(String(await $.store.get("mode") ?? "")) ?? "auto";
 }
@@ -316,16 +435,16 @@ async function refresh($) {
   inFlight = (async () => {
     try {
       const next = await buildView($);
-      await update($, view, () => next);
+      await update2($, view, () => next);
       return next;
     } catch (cause) {
-      const failed = {
+      const failed2 = {
         ...IDLE,
         status: "unavailable",
         reason: cause instanceof Error ? cause.message : String(cause)
       };
-      await update($, view, () => failed);
-      return failed;
+      await update2($, view, () => failed2);
+      return failed2;
     } finally {
       inFlight = null;
     }
@@ -418,18 +537,26 @@ function register(on) {
   });
   on("command.run", { command: "rfe" }, async ($, e) => {
     const args = e.args.trim();
+    if (/^search(\s|$)/.test(args)) {
+      const text2 = await runLiveSearch($, args.slice("search".length));
+      await $.ui.open({ id: PANE, title: "RFE impact" });
+      return { text: text2 };
+    }
     if (args !== "") {
       const mode = parseRfeMode(args);
-      if (mode === null) return { text: "Usage: /rfe [auto|manual|off]" };
+      if (mode === null) return { text: "Usage: /rfe [auto|manual|off|search <query>]" };
       await $.store.set("mode", mode);
       return { text: `RFE pane mode: ${mode}` };
     }
+    await update2($, liveView, () => IDLE_LIVE);
     const state = await refresh($);
     await $.ui.open({ id: PANE, title: "RFE impact" });
     return { text: summaryLine(state) };
   });
   on("ui.render", { component: "Pane", requestId: PANE }, async ($, e) => {
     const kit = $.ui.resolve(e);
+    const live = await read($, liveView);
+    if (live.outcome !== null) return renderLive(kit, live);
     const state = await read($, view);
     return state.status === "ready" && state.impact !== null ? renderImpact(kit, state, state.impact) : renderEmpty(kit, state);
   });

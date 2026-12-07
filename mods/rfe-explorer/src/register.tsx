@@ -1,7 +1,8 @@
 // The RFE explorer pane. Shows the Rails Flow Explorer impact snapshot that the Agentic SDLC Kit
 // saves under .ai-kit/runs when a feature is verified, and whether it still describes this
-// checkout. It only reads files and `git rev-parse`: no model call, no MCP client, and no graph
-// is ever sent into the conversation. It opens itself once per snapshot (never taking focus) and
+// checkout. It reads files and runs `git rev-parse`; `/rfe search <query>` runs the kit's read-only
+// `kit code search` and shows its answer. No model call, no MCP client, and no graph is ever sent into
+// the conversation. It opens itself once per snapshot (never taking focus) and
 // once when an rfe_* tool is used, so a pane the person closed stays closed until the next run.
 
 import { atom, read, update } from 'claude-code'
@@ -22,6 +23,7 @@ import {
 } from '@agentic-mods/core'
 import { chip, empty, header, mark, verdictLook, type Kit } from '../../../packages/core/src/ui'
 import type { RfeExplorerState } from '../types'
+import { IDLE_LIVE, liveView, renderLive, runLiveSearch } from './live'
 
 const PANE = 'rfe-explorer'
 const GIT_TIMEOUT_MS = 10_000
@@ -308,12 +310,18 @@ export function register(on: On): void {
 
   on('command.run', { command: 'rfe' }, async ($, e) => {
     const args = e.args.trim()
+    if (/^search(\s|$)/.test(args)) {
+      const text = await runLiveSearch($, args.slice('search'.length))
+      await $.ui.open({ id: PANE, title: 'RFE impact' })
+      return { text }
+    }
     if (args !== '') {
       const mode = parseRfeMode(args)
-      if (mode === null) return { text: 'Usage: /rfe [auto|manual|off]' }
+      if (mode === null) return { text: 'Usage: /rfe [auto|manual|off|search <query>]' }
       await $.store.set('mode', mode)
       return { text: `RFE pane mode: ${mode}` }
     }
+    await update($, liveView, () => IDLE_LIVE)
     const state = await refresh($)
     await $.ui.open({ id: PANE, title: 'RFE impact' })
     return { text: summaryLine(state) }
@@ -321,6 +329,8 @@ export function register(on: On): void {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const kit = $.ui.resolve(e)
+    const live = await read($, liveView)
+    if (live.outcome !== null) return renderLive(kit, live)
     const state = await read($, view)
     return state.status === 'ready' && state.impact !== null
       ? renderImpact(kit, state, state.impact)
