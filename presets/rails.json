@@ -1,0 +1,20 @@
+{
+  "id": "rails",
+  "description": "Essential safety and verification for Rails repositories, plus the Rails Flow Explorer impact pane.",
+  "mods": [
+    "evidence-gate",
+    "change-contract",
+    "session-meter",
+    "task-orientation",
+    "engineering-cockpit",
+    "sdlc-guard",
+    "secret-guard",
+    "test-impact",
+    "review-tracker",
+    "architecture-guard",
+    "migration-sentinel",
+    "dependency-radar",
+    "performance-budget",
+    "rfe-explorer"
+  ]
+}
