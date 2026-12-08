@@ -270,7 +270,7 @@
     },
     {
       "name": "rfe-explorer",
-      "version": "0.1.1",
+      "version": "0.2.0",
       "description": "Shows the Rails Flow Explorer impact snapshot the Agentic SDLC Kit saved for the current run in a side pane: changed files, callers, data dependencies, tests and unverified risks, with revision freshness. Read-only; no model calls.",
       "types": "./types/index.d.ts",
       "path": "mods/rfe-explorer"
