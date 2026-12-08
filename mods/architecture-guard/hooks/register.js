@@ -420,6 +420,9 @@ var GO_BLOCK = /import\s*\(([\s\S]*?)\)/g;
 var GO_QUOTED = /"([^"]+)"/g;
 var RUST_USE = /^\s*(?:pub\s+)?use\s+([\w:]+)/gm;
 var CSHARP_USING = /^\s*using\s+(?:static\s+)?([\w.]+)\s*;/gm;
+var RUBY_REQUIRE = /^\s*require(?:_relative)?\s*(?:\(\s*)?['"]([^'"]+)['"]/gm;
+var RUBY_AUTOLOAD = /^\s*autoload\s+:\w+\s*,\s*['"]([^'"]+)['"]/gm;
+var RUBY_CONST = /\b[A-Z][A-Za-z0-9]*(?:::[A-Z][A-Za-z0-9]*)*\b/g;
 function collect(pattern, source, group = 1) {
   const found = [];
   for (const match of source.matchAll(pattern)) {
@@ -458,6 +461,9 @@ function extractImports(language, source) {
     case "csharp":
       found = collect(CSHARP_USING, source);
       break;
+    case "ruby":
+      found = [...collect(RUBY_REQUIRE, source), ...collect(RUBY_AUTOLOAD, source)];
+      break;
   }
   return [...new Set(found)];
 }
@@ -494,6 +500,71 @@ function resolveJavaImport(specifier, known) {
     if (path === relative || path.endsWith(`/${relative}`)) return path;
   }
   return null;
+}
+function resolveRubyImport(fromFile, specifier, known) {
+  const rel = specifier.endsWith(".rb") ? specifier : `${specifier}.rb`;
+  const relative = normalizeSegments(`${dirname(fromFile)}/${rel}`);
+  if (specifier.startsWith(".")) return known.has(relative) ? relative : null;
+  for (const candidate of [
+    relative,
+    rel,
+    `lib/${rel}`,
+    `spec/${rel}`,
+    `test/${rel}`,
+    `app/${rel}`
+  ]) {
+    if (known.has(candidate)) return candidate;
+  }
+  for (const path of known) {
+    const match = /(?:^|\/)app\/[^/]+(?:\/concerns)?\/(.+)$/.exec(path);
+    if (match?.[1] === rel) return path;
+  }
+  return null;
+}
+function rubyConstantKey(path) {
+  const appMatch = /(?:^|\/)app\/[^/]+\/(?:concerns\/)?(.+)\.rb$/.exec(path);
+  const raw = appMatch?.[1] ?? /(?:^|\/)lib\/(.+)\.rb$/.exec(path)?.[1];
+  if (raw === void 0) return null;
+  return raw.replace(/_/g, "").replace(/\//g, "::").toLowerCase();
+}
+function buildRubyConstantIndex(known) {
+  const index = /* @__PURE__ */ new Map();
+  const leaves = [];
+  const exact = /* @__PURE__ */ new Set();
+  for (const path of known) {
+    const key = rubyConstantKey(path);
+    if (key === null) continue;
+    index.set(key, path);
+    exact.add(key);
+    if (key.includes("::")) leaves.push([key.slice(key.lastIndexOf("::") + 2), path]);
+  }
+  for (const [leaf, path] of leaves) {
+    if (exact.has(leaf)) continue;
+    index.set(leaf, index.has(leaf) ? null : path);
+  }
+  return index;
+}
+function lookupRubyConstant(token, index) {
+  const lower = token.toLowerCase();
+  const direct = index.get(lower);
+  if (direct !== void 0) return direct;
+  if (!lower.includes("::")) return null;
+  return index.get(lower.slice(0, lower.lastIndexOf("::"))) ?? null;
+}
+function resolveRubyDependencies(fromFile, source, known, constantIndex = buildRubyConstantIndex(known)) {
+  const deps = /* @__PURE__ */ new Set();
+  for (const specifier of extractImports("ruby", source)) {
+    const target = resolveRubyImport(fromFile, specifier, known);
+    if (target !== null && target !== fromFile) deps.add(target);
+  }
+  for (const raw of source.split("\n")) {
+    const code = raw.replace(/^\s*#.*$|(\s)#(?!\{).*$/, "$1");
+    for (const match of code.matchAll(RUBY_CONST)) {
+      const target = lookupRubyConstant(match[0], constantIndex);
+      if (target !== null && target !== fromFile) deps.add(target);
+    }
+  }
+  return [...deps];
 }
 
 // packages/core/src/ui.tsx
@@ -542,6 +613,7 @@ var MAX_SCAN_FILES = 2e3;
 var MAX_BYTES = 3e5;
 var TS_FILE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 var JAVA_FILE = /\.java$/;
+var RUBY_FILE = /\.rb$/;
 var IDLE = {
   verdict: "UNKNOWN",
   reason: "not scanned yet",
@@ -554,6 +626,7 @@ var status = atom({ plugin: "architecture-guard", key: "status" }, IDLE, {
 function languageOf(path) {
   if (TS_FILE.test(path)) return "typescript";
   if (JAVA_FILE.test(path)) return "java";
+  if (RUBY_FILE.test(path)) return "ruby";
   return null;
 }
 async function knownFiles($) {
@@ -573,9 +646,10 @@ async function baselineOf($, file) {
     return /* @__PURE__ */ new Set();
   }
 }
-function targetsOf(path, content, known) {
+function targetsOf(path, content, known, rubyIndex) {
   const language = languageOf(path);
   if (language === null) return [];
+  if (language === "ruby") return resolveRubyDependencies(path, content, known, rubyIndex);
   const specifiers = extractImports(language, content);
   const targets = [];
   for (const specifier of specifiers) {
@@ -605,13 +679,18 @@ async function scan($) {
   if (config.layers.length === 0) return "No layers configured in .agentic-mods/config.json.";
   await $.store.delete("known");
   const known = await knownFiles($);
+  const rubyIndex = buildRubyConstantIndex(known);
   const sources = [...known].filter((path) => languageOf(path) !== null).slice(0, MAX_SCAN_FILES);
   const all = [];
   for (const path of sources) {
     try {
       if ((await $.fs.stat(path)).size > MAX_BYTES) continue;
       const content = await $.fs.read(path);
-      const found = findLayerViolations(config.layers, path, targetsOf(path, content, known));
+      const found = findLayerViolations(
+        config.layers,
+        path,
+        targetsOf(path, content, known, rubyIndex)
+      );
       for (const item of found) all.push(item.key);
     } catch {
     }

@@ -1,5 +1,5 @@
 /** Import extraction by language. Regular expressions over source text, not a full parser. */
-export type ImportLanguage = 'typescript' | 'java' | 'python' | 'go' | 'rust' | 'csharp'
+export type ImportLanguage = 'typescript' | 'java' | 'python' | 'go' | 'rust' | 'csharp' | 'ruby'
 
 const TS_IMPORT =
   /(?:^|[\s;])(?:import|export)\s+(?:type\s+)?(?:[^'";]*?\s+from\s+)?['"]([^'"]+)['"]/g
@@ -11,6 +11,9 @@ const GO_BLOCK = /import\s*\(([\s\S]*?)\)/g
 const GO_QUOTED = /"([^"]+)"/g
 const RUST_USE = /^\s*(?:pub\s+)?use\s+([\w:]+)/gm
 const CSHARP_USING = /^\s*using\s+(?:static\s+)?([\w.]+)\s*;/gm
+const RUBY_REQUIRE = /^\s*require(?:_relative)?\s*(?:\(\s*)?['"]([^'"]+)['"]/gm
+const RUBY_AUTOLOAD = /^\s*autoload\s+:\w+\s*,\s*['"]([^'"]+)['"]/gm
+const RUBY_CONST = /\b[A-Z][A-Za-z0-9]*(?:::[A-Z][A-Za-z0-9]*)*\b/g
 
 function collect(pattern: RegExp, source: string, group = 1): string[] {
   const found: string[] = []
@@ -51,6 +54,9 @@ export function extractImports(language: ImportLanguage, source: string): string
       break
     case 'csharp':
       found = collect(CSHARP_USING, source)
+      break
+    case 'ruby':
+      found = [...collect(RUBY_REQUIRE, source), ...collect(RUBY_AUTOLOAD, source)]
       break
   }
   return [...new Set(found)]
@@ -119,6 +125,127 @@ export function buildTypeScriptGraph(
       const target = resolveTypeScriptImport(file, specifier, known)
       if (target !== null && target !== file) edges.add(target)
     }
+    graph.set(file, edges)
+  }
+  return graph
+}
+
+/** Resolves a Ruby require/require_relative/autoload specifier against known repository files. */
+export function resolveRubyImport(
+  fromFile: string,
+  specifier: string,
+  known: ReadonlySet<string>,
+): string | null {
+  const rel = specifier.endsWith('.rb') ? specifier : `${specifier}.rb`
+  const relative = normalizeSegments(`${dirname(fromFile)}/${rel}`)
+  if (specifier.startsWith('.')) return known.has(relative) ? relative : null
+  for (const candidate of [
+    relative,
+    rel,
+    `lib/${rel}`,
+    `spec/${rel}`,
+    `test/${rel}`,
+    `app/${rel}`,
+  ]) {
+    if (known.has(candidate)) return candidate
+  }
+  for (const path of known) {
+    const match = /(?:^|\/)app\/[^/]+(?:\/concerns)?\/(.+)$/.exec(path)
+    if (match?.[1] === rel) return path
+  }
+  return null
+}
+
+function rubyConstantKey(path: string): string | null {
+  const appMatch = /(?:^|\/)app\/[^/]+\/(?:concerns\/)?(.+)\.rb$/.exec(path)
+  const raw = appMatch?.[1] ?? /(?:^|\/)lib\/(.+)\.rb$/.exec(path)?.[1]
+  if (raw === undefined) return null
+  return raw.replace(/_/g, '').replace(/\//g, '::').toLowerCase()
+}
+
+/** Maps Zeitwerk autoload constant names (`User`, `Billing::Invoice`) to repository `.rb` paths. */
+export function buildRubyConstantIndex(known: Iterable<string>): Map<string, string | null> {
+  const index = new Map<string, string | null>()
+  const leaves: Array<[string, string]> = []
+  const exact = new Set<string>()
+  for (const path of known) {
+    const key = rubyConstantKey(path)
+    if (key === null) continue
+    index.set(key, path)
+    exact.add(key)
+    if (key.includes('::')) leaves.push([key.slice(key.lastIndexOf('::') + 2), path])
+  }
+  // Unqualified leaf lookup handles namespaced callers unless multiple namespaces define the leaf.
+  for (const [leaf, path] of leaves) {
+    if (exact.has(leaf)) continue
+    index.set(leaf, index.has(leaf) ? null : path)
+  }
+  return index
+}
+
+function lookupRubyConstant(
+  token: string,
+  index: ReadonlyMap<string, string | null>,
+): string | null {
+  const lower = token.toLowerCase()
+  const direct = index.get(lower)
+  if (direct !== undefined) return direct
+  if (!lower.includes('::')) return null
+  return index.get(lower.slice(0, lower.lastIndexOf('::'))) ?? null
+}
+
+/** Repository `.rb` files referenced by explicit `require`s or Zeitwerk constant references. */
+export function resolveRubyDependencies(
+  fromFile: string,
+  source: string,
+  known: ReadonlySet<string>,
+  constantIndex: ReadonlyMap<string, string | null> = buildRubyConstantIndex(known),
+): string[] {
+  const deps = new Set<string>()
+  for (const specifier of extractImports('ruby', source)) {
+    const target = resolveRubyImport(fromFile, specifier, known)
+    if (target !== null && target !== fromFile) deps.add(target)
+  }
+  for (const raw of source.split('\n')) {
+    const code = raw.replace(/^\s*#.*$|(\s)#(?!\{).*$/, '$1')
+    for (const match of code.matchAll(RUBY_CONST)) {
+      const target = lookupRubyConstant(match[0], constantIndex)
+      if (target !== null && target !== fromFile) deps.add(target)
+    }
+  }
+  return [...deps]
+}
+
+/** Maps a Rails RSpec/Minitest file to its conventional `app/` or `lib/` subject path. */
+export function rubyTestSubject(path: string, known: ReadonlySet<string>): string | null {
+  const specMatch = /^(.*\/)?spec\/(.+)_spec\.rb$/.exec(path)
+  const testMatch = specMatch === null ? /^(.*\/)?test\/(.+)_test\.rb$/.exec(path) : null
+  const prefixMatch =
+    specMatch === null && testMatch === null
+      ? /^(.*\/)?test\/(.*\/)?test_([^/]+)\.rb$/.exec(path)
+      : null
+  const prefix = specMatch?.[1] ?? testMatch?.[1] ?? prefixMatch?.[1] ?? ''
+  const sub =
+    specMatch?.[2] ??
+    testMatch?.[2] ??
+    (prefixMatch ? `${prefixMatch[2] ?? ''}${prefixMatch[3] ?? ''}` : null)
+  if (sub === null) return null
+  for (const root of ['app', 'lib']) {
+    const candidate = `${prefix}${root}/${sub}.rb`
+    if (known.has(candidate)) return candidate
+  }
+  return null
+}
+
+/** Internal edges of a Ruby/Rails tree combining requires, Zeitwerk constants, and test subjects. */
+export function buildRubyGraph(sources: ReadonlyMap<string, string>): Map<string, Set<string>> {
+  const known = new Set(sources.keys())
+  const index = buildRubyConstantIndex(known)
+  const graph = new Map<string, Set<string>>()
+  for (const [file, source] of sources) {
+    const edges = new Set(resolveRubyDependencies(file, source, known, index))
+    const subject = rubyTestSubject(file, known)
+    if (subject !== null && subject !== file) edges.add(subject)
     graph.set(file, edges)
   }
   return graph

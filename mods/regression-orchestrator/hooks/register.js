@@ -102,15 +102,15 @@ var DEFAULT_RISK_WEIGHTS = {
   docsOnly: -30
 };
 var PATTERNS = {
-  publicApi: /(openapi|swagger|\.graphql$|\.proto$|(^|\/)(api|routes?|controllers?)\/)/i,
+  publicApi: /(openapi|swagger|\.graphql$|\.proto$|(^|\/)(api|routes?|controllers?)\/|(^|\/)config\/routes\.rb$)/i,
   sharedLibrary: /(^|\/)(packages|shared|lib)\//,
   auth: /(auth|login|session|jwt|oauth|permission|rbac)/i,
   lockfile: /(pnpm-lock\.yaml|package-lock\.json|yarn\.lock|Cargo\.lock|go\.sum|poetry\.lock|Gemfile\.lock)$/,
   buildConfig: /(tsconfig[^/]*\.json|webpack[^/]*|vite\.config[^/]*|turbo\.json|build\.gradle[^/]*|pom\.xml|Makefile|Dockerfile)$/
 };
-var TEST_FILE = /(\.test\.|\.spec\.|(^|\/)tests?\/|_test\.(go|py)$|(^|\/)test_[^/]*\.py$)/;
+var TEST_FILE = /(\.test\.|\.spec\.|(^|\/)(tests?|spec)\/|_test\.(go|py|rb)$|_spec\.rb$|(^|\/)test_[^/]*\.(py|rb)$)/;
 var DOC_FILE = /\.(md|txt|rst|adoc)$/i;
-var SCHEMA_FILE = /(^|\/)(migrations?|db\/migrate|prisma\/migrations|flyway|liquibase)(\/|$)|\.sql$/i;
+var SCHEMA_FILE = /(^|\/)(migrations?|db\/migrate|prisma\/migrations|flyway|liquibase)(\/|$)|(^|\/)db\/schema\.rb$|\.sql$/i;
 function riskLevelOf(score) {
   if (score >= 60) return "full";
   if (score >= 40) return "cross-component";

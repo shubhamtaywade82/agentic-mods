@@ -37,7 +37,8 @@ export type RiskResult = {
 const PATTERNS: Readonly<
   Record<'publicApi' | 'sharedLibrary' | 'auth' | 'lockfile' | 'buildConfig', RegExp>
 > = {
-  publicApi: /(openapi|swagger|\.graphql$|\.proto$|(^|\/)(api|routes?|controllers?)\/)/i,
+  publicApi:
+    /(openapi|swagger|\.graphql$|\.proto$|(^|\/)(api|routes?|controllers?)\/|(^|\/)config\/routes\.rb$)/i,
   sharedLibrary: /(^|\/)(packages|shared|lib)\//,
   auth: /(auth|login|session|jwt|oauth|permission|rbac)/i,
   lockfile:
@@ -46,10 +47,11 @@ const PATTERNS: Readonly<
     /(tsconfig[^/]*\.json|webpack[^/]*|vite\.config[^/]*|turbo\.json|build\.gradle[^/]*|pom\.xml|Makefile|Dockerfile)$/,
 }
 
-const TEST_FILE = /(\.test\.|\.spec\.|(^|\/)tests?\/|_test\.(go|py)$|(^|\/)test_[^/]*\.py$)/
+const TEST_FILE =
+  /(\.test\.|\.spec\.|(^|\/)(tests?|spec)\/|_test\.(go|py|rb)$|_spec\.rb$|(^|\/)test_[^/]*\.(py|rb)$)/
 const DOC_FILE = /\.(md|txt|rst|adoc)$/i
 const SCHEMA_FILE =
-  /(^|\/)(migrations?|db\/migrate|prisma\/migrations|flyway|liquibase)(\/|$)|\.sql$/i
+  /(^|\/)(migrations?|db\/migrate|prisma\/migrations|flyway|liquibase)(\/|$)|(^|\/)db\/schema\.rb$|\.sql$/i
 
 export function riskLevelOf(score: number): RiskLevel {
   if (score >= 60) return 'full'

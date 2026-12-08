@@ -10,7 +10,7 @@
     {
       "name": "architecture-guard",
       "source": "./mods/architecture-guard",
-      "description": "Checks imports in edited TypeScript, JavaScript and Java files against the layer rules in configuration. Existing violations in the baseline are grandfathered; only new ones are warned about or refused.",
+      "description": "Checks imports and autoloaded references in edited TypeScript, JavaScript, Java, and Ruby/Rails files against the layer rules in configuration. Existing violations in the baseline are grandfathered; only new ones are warned about or refused.",
       "version": "0.2.0"
     },
     {
@@ -142,7 +142,7 @@
     {
       "name": "migration-sentinel",
       "source": "./mods/migration-sentinel",
-      "description": "Reviews SQL migration edits for destructive and table-locking changes, records the verdict for release readiness, and never executes SQL.",
+      "description": "Reviews SQL and Rails ActiveRecord migration edits for destructive and table-locking changes, records the verdict for release readiness, and never executes SQL.",
       "version": "0.2.0"
     },
     {
@@ -268,7 +268,7 @@
     {
       "name": "test-impact",
       "source": "./mods/test-impact",
-      "description": "Maps changed JavaScript and TypeScript files to the tests that import them, flags changed code that no test reaches, and recommends the full suite for shared configuration. It selects tests and never runs them.",
+      "description": "Maps changed JavaScript, TypeScript, and Ruby/Rails files to the specs/tests that reach them, flags changed code that no test reaches, and recommends the full suite for shared configuration. It selects tests and never runs them.",
       "version": "0.2.0"
     },
     {

@@ -65,6 +65,33 @@ var RULES = [
     id: "index-not-concurrent",
     severity: "review",
     pattern: /\bCREATE\s+(UNIQUE\s+)?INDEX\s+(?!CONCURRENTLY\b)/i
+  },
+  { id: "drop-table-rb", severity: "destructive", pattern: /^\s*drop_table\b/ },
+  {
+    id: "remove-column",
+    severity: "destructive",
+    pattern: /^\s*remove_(?:column|columns|reference|belongs_to)\b/
+  },
+  {
+    id: "rename-rails",
+    severity: "destructive",
+    pattern: /^\s*rename_(?:column|table|index)\b/
+  },
+  { id: "change-column", severity: "destructive", pattern: /^\s*change_column\b/ },
+  {
+    id: "change-column-null",
+    severity: "review",
+    pattern: /^\s*change_column_null\b[^#\n]*\bfalse\b/
+  },
+  {
+    id: "add-column-not-null",
+    severity: "review",
+    pattern: /^\s*add_(?:column|reference|belongs_to)\b(?![^#\n]*\bdefault\s*:)[^#\n]*\bnull:\s*false\b/
+  },
+  {
+    id: "add-index-not-concurrent",
+    severity: "review",
+    pattern: /^\s*add_index\b(?![^#\n]*\balgorithm:\s*:concurrently\b)/
   }
 ];
 function classifyMigrationSql(text) {

@@ -1,6 +1,6 @@
 # test-impact
 
-Maps changed JavaScript and TypeScript files to the tests that import them, flags changed code that no test reaches, and recommends the full suite for shared configuration. It selects tests and never runs them.
+Maps changed JavaScript, TypeScript, and Ruby/Rails files to the specs/tests that reach them, flags changed code that no test reaches, and recommends the full suite for shared configuration. It selects tests and never runs them.
 
 ## Commands
 

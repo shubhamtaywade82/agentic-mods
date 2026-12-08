@@ -4,7 +4,7 @@ import type { ImportLanguage } from './imports'
  * Language adapters. Each one says how to recognise a project, how its tests are named and
  * which import syntax it uses. Commands are classified by `classify.ts` for every language.
  */
-export type AdapterId = 'javascript' | 'java' | 'python' | 'go' | 'rust' | 'dotnet'
+export type AdapterId = 'javascript' | 'java' | 'python' | 'go' | 'rust' | 'dotnet' | 'ruby'
 
 export type Adapter = {
   id: AdapterId
@@ -21,6 +21,7 @@ const PY_TEST = /(^|\/)tests?\/|(^|\/)test_[^/]*\.py$|_test\.py$/
 const GO_TEST = /_test\.go$/
 const RUST_TEST = /(^|\/)tests\/[^/]+\.rs$/
 const DOTNET_TEST = /(^|\/)[^/]*\.(Tests?|UnitTests?|IntegrationTests?)(\/|$)|Tests?\.cs$/
+const RUBY_TEST = /(^|\/)(spec\/.*_spec|test\/(?:.*_test|test_[^/]*))\.rb$/
 
 export const ADAPTERS: Readonly<Record<AdapterId, Adapter>> = {
   javascript: {
@@ -64,6 +65,13 @@ export const ADAPTERS: Readonly<Record<AdapterId, Adapter>> = {
     language: 'csharp',
     manifests: ['*.csproj', '*.sln'],
     isTestFile: (path) => DOTNET_TEST.test(path),
+  },
+  ruby: {
+    id: 'ruby',
+    label: 'Ruby / Rails',
+    language: 'ruby',
+    manifests: ['Gemfile', '*.gemspec'],
+    isTestFile: (path) => RUBY_TEST.test(path),
   },
 }
 

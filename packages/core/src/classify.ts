@@ -90,6 +90,31 @@ const SCRIPT_CHECKS: Readonly<Record<string, CheckName>> = {
   'check:types': 'typecheck',
 }
 
+function rubyCheckOf(
+  base: string,
+  argv: readonly string[],
+  positional: readonly string[],
+): CheckName | null {
+  const first = positional[0] ?? ''
+  if (base === 'bundle' || base === 'bundler') {
+    if (argv[1] === 'exec') return checkOf(argv.slice(2))
+    return argv[1] === 'audit' ? 'security' : null
+  }
+  if (base === 'rspec') return 'test'
+  if (base === 'rubocop' || base === 'standardrb') return 'lint'
+  if (base === 'brakeman' || base === 'bundle-audit' || base === 'bundler-audit') return 'security'
+  if (base === 'rails') {
+    return first === 'test' || first.startsWith('test:') || first === 'spec' ? 'test' : null
+  }
+  if (base === 'rake') {
+    if (first === 'spec' || first === 'test' || first.startsWith('test:')) return 'test'
+    return first === 'rubocop' ? 'lint' : (SCRIPT_CHECKS[first] ?? null)
+  }
+  if (base === 'srb') return first === 'tc' || first === 'typecheck' ? 'typecheck' : null
+  if (base === 'steep') return first === 'check' ? 'typecheck' : null
+  return null
+}
+
 function checkOf(argv: readonly string[]): CheckName | null {
   const head = argv[0] ?? ''
   const base = head.replace(/^.*\//, '')
@@ -178,7 +203,7 @@ function checkOf(argv: readonly string[]): CheckName | null {
     case 'turbo':
       return second === 'run' ? (SCRIPT_CHECKS[third] ?? null) : null
     default:
-      return null
+      return rubyCheckOf(base, argv, positional)
   }
 }
 

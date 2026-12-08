@@ -1,6 +1,6 @@
 # migration-sentinel
 
-Reviews SQL migration edits for destructive and table-locking changes, records the verdict for release readiness, and never executes SQL.
+Reviews SQL and Rails ActiveRecord migration edits for destructive and table-locking changes, records the verdict for release readiness, and never executes SQL.
 
 ## Commands
 

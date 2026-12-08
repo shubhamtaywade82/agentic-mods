@@ -3,6 +3,7 @@ import type { EngineInterface, On } from 'claude-code'
 
 import {
   ADAPTERS,
+  buildRubyGraph,
   buildTypeScriptGraph,
   dependentsOf,
   type GitRunner,
@@ -17,8 +18,29 @@ const PANE = 'test-impact'
 const MAX_FILES = 3000
 const MAX_BYTES = 300_000
 const JS_SOURCE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/
+const RUBY_SOURCE = /\.rb$/
 const SHARED_CONFIG =
-  /(^|\/)(package\.json|pnpm-lock\.yaml|package-lock\.json|yarn\.lock|tsconfig[^/]*\.json|jest\.config\.[cm]?[jt]s|vitest\.config\.[cm]?[jt]s|babel\.config\.[cm]?[jt]s|eslint\.config\.[cm]?[jt]s|turbo\.json)$/
+  /(^|\/)(package\.json|pnpm-lock\.yaml|package-lock\.json|yarn\.lock|tsconfig[^/]*\.json|jest\.config\.[cm]?[jt]s|vitest\.config\.[cm]?[jt]s|babel\.config\.[cm]?[jt]s|eslint\.config\.[cm]?[jt]s|turbo\.json|Gemfile|Gemfile\.lock|config\/routes\.rb|config\/application\.rb|db\/schema\.rb|db\/structure\.sql|spec\/rails_helper\.rb|spec\/spec_helper\.rb|test\/test_helper\.rb)$/
+
+function isSupportedSource(path: string): boolean {
+  return JS_SOURCE.test(path) || RUBY_SOURCE.test(path)
+}
+
+function isSupportedTest(path: string): boolean {
+  return ADAPTERS.javascript.isTestFile(path) || ADAPTERS.ruby.isTestFile(path)
+}
+
+function buildDependencyGraph(sources: ReadonlyMap<string, string>): Map<string, Set<string>> {
+  const jsSources = new Map<string, string>()
+  const rubySources = new Map<string, string>()
+  for (const [path, text] of sources) {
+    if (JS_SOURCE.test(path)) jsSources.set(path, text)
+    else if (RUBY_SOURCE.test(path)) rubySources.set(path, text)
+  }
+  const graph = buildTypeScriptGraph(jsSources)
+  for (const [path, edges] of buildRubyGraph(rubySources)) graph.set(path, edges)
+  return graph
+}
 
 const IDLE: ImpactStatus = { selection: [], untested: [], full: false, reason: 'not computed yet' }
 const impact = atom({ plugin: 'test-impact', key: 'impact' } as const, IDLE, { shape: 'impact-1' })
@@ -61,22 +83,18 @@ async function computeImpact($: EngineInterface): Promise<ImpactStatus> {
   }
   // Untracked files are not in ls-files but are part of the change.
   const candidates = new Set([...parseNameList(tracked.stdout), ...changedPaths])
-  const { sources, skipped } = await readSources(
-    $,
-    [...candidates].filter((path) => JS_SOURCE.test(path)),
-  )
-  const graph = buildTypeScriptGraph(sources)
-  const isTest = ADAPTERS.javascript.isTestFile
+  const { sources, skipped } = await readSources($, [...candidates].filter(isSupportedSource))
+  const graph = buildDependencyGraph(sources)
   const changedSource = changedPaths.filter((path) => sources.has(path))
   const reached = new Set([...dependentsOf(graph, changedSource), ...changedSource])
-  const selection = [...reached].filter((path) => isTest(path)).sort()
+  const selection = [...reached].filter(isSupportedTest).sort()
   const untested = changedSource
-    .filter((path) => !isTest(path))
-    .filter((path) => ![...dependentsOf(graph, [path])].some((file) => isTest(file)))
+    .filter((path) => !isSupportedTest(path))
+    .filter((path) => ![...dependentsOf(graph, [path])].some(isSupportedTest))
     .sort()
   const traced =
     changedSource.length === 0
-      ? 'no JavaScript or TypeScript source changed'
+      ? 'no JavaScript, TypeScript, or Ruby source changed'
       : `${changedSource.length} changed source file(s) traced through the import graph`
   const reason =
     skipped > 0 ? `${traced}; ${skipped} file(s) too large or unreadable were left out` : traced
