@@ -310,6 +310,48 @@ function parseRfeMode(input) {
   return word === "auto" || word === "manual" || word === "off" ? word : null;
 }
 
+// packages/core/src/kit-state-root.ts
+function kitStateRootArgv() {
+  return ["kit", "state-root", "--json"];
+}
+function isText(value) {
+  return typeof value === "string" && value.length > 0;
+}
+function isAbsolutePath(value) {
+  return /^(\/|[A-Za-z]:[\\/])/.test(value);
+}
+function isSource(value) {
+  return value === "env" || value === "global-config" || value === "default";
+}
+function parseKitStateRoot(exitCode, stdout) {
+  if (exitCode !== 0) return { ok: false, error: `kit state-root exited ${exitCode}` };
+  let raw;
+  try {
+    raw = JSON.parse(stdout);
+  } catch {
+    return { ok: false, error: "kit state-root did not print JSON" };
+  }
+  if (typeof raw !== "object" || raw === null) {
+    return { ok: false, error: "kit state-root answer is not an object" };
+  }
+  const { projectRoot, stateRoot, projectId, source } = raw;
+  if (!isText(projectRoot) || !isText(stateRoot) || !isText(projectId)) {
+    return { ok: false, error: "kit state-root answer lacks projectRoot, stateRoot or projectId" };
+  }
+  if (!isAbsolutePath(projectRoot) || !isAbsolutePath(stateRoot)) {
+    return { ok: false, error: "kit state-root reported a relative path" };
+  }
+  if (!isSource(source)) return { ok: false, error: "kit state-root reported an unknown source" };
+  return { ok: true, value: { projectRoot, stateRoot, projectId, source } };
+}
+function runsDirFor(answer) {
+  const root = answer.projectRoot.replace(/\/+$/, "");
+  const state = answer.stateRoot.replace(/\/+$/, "");
+  if (state === root) return "runs";
+  if (state.startsWith(`${root}/`)) return `${state.slice(root.length + 1)}/runs`;
+  return `${state}/runs`;
+}
+
 // packages/core/src/ui.tsx
 var VERDICTS = {
   PASS: { tone: "success", glyph: "✓" },
@@ -401,6 +443,7 @@ var PANE = "rfe-explorer";
 var GIT_TIMEOUT_MS = 1e4;
 var MAX_RUNS_READ = 20;
 var RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+var STATE_ROOT_TIMEOUT_MS = 1e4;
 var IDLE = {
   status: "idle",
   runId: null,
@@ -424,19 +467,31 @@ async function readText($, path) {
     return null;
   }
 }
-async function runNames($) {
+async function runsRoot($) {
   try {
-    const entries = await $.fs.list(RFE_RUNS_DIR);
+    const res = await $.process.run(kitStateRootArgv(), { timeoutMs: STATE_ROOT_TIMEOUT_MS });
+    const answer = parseKitStateRoot(res.exitCode, res.stdout ?? "");
+    if (answer.ok) return { dir: runsDirFor(answer.value), notice: null };
+  } catch {
+  }
+  return {
+    dir: RFE_RUNS_DIR,
+    notice: "kit state-root unavailable; reading the repository-local .ai-kit/runs"
+  };
+}
+async function runNames($, dir) {
+  try {
+    const entries = await $.fs.list(dir);
     return entries.filter((entry) => entry.kind === "dir" && RUN_ID.test(entry.name)).sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, MAX_RUNS_READ).map((entry) => entry.name);
   } catch {
     return [];
   }
 }
-async function loadRuns($) {
+async function loadRuns($, dir) {
   const runs = [];
   const refused = [];
-  for (const runId of await runNames($)) {
-    const body = await readText($, `${RFE_RUNS_DIR}/${runId}/${RFE_SNAPSHOT_FILE}`);
+  for (const runId of await runNames($, dir)) {
+    const body = await readText($, `${dir}/${runId}/${RFE_SNAPSHOT_FILE}`);
     if (body === null) continue;
     const parsed = parseImpactSnapshot(body);
     if (parsed.ok) runs.push({ runId, snapshot: parsed.value });
@@ -464,22 +519,25 @@ async function buildView($) {
   const profile = await readText($, ".ai-kit/project.yml");
   if (profile === null || !profileEnablesRfe(profile))
     return { ...IDLE, status: "disabled", loadedAt };
-  const { runs, refused } = await loadRuns($);
+  const root = await runsRoot($);
+  const { runs, refused } = await loadRuns($, root.dir);
   const newest = newestSnapshot(runs);
   if (newest === null) {
-    const reason = refused.length > 0 ? refused.join("; ") : null;
-    return { ...IDLE, status: reason === null ? "empty" : "unavailable", reason, loadedAt };
+    if (refused.length > 0)
+      return { ...IDLE, status: "unavailable", reason: refused.join("; "), loadedAt };
+    return { ...IDLE, status: "empty", reason: root.notice, loadedAt };
   }
   const times = await modifiedTimes($, newest.snapshot.changedFiles);
   const freshness = snapshotFreshness(newest.snapshot, {
     commit: await headCommit($),
     editedSince: editedAfterSnapshot(newest.snapshot, times)
   });
+  const shown = root.notice === null ? freshness : { ...freshness, reason: `${freshness.reason}; ${root.notice}` };
   return {
     status: "ready",
     runId: newest.runId,
     impact: newest.snapshot,
-    freshness,
+    freshness: shown,
     reason: null,
     loadedAt
   };
