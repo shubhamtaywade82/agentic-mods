@@ -12,6 +12,9 @@ import {
   RFE_SNAPSHOT_FILE,
   editedAfterSnapshot,
   isRfeToolCall,
+  kitStateRootArgv,
+  parseKitStateRoot,
+  runsDirFor,
   newestSnapshot,
   parseImpactSnapshot,
   parseRfeMode,
@@ -29,6 +32,7 @@ const PANE = 'rfe-explorer'
 const GIT_TIMEOUT_MS = 10_000
 const MAX_RUNS_READ = 20
 const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+const STATE_ROOT_TIMEOUT_MS = 10_000
 
 const IDLE: RfeExplorerState = {
   status: 'idle',
@@ -60,9 +64,28 @@ async function readText($: EngineInterface, path: string): Promise<string | null
   }
 }
 
-async function runNames($: EngineInterface): Promise<string[]> {
+/**
+ * Asks the kit where its state lives, so the pane reads the same place the kit writes, including a relocated store.
+ * A kit that is missing or too old to know the command answers nothing usable. The pane then reads the
+ * repository-local path, and it says so.
+ */
+async function runsRoot($: EngineInterface): Promise<{ dir: string; notice: string | null }> {
   try {
-    const entries = await $.fs.list(RFE_RUNS_DIR)
+    const res = await $.process.run(kitStateRootArgv(), { timeoutMs: STATE_ROOT_TIMEOUT_MS })
+    const answer = parseKitStateRoot(res.exitCode, res.stdout ?? '')
+    if (answer.ok) return { dir: runsDirFor(answer.value), notice: null }
+  } catch {
+    // No kit on PATH, or the call failed: the repository-local path below is the fallback.
+  }
+  return {
+    dir: RFE_RUNS_DIR,
+    notice: 'kit state-root unavailable; reading the repository-local .ai-kit/runs',
+  }
+}
+
+async function runNames($: EngineInterface, dir: string): Promise<string[]> {
+  try {
+    const entries = await $.fs.list(dir)
     return entries
       .filter((entry) => entry.kind === 'dir' && RUN_ID.test(entry.name))
       .sort((a, b) => b.mtimeMs - a.mtimeMs)
@@ -75,11 +98,14 @@ async function runNames($: EngineInterface): Promise<string[]> {
 
 type Run = { runId: string; snapshot: ImpactSnapshot }
 
-async function loadRuns($: EngineInterface): Promise<{ runs: Run[]; refused: string[] }> {
+async function loadRuns(
+  $: EngineInterface,
+  dir: string,
+): Promise<{ runs: Run[]; refused: string[] }> {
   const runs: Run[] = []
   const refused: string[] = []
-  for (const runId of await runNames($)) {
-    const body = await readText($, `${RFE_RUNS_DIR}/${runId}/${RFE_SNAPSHOT_FILE}`)
+  for (const runId of await runNames($, dir)) {
+    const body = await readText($, `${dir}/${runId}/${RFE_SNAPSHOT_FILE}`)
     if (body === null) continue
     const parsed = parseImpactSnapshot(body)
     if (parsed.ok) runs.push({ runId, snapshot: parsed.value })
@@ -114,22 +140,29 @@ async function buildView($: EngineInterface): Promise<RfeExplorerState> {
   const profile = await readText($, '.ai-kit/project.yml')
   if (profile === null || !profileEnablesRfe(profile))
     return { ...IDLE, status: 'disabled', loadedAt }
-  const { runs, refused } = await loadRuns($)
+  const root = await runsRoot($)
+  const { runs, refused } = await loadRuns($, root.dir)
   const newest = newestSnapshot(runs)
   if (newest === null) {
-    const reason = refused.length > 0 ? refused.join('; ') : null
-    return { ...IDLE, status: reason === null ? 'empty' : 'unavailable', reason, loadedAt }
+    if (refused.length > 0)
+      return { ...IDLE, status: 'unavailable', reason: refused.join('; '), loadedAt }
+    return { ...IDLE, status: 'empty', reason: root.notice, loadedAt }
   }
   const times = await modifiedTimes($, newest.snapshot.changedFiles)
   const freshness = snapshotFreshness(newest.snapshot, {
     commit: await headCommit($),
     editedSince: editedAfterSnapshot(newest.snapshot, times),
   })
+  // A fallback is said in the pane, next to the freshness it qualifies, not only in the logs.
+  const shown =
+    root.notice === null
+      ? freshness
+      : { ...freshness, reason: `${freshness.reason}; ${root.notice}` }
   return {
     status: 'ready',
     runId: newest.runId,
     impact: newest.snapshot,
-    freshness,
+    freshness: shown,
     reason: null,
     loadedAt,
   }

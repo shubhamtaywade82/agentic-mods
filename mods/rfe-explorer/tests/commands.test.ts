@@ -60,7 +60,7 @@ function stubEngine(
     value: Object.keys(files)
       .filter((p) => p.endsWith('impact-analysis.json'))
       .map((p) => ({
-        name: p.split('/')[2] ?? '',
+        name: /runs\/([^/]+)\//.exec(p)?.[1] ?? '',
         kind: 'dir',
         size: 0,
         mtimeMs: NOW,
@@ -203,4 +203,36 @@ test('/rfe search with no kit installed says the kit is unavailable, and names t
   const answer = await $.command.run(input('rfe', 'search Widget'))
   expect(answer.text).toContain('RFE search unavailable: the Agentic SDLC Kit is not installed or not on PATH')
   expect(answer.text).toContain('npm install -g @agentic-sdlc-kit/cli')
+})
+
+const STATE_RUN = '/var/kit/shop-1a2b3c4d/runs/FEAT-001/code-intelligence/impact-analysis.json'
+const stateRootAnswer = (stateRoot: string, source: string): ProcessOutput => ({
+  stdout: JSON.stringify({ projectRoot: '/work/shop', stateRoot, projectId: 'shop-1a2b3c4d', source }),
+  stderr: '',
+  exitCode: 0,
+})
+
+test('/rfe reads the snapshot from the state root kit state-root reports, outside the repository', async ($, on) => {
+  stubEngine(on, { '.ai-kit/project.yml': PROFILE, [STATE_RUN]: SNAPSHOT }, 'abc1234def', (argv) =>
+    argv[1] === 'state-root' ? stateRootAnswer('/var/kit/shop-1a2b3c4d', 'global-config') : { stdout: 'abc1234def', stderr: '', exitCode: 0 },
+  )
+  const answer = await $.command.run(input('rfe'))
+  expect(answer.text).toContain('FEAT-001')
+  expect(answer.text).not.toContain('kit state-root unavailable')
+})
+
+test('/rfe reads the repository-local runs, and says so, when kit state-root is unavailable', async ($, on) => {
+  stubEngine(on, { '.ai-kit/project.yml': PROFILE, [RUN]: SNAPSHOT }, 'abc1234def')
+  const answer = await $.command.run(input('rfe'))
+  expect(answer.text).toContain('FEAT-001')
+  expect(answer.text).toContain('kit state-root unavailable; reading the repository-local .ai-kit/runs')
+})
+
+test('/rfe keeps the repository-local layout when kit state-root reports a root inside the repository', async ($, on) => {
+  stubEngine(on, { '.ai-kit/project.yml': PROFILE, [RUN]: SNAPSHOT }, 'abc1234def', (argv) =>
+    argv[1] === 'state-root' ? stateRootAnswer('/work/shop/.ai-kit', 'default') : { stdout: 'abc1234def', stderr: '', exitCode: 0 },
+  )
+  const answer = await $.command.run(input('rfe'))
+  expect(answer.text).toContain('FEAT-001')
+  expect(answer.text).not.toContain('kit state-root unavailable')
 })
