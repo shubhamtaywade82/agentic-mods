@@ -10,7 +10,13 @@ function commandInput(command: string) {
 }
 
 // An empty workspace: no stored values, no files, git and shell commands print nothing.
-function stubEngine(on: Parameters<Parameters<typeof test>[1]>[1]): void {
+function stubEngine(
+  on: Parameters<Parameters<typeof test>[1]>[1],
+  overrides: {
+    fsRead?: (path: string) => { value: string }
+    uiToast?: (e: unknown) => { value: undefined }
+  } = {},
+): void {
   const missing = (): never => {
     throw new Error('ENOENT: no such file')
   }
@@ -18,12 +24,14 @@ function stubEngine(on: Parameters<Parameters<typeof test>[1]>[1]): void {
   on('store.set', () => ({ value: undefined }))
   on('store.delete', () => ({ value: undefined }))
   on('clock.now', () => ({ value: 1_700_000_000_000 }))
-  on('fs.read', missing)
+  on('fs.read', (_$, e) =>
+    overrides.fsRead ? overrides.fsRead((e as { path: string }).path) : missing(),
+  )
   on('fs.stat', missing)
   on('fs.write', () => ({ value: undefined }))
   on('process.run', () => ({ value: { stdout: '', stderr: '', exitCode: 0 } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('ui.toast', () => ({ value: undefined }))
+  on('ui.toast', (_$, e) => (overrides.uiToast ? overrides.uiToast(e) : { value: undefined }))
   on('ui.status', () => ({ value: undefined }))
 }
 
@@ -41,4 +49,31 @@ test('dependency-radar lets a harmless Bash call through', async ($, on) => {
     () => 'denied',
   )
   expect(outcome).toBe('allowed')
+})
+
+test('dependency-radar warns when a Gemfile edit introduces a major Rails version bump', async ($, on) => {
+  let current = "gem 'rails', '~> 7.2.0'\n"
+  const toasts: string[] = []
+  stubEngine(on, {
+    fsRead: (path) => {
+      if (path === 'Gemfile' || path.endsWith('/Gemfile')) return { value: current }
+      throw new Error('ENOENT')
+    },
+    uiToast: (e) => {
+      toasts.push(JSON.stringify(e))
+      return { value: undefined }
+    },
+  })
+  on('tool.call', () => {
+    current = "gem 'rails', '~> 8.0.1'\n"
+    return { result: 'ok' }
+  })
+
+  await $.tool.call({
+    tool: 'Edit',
+    file_path: 'Gemfile',
+    old_string: "gem 'rails', '~> 7.2.0'",
+    new_string: "gem 'rails', '~> 8.0.1'",
+  })
+  expect(toasts.some((msg) => msg.includes('major change to rails'))).toBe(true)
 })

@@ -4,6 +4,7 @@ import type { EngineInterface, On } from 'claude-code'
 import {
   allowed,
   architectureDecision,
+  buildRubyConstantIndex,
   type Decision,
   describeDecision,
   extractImports,
@@ -13,6 +14,7 @@ import {
   newViolations,
   parseNameList,
   resolveJavaImport,
+  resolveRubyDependencies,
   resolveTypeScriptImport,
   stateRelativePath,
   registerCommand,
@@ -25,6 +27,7 @@ const MAX_SCAN_FILES = 2000
 const MAX_BYTES = 300_000
 const TS_FILE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/
 const JAVA_FILE = /\.java$/
+const RUBY_FILE = /\.rb$/
 
 const IDLE: ArchitectureStatus = {
   verdict: 'UNKNOWN',
@@ -39,6 +42,7 @@ const status = atom({ plugin: 'architecture-guard', key: 'status' } as const, ID
 function languageOf(path: string): ImportLanguage | null {
   if (TS_FILE.test(path)) return 'typescript'
   if (JAVA_FILE.test(path)) return 'java'
+  if (RUBY_FILE.test(path)) return 'ruby'
   return null
 }
 
@@ -61,10 +65,16 @@ async function baselineOf($: EngineInterface, file: string): Promise<Set<string>
   }
 }
 
-/** Repository files that the imports of `path` resolve to. */
-function targetsOf(path: string, content: string, known: ReadonlySet<string>): string[] {
+/** Repository files that the imports or autoloaded references of `path` resolve to. */
+function targetsOf(
+  path: string,
+  content: string,
+  known: ReadonlySet<string>,
+  rubyIndex?: ReadonlyMap<string, string | null>,
+): string[] {
   const language = languageOf(path)
   if (language === null) return []
+  if (language === 'ruby') return resolveRubyDependencies(path, content, known, rubyIndex)
   const specifiers = extractImports(language, content)
   const targets: string[] = []
   for (const specifier of specifiers) {
@@ -101,13 +111,18 @@ async function scan($: EngineInterface): Promise<string> {
   if (config.layers.length === 0) return 'No layers configured in .agentic-mods/config.json.'
   await $.store.delete('known')
   const known = await knownFiles($)
+  const rubyIndex = buildRubyConstantIndex(known)
   const sources = [...known].filter((path) => languageOf(path) !== null).slice(0, MAX_SCAN_FILES)
   const all: string[] = []
   for (const path of sources) {
     try {
       if ((await $.fs.stat(path)).size > MAX_BYTES) continue
       const content = await $.fs.read(path)
-      const found = findLayerViolations(config.layers, path, targetsOf(path, content, known))
+      const found = findLayerViolations(
+        config.layers,
+        path,
+        targetsOf(path, content, known, rubyIndex),
+      )
       for (const item of found) all.push(item.key)
     } catch {
       // unreadable file: skipped, and counted nowhere, so the baseline stays conservative

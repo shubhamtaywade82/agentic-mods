@@ -1,6 +1,6 @@
 # architecture-guard
 
-Checks imports in edited TypeScript, JavaScript and Java files against the layer rules in configuration. Existing violations in the baseline are grandfathered; only new ones are warned about or refused.
+Checks imports and autoloaded references in edited TypeScript, JavaScript, Java, and Ruby/Rails files against the layer rules in configuration. Existing violations in the baseline are grandfathered; only new ones are warned about or refused.
 
 ## Commands
 

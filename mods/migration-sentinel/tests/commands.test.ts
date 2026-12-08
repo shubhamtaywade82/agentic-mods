@@ -10,7 +10,10 @@ function commandInput(command: string) {
 }
 
 // An empty workspace: no stored values, no files, git and shell commands print nothing.
-function stubEngine(on: Parameters<Parameters<typeof test>[1]>[1]): void {
+function stubEngine(
+  on: Parameters<Parameters<typeof test>[1]>[1],
+  fsRead?: (path: string) => { value: string },
+): void {
   const missing = (): never => {
     throw new Error('ENOENT: no such file')
   }
@@ -18,7 +21,7 @@ function stubEngine(on: Parameters<Parameters<typeof test>[1]>[1]): void {
   on('store.set', () => ({ value: undefined }))
   on('store.delete', () => ({ value: undefined }))
   on('clock.now', () => ({ value: 1_700_000_000_000 }))
-  on('fs.read', missing)
+  on('fs.read', (_$, e) => (fsRead ? fsRead((e as { path: string }).path) : missing()))
   on('fs.stat', missing)
   on('fs.write', () => ({ value: undefined }))
   on('process.run', () => ({ value: { stdout: '', stderr: '', exitCode: 0 } }))
@@ -41,4 +44,26 @@ test('migration-sentinel lets a harmless Bash call through', async ($, on) => {
     () => 'denied',
   )
   expect(outcome).toBe('allowed')
+})
+
+test('/migration check detects destructive ActiveRecord DSL in db/migrate/*.rb', async ($, on) => {
+  stubEngine(on, (path) => {
+    if (
+      path === 'db/migrate/20260401_cleanup.rb' ||
+      path.endsWith('/db/migrate/20260401_cleanup.rb')
+    ) {
+      return {
+        value:
+          'class Cleanup < ActiveRecord::Migration[8.0]\n  def change\n    drop_table :legacy\n    add_index :users, :email\n  end\nend\n',
+      }
+    }
+    throw new Error('ENOENT')
+  })
+
+  const answer = await $.command.run({
+    ...commandInput('migration'),
+    args: 'check db/migrate/20260401_cleanup.rb',
+  })
+  expect(answer.text).toContain('destructive drop-table-rb')
+  expect(answer.text).toContain('review add-index-not-concurrent')
 })

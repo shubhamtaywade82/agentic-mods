@@ -3,7 +3,7 @@
     {
       "name": "architecture-guard",
       "version": "0.2.0",
-      "description": "Checks imports in edited TypeScript, JavaScript and Java files against the layer rules in configuration. Existing violations in the baseline are grandfathered; only new ones are warned about or refused.",
+      "description": "Checks imports and autoloaded references in edited TypeScript, JavaScript, Java, and Ruby/Rails files against the layer rules in configuration. Existing violations in the baseline are grandfathered; only new ones are warned about or refused.",
       "types": "./types/index.d.ts",
       "path": "mods/architecture-guard"
     },
@@ -170,7 +170,7 @@
     {
       "name": "migration-sentinel",
       "version": "0.2.0",
-      "description": "Reviews SQL migration edits for destructive and table-locking changes, records the verdict for release readiness, and never executes SQL.",
+      "description": "Reviews SQL and Rails ActiveRecord migration edits for destructive and table-locking changes, records the verdict for release readiness, and never executes SQL.",
       "types": "./types/index.d.ts",
       "path": "mods/migration-sentinel"
     },
@@ -270,7 +270,7 @@
     },
     {
       "name": "rfe-explorer",
-      "version": "0.1.1",
+      "version": "0.2.0",
       "description": "Shows the Rails Flow Explorer impact snapshot the Agentic SDLC Kit saved for the current run in a side pane: changed files, callers, data dependencies, tests and unverified risks, with revision freshness. Read-only; no model calls.",
       "types": "./types/index.d.ts",
       "path": "mods/rfe-explorer"
@@ -324,7 +324,7 @@
     {
       "name": "test-impact",
       "version": "0.2.0",
-      "description": "Maps changed JavaScript and TypeScript files to the tests that import them, flags changed code that no test reaches, and recommends the full suite for shared configuration. It selects tests and never runs them.",
+      "description": "Maps changed JavaScript, TypeScript, and Ruby/Rails files to the specs/tests that reach them, flags changed code that no test reaches, and recommends the full suite for shared configuration. It selects tests and never runs them.",
       "types": "./types/index.d.ts",
       "path": "mods/test-impact"
     },

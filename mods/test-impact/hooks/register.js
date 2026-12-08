@@ -8,6 +8,7 @@ var PY_TEST = /(^|\/)tests?\/|(^|\/)test_[^/]*\.py$|_test\.py$/;
 var GO_TEST = /_test\.go$/;
 var RUST_TEST = /(^|\/)tests\/[^/]+\.rs$/;
 var DOTNET_TEST = /(^|\/)[^/]*\.(Tests?|UnitTests?|IntegrationTests?)(\/|$)|Tests?\.cs$/;
+var RUBY_TEST = /(^|\/)(spec\/.*_spec|test\/(?:.*_test|test_[^/]*))\.rb$/;
 var ADAPTERS = {
   javascript: {
     id: "javascript",
@@ -50,6 +51,13 @@ var ADAPTERS = {
     language: "csharp",
     manifests: ["*.csproj", "*.sln"],
     isTestFile: (path) => DOTNET_TEST.test(path)
+  },
+  ruby: {
+    id: "ruby",
+    label: "Ruby / Rails",
+    language: "ruby",
+    manifests: ["Gemfile", "*.gemspec"],
+    isTestFile: (path) => RUBY_TEST.test(path)
   }
 };
 
@@ -117,6 +125,9 @@ var GO_BLOCK = /import\s*\(([\s\S]*?)\)/g;
 var GO_QUOTED = /"([^"]+)"/g;
 var RUST_USE = /^\s*(?:pub\s+)?use\s+([\w:]+)/gm;
 var CSHARP_USING = /^\s*using\s+(?:static\s+)?([\w.]+)\s*;/gm;
+var RUBY_REQUIRE = /^\s*require(?:_relative)?\s*(?:\(\s*)?['"]([^'"]+)['"]/gm;
+var RUBY_AUTOLOAD = /^\s*autoload\s+:\w+\s*,\s*['"]([^'"]+)['"]/gm;
+var RUBY_CONST = /\b[A-Z][A-Za-z0-9]*(?:::[A-Z][A-Za-z0-9]*)*\b/g;
 function collect(pattern, source, group = 1) {
   const found = [];
   for (const match of source.matchAll(pattern)) {
@@ -154,6 +165,9 @@ function extractImports(language, source) {
       break;
     case "csharp":
       found = collect(CSHARP_USING, source);
+      break;
+    case "ruby":
+      found = [...collect(RUBY_REQUIRE, source), ...collect(RUBY_AUTOLOAD, source)];
       break;
   }
   return [...new Set(found)];
@@ -194,6 +208,96 @@ function buildTypeScriptGraph(sources) {
       const target = resolveTypeScriptImport(file, specifier, known);
       if (target !== null && target !== file) edges.add(target);
     }
+    graph.set(file, edges);
+  }
+  return graph;
+}
+function resolveRubyImport(fromFile, specifier, known) {
+  const rel = specifier.endsWith(".rb") ? specifier : `${specifier}.rb`;
+  const relative = normalizeSegments(`${dirname(fromFile)}/${rel}`);
+  if (specifier.startsWith(".")) return known.has(relative) ? relative : null;
+  for (const candidate of [
+    relative,
+    rel,
+    `lib/${rel}`,
+    `spec/${rel}`,
+    `test/${rel}`,
+    `app/${rel}`
+  ]) {
+    if (known.has(candidate)) return candidate;
+  }
+  for (const path of known) {
+    const match = /(?:^|\/)app\/[^/]+(?:\/concerns)?\/(.+)$/.exec(path);
+    if (match?.[1] === rel) return path;
+  }
+  return null;
+}
+function rubyConstantKey(path) {
+  const appMatch = /(?:^|\/)app\/[^/]+\/(?:concerns\/)?(.+)\.rb$/.exec(path);
+  const raw = appMatch?.[1] ?? /(?:^|\/)lib\/(.+)\.rb$/.exec(path)?.[1];
+  if (raw === void 0) return null;
+  return raw.replace(/_/g, "").replace(/\//g, "::").toLowerCase();
+}
+function buildRubyConstantIndex(known) {
+  const index = /* @__PURE__ */ new Map();
+  const leaves = [];
+  const exact = /* @__PURE__ */ new Set();
+  for (const path of known) {
+    const key = rubyConstantKey(path);
+    if (key === null) continue;
+    index.set(key, path);
+    exact.add(key);
+    if (key.includes("::")) leaves.push([key.slice(key.lastIndexOf("::") + 2), path]);
+  }
+  for (const [leaf, path] of leaves) {
+    if (exact.has(leaf)) continue;
+    index.set(leaf, index.has(leaf) ? null : path);
+  }
+  return index;
+}
+function lookupRubyConstant(token, index) {
+  const lower = token.toLowerCase();
+  const direct = index.get(lower);
+  if (direct !== void 0) return direct;
+  if (!lower.includes("::")) return null;
+  return index.get(lower.slice(0, lower.lastIndexOf("::"))) ?? null;
+}
+function resolveRubyDependencies(fromFile, source, known, constantIndex = buildRubyConstantIndex(known)) {
+  const deps = /* @__PURE__ */ new Set();
+  for (const specifier of extractImports("ruby", source)) {
+    const target = resolveRubyImport(fromFile, specifier, known);
+    if (target !== null && target !== fromFile) deps.add(target);
+  }
+  for (const raw of source.split("\n")) {
+    const code = raw.replace(/^\s*#.*$|(\s)#(?!\{).*$/, "$1");
+    for (const match of code.matchAll(RUBY_CONST)) {
+      const target = lookupRubyConstant(match[0], constantIndex);
+      if (target !== null && target !== fromFile) deps.add(target);
+    }
+  }
+  return [...deps];
+}
+function rubyTestSubject(path, known) {
+  const specMatch = /^(.*\/)?spec\/(.+)_spec\.rb$/.exec(path);
+  const testMatch = specMatch === null ? /^(.*\/)?test\/(.+)_test\.rb$/.exec(path) : null;
+  const prefixMatch = specMatch === null && testMatch === null ? /^(.*\/)?test\/(.*\/)?test_([^/]+)\.rb$/.exec(path) : null;
+  const prefix = specMatch?.[1] ?? testMatch?.[1] ?? prefixMatch?.[1] ?? "";
+  const sub = specMatch?.[2] ?? testMatch?.[2] ?? (prefixMatch ? `${prefixMatch[2] ?? ""}${prefixMatch[3] ?? ""}` : null);
+  if (sub === null) return null;
+  for (const root of ["app", "lib"]) {
+    const candidate = `${prefix}${root}/${sub}.rb`;
+    if (known.has(candidate)) return candidate;
+  }
+  return null;
+}
+function buildRubyGraph(sources) {
+  const known = new Set(sources.keys());
+  const index = buildRubyConstantIndex(known);
+  const graph = /* @__PURE__ */ new Map();
+  for (const [file, source] of sources) {
+    const edges = new Set(resolveRubyDependencies(file, source, known, index));
+    const subject = rubyTestSubject(file, known);
+    if (subject !== null && subject !== file) edges.add(subject);
     graph.set(file, edges);
   }
   return graph;
@@ -254,7 +358,25 @@ var PANE = "test-impact";
 var MAX_FILES = 3e3;
 var MAX_BYTES = 3e5;
 var JS_SOURCE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
-var SHARED_CONFIG = /(^|\/)(package\.json|pnpm-lock\.yaml|package-lock\.json|yarn\.lock|tsconfig[^/]*\.json|jest\.config\.[cm]?[jt]s|vitest\.config\.[cm]?[jt]s|babel\.config\.[cm]?[jt]s|eslint\.config\.[cm]?[jt]s|turbo\.json)$/;
+var RUBY_SOURCE = /\.rb$/;
+var SHARED_CONFIG = /(^|\/)(package\.json|pnpm-lock\.yaml|package-lock\.json|yarn\.lock|tsconfig[^/]*\.json|jest\.config\.[cm]?[jt]s|vitest\.config\.[cm]?[jt]s|babel\.config\.[cm]?[jt]s|eslint\.config\.[cm]?[jt]s|turbo\.json|Gemfile|Gemfile\.lock|config\/routes\.rb|config\/application\.rb|db\/schema\.rb|db\/structure\.sql|spec\/rails_helper\.rb|spec\/spec_helper\.rb|test\/test_helper\.rb)$/;
+function isSupportedSource(path) {
+  return JS_SOURCE.test(path) || RUBY_SOURCE.test(path);
+}
+function isSupportedTest(path) {
+  return ADAPTERS.javascript.isTestFile(path) || ADAPTERS.ruby.isTestFile(path);
+}
+function buildDependencyGraph(sources) {
+  const jsSources = /* @__PURE__ */ new Map();
+  const rubySources = /* @__PURE__ */ new Map();
+  for (const [path, text] of sources) {
+    if (JS_SOURCE.test(path)) jsSources.set(path, text);
+    else if (RUBY_SOURCE.test(path)) rubySources.set(path, text);
+  }
+  const graph = buildTypeScriptGraph(jsSources);
+  for (const [path, edges] of buildRubyGraph(rubySources)) graph.set(path, edges);
+  return graph;
+}
 var IDLE = { selection: [], untested: [], full: false, reason: "not computed yet" };
 var impact = atom({ plugin: "test-impact", key: "impact" }, IDLE, { shape: "impact-1" });
 function runnerOf($) {
@@ -290,17 +412,13 @@ async function computeImpact($) {
     return fullSuite("shared configuration changed: run the full suite");
   }
   const candidates = /* @__PURE__ */ new Set([...parseNameList(tracked.stdout), ...changedPaths]);
-  const { sources, skipped } = await readSources(
-    $,
-    [...candidates].filter((path) => JS_SOURCE.test(path))
-  );
-  const graph = buildTypeScriptGraph(sources);
-  const isTest = ADAPTERS.javascript.isTestFile;
+  const { sources, skipped } = await readSources($, [...candidates].filter(isSupportedSource));
+  const graph = buildDependencyGraph(sources);
   const changedSource = changedPaths.filter((path) => sources.has(path));
   const reached = /* @__PURE__ */ new Set([...dependentsOf(graph, changedSource), ...changedSource]);
-  const selection = [...reached].filter((path) => isTest(path)).sort();
-  const untested = changedSource.filter((path) => !isTest(path)).filter((path) => ![...dependentsOf(graph, [path])].some((file) => isTest(file))).sort();
-  const traced = changedSource.length === 0 ? "no JavaScript or TypeScript source changed" : `${changedSource.length} changed source file(s) traced through the import graph`;
+  const selection = [...reached].filter(isSupportedTest).sort();
+  const untested = changedSource.filter((path) => !isSupportedTest(path)).filter((path) => ![...dependentsOf(graph, [path])].some(isSupportedTest)).sort();
+  const traced = changedSource.length === 0 ? "no JavaScript, TypeScript, or Ruby source changed" : `${changedSource.length} changed source file(s) traced through the import graph`;
   const reason = skipped > 0 ? `${traced}; ${skipped} file(s) too large or unreadable were left out` : traced;
   return { selection, untested, full: false, reason };
 }

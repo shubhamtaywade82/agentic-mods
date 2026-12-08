@@ -34,7 +34,11 @@ function plural(n: number, word: string): string {
 export function summarise(query: string, outcome: LiveOutcome): string {
   if (outcome.status !== 'ok') return `RFE search ${outcome.status}: ${outcome.message}`
   const { search } = outcome
-  const state = search.stale ? ', marked stale by the kit' : search.dirty ? ', uncommitted changes' : ''
+  const state = search.stale
+    ? ', marked stale by the kit'
+    : search.dirty
+      ? ', uncommitted changes'
+      : ''
   return `RFE search "${query}": ${plural(search.matches.length, 'match')} at ${search.revision}${state}.`
 }
 
@@ -55,7 +59,8 @@ async function askKit($: EngineInterface, query: string): Promise<LiveOutcome> {
 export async function runLiveSearch($: EngineInterface, rawQuery: string): Promise<string> {
   const query = rawQuery.trim()
   if (query === '') return 'Usage: /rfe search <query>'
-  if (query.length > MAX_QUERY_CHARS) return `The query is longer than ${MAX_QUERY_CHARS} characters.`
+  if (query.length > MAX_QUERY_CHARS)
+    return `The query is longer than ${MAX_QUERY_CHARS} characters.`
   const outcome = await askKit($, query)
   await update($, liveView, () => ({ query, outcome }))
   return summarise(query, outcome)
@@ -70,7 +75,9 @@ function noticeFor(search: { stale: boolean; dirty: boolean }): string {
 export function renderLive(kit: Kit, live: LiveState) {
   const { Box, Text } = kit
   const outcome = live.outcome
-  if (outcome === null) return null
+  if (outcome === null) {
+    return empty(kit, 'No live search run yet.', '/rfe search <query>')
+  }
   if (outcome.status !== 'ok') {
     return (
       <Box flexDirection="column">

@@ -65,7 +65,9 @@ var MANIFEST_FILES = [
   "Cargo.toml",
   "pom.xml",
   "build.gradle",
-  "build.gradle.kts"
+  "build.gradle.kts",
+  "Gemfile",
+  "Gemfile.lock"
 ];
 function isManifestFile(path) {
   const name = path.replace(/^.*\//, "");
@@ -81,6 +83,8 @@ function parseManifest(path, text) {
   if (name === "pom.xml") return parseMaven(text);
   if (name === "build.gradle" || name === "build.gradle.kts") return parseGradle(text);
   if (name.endsWith(".csproj")) return parseCsproj(text);
+  if (name === "Gemfile") return parseGemfile(text);
+  if (name === "Gemfile.lock") return parseGemfileLock(text);
   return [];
 }
 function parsePackageJson(text) {
@@ -215,6 +219,64 @@ function parseCsproj(text) {
       isDev: false,
       ecosystem: "nuget"
     });
+  }
+  return out;
+}
+function parseGemfile(text) {
+  const out = [];
+  const blockStack = [];
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (line === "" || line.startsWith("#")) continue;
+    if (/^group\b.*\bdo\s*$/.test(line)) {
+      blockStack.push(/:(?:development|test)\b/.test(line));
+      continue;
+    }
+    if (/\bdo\s*(?:\|[^|]*\|)?\s*$/.test(line) || /^(?:if|unless)\b/.test(line)) {
+      blockStack.push(blockStack[blockStack.length - 1] ?? false);
+      continue;
+    }
+    if (/^end(?:\s|#|$)/.test(line)) {
+      blockStack.pop();
+      continue;
+    }
+    const match = /^\s*gem\s+['"]([^'"]+)['"](.*)$/.exec(raw);
+    if (match === null) continue;
+    const rest = (match[2] ?? "").split("#")[0] ?? "";
+    const version = /^\s*,\s*['"]([~><=!\dv][^'"]*)['"]/.exec(rest)?.[1]?.trim() || "unpinned";
+    const isDevOpt = /\bgroup:\s*(?::(?:development|test)\b|\[[^\]]*:(?:development|test)\b)/.test(
+      rest
+    );
+    out.push({
+      name: match[1] ?? "",
+      version,
+      isDev: blockStack.some(Boolean) || isDevOpt,
+      ecosystem: "bundler"
+    });
+  }
+  return out;
+}
+function parseGemfileLock(text) {
+  const out = [];
+  let inSpecs = false;
+  for (const raw of text.split("\n")) {
+    if (raw === "" || /^[A-Z]/.test(raw)) {
+      inSpecs = false;
+      continue;
+    }
+    if (raw === "  specs:") {
+      inSpecs = true;
+      continue;
+    }
+    if (!inSpecs) continue;
+    const match = /^ {4}([A-Za-z0-9_.-]+)\s+\(([^)]+)\)\s*$/.exec(raw);
+    if (match !== null)
+      out.push({
+        name: match[1] ?? "",
+        version: match[2] ?? "",
+        isDev: false,
+        ecosystem: "bundler-lock"
+      });
   }
   return out;
 }

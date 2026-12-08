@@ -417,7 +417,8 @@ async function askKit($, query) {
 async function runLiveSearch($, rawQuery) {
   const query = rawQuery.trim();
   if (query === "") return "Usage: /rfe search <query>";
-  if (query.length > MAX_QUERY_CHARS) return `The query is longer than ${MAX_QUERY_CHARS} characters.`;
+  if (query.length > MAX_QUERY_CHARS)
+    return `The query is longer than ${MAX_QUERY_CHARS} characters.`;
   const outcome = await askKit($, query);
   await update($, liveView, () => ({ query, outcome }));
   return summarise(query, outcome);
@@ -429,7 +430,9 @@ function noticeFor(search) {
 function renderLive(kit, live) {
   const { Box, Text } = kit;
   const outcome = live.outcome;
-  if (outcome === null) return null;
+  if (outcome === null) {
+    return empty(kit, "No live search run yet.", "/rfe search <query>");
+  }
   if (outcome.status !== "ok") {
     return /* @__PURE__ */ h(Box, { flexDirection: "column" }, header(kit, { title: "RFE live search", meta: live.query ?? "" }), empty(kit, `${outcome.status}: ${outcome.message}`, "/rfe returns to the impact snapshot"));
   }
