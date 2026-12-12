@@ -5,6 +5,7 @@ Connects agentic-mods to the Agentic SDLC Kit: caches the task-scoped engineerin
 ## Commands
 
 - `/kit-context`
+- `/nemesis`
 
 ## Shared state
 
