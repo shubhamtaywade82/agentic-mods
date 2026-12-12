@@ -7,10 +7,11 @@ import {
   executesVerification,
   KIT_BACKED_WORKFLOWS,
   KIT_ID_PATTERN,
+  kitDisposition,
   kitOrchestrationArgv,
-  kitPhaseArgv,
   parseKitNextAction,
   parseKitVersion,
+  type KitDisposition,
   type KitMode,
   type KitNextAction,
 } from '@agentic-mods/core'
@@ -71,6 +72,14 @@ export async function kitNext(launch: Launch, featureId: string): Promise<KitSta
   }
   const parsed = parseKitNextAction(result.stdout)
   if (!parsed.ok) return { ok: false, message: `kit output refused: ${parsed.error}` }
+  // The answer must describe the run that was asked about. Without this check a phase could be launched
+  // for a different feature than the one the conductor stored.
+  if (parsed.value.featureId !== featureId) {
+    return {
+      ok: false,
+      message: `kit output refused: it answered for ${parsed.value.featureId}, not ${featureId}`,
+    }
+  }
   return { ok: true, action: parsed.value }
 }
 
@@ -124,10 +133,35 @@ export async function startKitRun(
 
 export type PhaseOutcome = { ok: boolean; text: string }
 
+/** The text for a kit answer the bridge does not drive. None of these is a success, and none launches anything. */
+function notDriven(
+  action: KitNextAction,
+  decision: Exclude<KitDisposition, { kind: 'drive' }>,
+): string {
+  switch (decision.kind) {
+    case 'refused':
+      return `workflow-conductor refused: ${decision.reason}.`
+    case 'done':
+      return `${action.requiredAction} has no command to run.`
+    case 'held':
+      return [
+        `${action.featureId} is held until a human answers these questions:`,
+        ...decision.questions.map((question) => `  ${question}`),
+        `Answer them with: ${action.nextInvocation}`,
+      ].join('\n')
+    case 'review':
+      return [
+        `${action.requiredAction} is a review step. The bridge does not run review commands.`,
+        `Run it with the kit: ${decision.invocation}`,
+        'Nothing is approved until the kit records a passed review.',
+      ].join('\n')
+  }
+}
+
 /**
  * Runs the phase the kit is waiting for. The argv comes from the kit's structured answer, never from its
  * human-readable next command. A phase that executes verification is refused unless the plan's commands
- * pass the process policy.
+ * pass the process policy. A held feature or a review step is reported, never run.
  */
 export async function runKitPhase(
   launch: Launch,
@@ -135,8 +169,9 @@ export async function runKitPhase(
   mode: KitMode,
   action: KitNextAction,
 ): Promise<PhaseOutcome> {
-  const argv = kitPhaseArgv(mode, action.featureId, action)
-  if (argv === null) return { ok: false, text: `${action.requiredAction} has no command to run.` }
+  const decision = kitDisposition(mode, action.featureId, action)
+  if (decision.kind !== 'drive') return { ok: false, text: notDriven(action, decision) }
+  const argv = decision.argv
   if (executesVerification(action)) {
     const refusal = await planRefusal(readFile, action.featureId)
     if (refusal !== null) return { ok: false, text: refusal }
