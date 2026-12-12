@@ -807,10 +807,10 @@ async function audit($, record) {
   }
   await $.fs.write(path, appendJsonLine(existing, auditLine(record, Date.now()), AUDIT_CAP));
 }
-async function decide($, kind, origin, target, allowed) {
+async function decide($, kind, origin, target, allowed2) {
   if (origin === "engine" || isTrustedMod(origin)) return null;
   const config = (await loadConfig((path) => $.fs.read(path))).value.firewall;
-  const isAllowed = allowed.includes(target);
+  const isAllowed = allowed2.includes(target);
   await audit($, { plugin: PLUGIN, kind, origin, target, allowed: isAllowed, mode: config.mode });
   if (isAllowed || config.mode === "observe") return null;
   const message = `mod-firewall: ${origin} may not ${kind === "http" ? "reach" : "start"} ${target}. Add it to .agentic-mods/config.json under firewall to allow it.`;
