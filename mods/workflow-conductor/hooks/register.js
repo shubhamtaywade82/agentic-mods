@@ -415,7 +415,13 @@ var REQUIRED_ACTIONS = [
   "task.green",
   "task.refactor",
   "feature.verify",
-  "run.completed"
+  "run.completed",
+  "review.start",
+  "review.collect",
+  "review.analyze",
+  "review.resolve",
+  "review.verify",
+  "human.clarification"
 ];
 var PHASES = ["red", "green", "refactor"];
 var KIT_BACKED_WORKFLOWS = {
@@ -512,6 +518,12 @@ function kitPhaseArgv(mode, featureId, action2) {
   if (action2.featureId !== featureId) return null;
   switch (action2.requiredAction) {
     case "run.completed":
+    case "review.start":
+    case "review.collect":
+    case "review.analyze":
+    case "review.resolve":
+    case "review.verify":
+    case "human.clarification":
       return null;
     case "feature.start":
       return ["kit", mode, featureId, "start"];
@@ -526,12 +538,38 @@ function kitPhaseArgv(mode, featureId, action2) {
     }
   }
 }
+function kitDisposition(mode, featureId, action2) {
+  if (!KIT_ID_PATTERN.test(featureId) || action2.featureId !== featureId) {
+    return { kind: "refused", reason: `kit answer is for ${action2.featureId}, not ${featureId}` };
+  }
+  if (action2.requiredAction === "run.completed") return { kind: "done" };
+  if (action2.requiredAction === "human.clarification") {
+    if (action2.blockingQuestions.length === 0) {
+      return {
+        kind: "refused",
+        reason: "kit holds the feature for a human but names no open question"
+      };
+    }
+    return { kind: "held", questions: action2.blockingQuestions };
+  }
+  if (action2.requiredAction.startsWith("review.")) {
+    return { kind: "review", invocation: action2.nextInvocation };
+  }
+  const argv = kitPhaseArgv(mode, featureId, action2);
+  if (argv === null) {
+    return {
+      kind: "refused",
+      reason: `${action2.requiredAction} has no command the bridge can build`
+    };
+  }
+  return { kind: "drive", argv };
+}
 function kitOrchestrationArgv(mode, featureId) {
   if (!KIT_ID_PATTERN.test(featureId)) return null;
   return ["kit", mode, featureId, "run"];
 }
 function executesVerification(action2) {
-  return action2.requiredAction !== "feature.start" && action2.requiredAction !== "run.completed";
+  return action2.requiredAction.startsWith("task.") || action2.requiredAction === "feature.verify";
 }
 function deniedPlanCommands(planText) {
   let plan2;
@@ -782,6 +820,12 @@ async function kitNext(launch, featureId) {
   }
   const parsed = parseKitNextAction(result.stdout);
   if (!parsed.ok) return { ok: false, message: `kit output refused: ${parsed.error}` };
+  if (parsed.value.featureId !== featureId) {
+    return {
+      ok: false,
+      message: `kit output refused: it answered for ${parsed.value.featureId}, not ${featureId}`
+    };
+  }
   return { ok: true, action: parsed.value };
 }
 async function planRefusal(readFile, featureId) {
@@ -821,9 +865,30 @@ async function startKitRun(launch, workflow, featureId) {
     started: { workflow, featureId }
   };
 }
+function notDriven(action2, decision) {
+  switch (decision.kind) {
+    case "refused":
+      return `workflow-conductor refused: ${decision.reason}.`;
+    case "done":
+      return `${action2.requiredAction} has no command to run.`;
+    case "held":
+      return [
+        `${action2.featureId} is held until a human answers these questions:`,
+        ...decision.questions.map((question) => `  ${question}`),
+        `Answer them with: ${action2.nextInvocation}`
+      ].join("\n");
+    case "review":
+      return [
+        `${action2.requiredAction} is a review step. The bridge does not run review commands.`,
+        `Run it with the kit: ${decision.invocation}`,
+        "Nothing is approved until the kit records a passed review."
+      ].join("\n");
+  }
+}
 async function runKitPhase(launch, readFile, mode, action2) {
-  const argv = kitPhaseArgv(mode, action2.featureId, action2);
-  if (argv === null) return { ok: false, text: `${action2.requiredAction} has no command to run.` };
+  const decision = kitDisposition(mode, action2.featureId, action2);
+  if (decision.kind !== "drive") return { ok: false, text: notDriven(action2, decision) };
+  const argv = decision.argv;
   if (executesVerification(action2)) {
     const refusal = await planRefusal(readFile, action2.featureId);
     if (refusal !== null) return { ok: false, text: refusal };
