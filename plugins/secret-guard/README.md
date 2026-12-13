@@ -58,6 +58,15 @@ fail-closed (deny) so unscanned content is never written.
 - Gitleaks integration (optional extended scanner; M11-03).
 - Redaction of non-text result fields (currently only the `text` the
   model reads is rewritten).
+- **Bash-mediated writes (SEC-05).** The Bash gate is git-shaped only: it
+  inspects what a `git commit` / `git push` is about to put into history.
+  A shell redirect — `echo $TOKEN > .env.prod`, `cp .env dist/`,
+  `sed ... > config/local.yml` — bypasses the Write gate entirely, and is
+  caught only later, at commit/push time — or **never**, if the file stays
+  out of git (`.gitignore`d `.env*` is exactly where secrets live). Do not
+  rely on secret-guard alone to keep secrets out of untracked files; keep
+  real credentials in a secret manager, not in files an agent's Bash can
+  redirect into. A future gate may scan `>`-redirect bodies as writes.
 
 ## Install (user scope)
 
@@ -77,6 +86,22 @@ Or from a local clone: `claude plugin marketplace add <clone-path>` then `claude
 
 Text over `maxInputChars` is never reported as clean. `redactSecrets` returns `status: 'not-scanned'` (`fullyRedacted: false`) with a `[WITHHELD: ...]` marker instead of the raw text; the tool-result hook surfaces the marker and logs it. A staged diff the scanner skipped (`skipped-too-large`, `skipped-ignored`) denies the commit/push instead of passing it through. `status` is one of `verified-clean`, `redacted`, `not-scanned`, `failed`.
 
+## ignorePaths: an explicit, logged write-side allow
+
+`policy.ignorePaths` (exact paths, same semantics as the kit core) turns off write
+scanning for those paths — a deliberate user override. The two gates treat a skip
+differently, on purpose:
+
+- **Write/Edit/NotebookEdit:** the write proceeds, and every skip is logged
+  (`secret-guard: write to <path> skipped — path is in ignorePaths (not scanned)`),
+  so a skipped write is never mistaken for a scanned one.
+- **git commit/push:** denied. History outlives any ignore configuration — a file
+  ignored today can be pushed from a machine with a different policy tomorrow — so
+  an ignored path never exempts a commit or push.
+
+The asymmetry is intentional: write-time scoping protects the working session;
+git-time refusal protects the permanent record.
+
 ## Git commit/push detection and what is scanned
 
 The hook finds history-changing Git commands from the parsed command
@@ -85,16 +110,16 @@ nested shells, and ignores quoted text that merely mentions Git.
 
 Pushes use a deliberately narrow allowlist:
 
-| Command                                                                                                    | Result                                                            |
-| ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| `git push`                                                                                                 | Allowed after scanning locally reachable commit history           |
-| `git push origin`                                                                                          | Allowed after the same conservative scan                          |
-| `git push --force origin`                                                                                  | Allowed; force changes update semantics, not the source-ref scope |
-| `git push -v origin`                                                                                       | Allowed; verbose is transport/output-only                         |
-| `git push origin main`                                                                                     | Denied: explicit refspec                                          |
-| `git push --all`, `--tags`, or `--mirror`                                                                  | Denied: unsupported ref selection                                 |
-| `git -C sub push`, `git --git-dir ... push`, `cd sub && git push`, or a `GIT_DIR`/`GIT_WORK_TREE` override | Denied: scan repository context cannot be proven                  |
-| Unknown flags, multiple positional arguments, or nesting too deep to inspect                               | Denied: target scope is uncertain                                 |
+| Command | Result |
+| --- | --- |
+| `git push` | Allowed after scanning locally reachable commit history |
+| `git push origin` | Allowed after the same conservative scan |
+| `git push --force origin` | Allowed; force changes update semantics, not the source-ref scope |
+| `git push -v origin` | Allowed; verbose is transport/output-only |
+| `git push origin main` | Denied: explicit refspec |
+| `git push --all`, `--tags`, or `--mirror` | Denied: unsupported ref selection |
+| `git -C sub push`, `git --git-dir ... push`, `cd sub && git push`, or a `GIT_DIR`/`GIT_WORK_TREE` override | Denied: scan repository context cannot be proven |
+| Unknown flags, multiple positional arguments, or nesting too deep to inspect | Denied: target scope is uncertain |
 
 For an accepted push, the guard runs
 `git log -p --format= --all --not --remotes`. This is intentionally broader

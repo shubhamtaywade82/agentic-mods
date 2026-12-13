@@ -35,10 +35,17 @@
 // classified by tokens (policies/classify.ts), not substrings, so split flags,
 // +refspec pushes, wrappers and sh -c bodies are seen.
 
-import type { EngineInterface, On } from 'claude-code'
-import { atom, read } from 'claude-code'
-import { decideBash } from '../policies/decision'
-import type { PolicyContext } from '../policies/types'
+import type { EngineInterface, On, ToolCallResult } from 'claude-code';
+import { atom, read } from 'claude-code';
+import { decideBashWrites, scanBashWrites } from '../policies/bash-control-plane';
+import { decideBash, strictestDecision, type HookDecision } from '../policies/decision';
+import {
+  decideControlPlaneWrite,
+  featureOfPath,
+  isGlobalKitConfig,
+  repoRelative,
+} from '../policies/write-guard';
+import type { PolicyContext } from '../policies/types';
 
 // The context state key, declared in contract.d.ts. read() resolves to
 // the stored context or the interactive default when unset.
@@ -47,10 +54,94 @@ const CONTEXT = atom(
   {
     interactive: true,
   } as PolicyContext,
-)
+);
 
 async function getContext($: EngineInterface): Promise<PolicyContext> {
-  return read($, CONTEXT)
+  return read($, CONTEXT);
+}
+
+const FEATURE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/**
+ * Whether a feature has its criteria lock. `test -e` through argv (no shell): exit 0 is locked, exit 1
+ * is unlocked. Anything else, or a failed probe, is locked, so an unknown state never lets a write through.
+ */
+async function featureLocked($: EngineInterface, root: string, featureId: string): Promise<boolean> {
+  if (!FEATURE_ID.test(featureId)) return true;
+  const probe = await $.process
+    .run(['test', '-e', `${root}/docs/plans/${featureId}/criteria-lock.json`])
+    .catch(() => undefined);
+  return probe?.exitCode !== 1;
+}
+
+async function featureLockedIn($: EngineInterface, root: string, rel: string): Promise<boolean> {
+  const featureId = featureOfPath(rel);
+  if (featureId === undefined) return false;
+  return featureLocked($, root, featureId);
+}
+
+/**
+ * The control-plane verdict for a Bash command. Probes the lock of each feature whose plan or spec the
+ * command writes, and only when no reason governs regardless of locks.
+ */
+async function bashWriteDecision(
+  $: EngineInterface,
+  command: string,
+  context: PolicyContext,
+): Promise<HookDecision> {
+  const scan = scanBashWrites(command);
+  if (scan.reasons.length > 0 || scan.features.length === 0) {
+    return decideBashWrites(scan, () => true, context);
+  }
+  const root = await $.session.cwd();
+  const locks = new Map<string, boolean>();
+  for (const featureId of scan.features) {
+    locks.set(featureId, await featureLocked($, root, featureId));
+  }
+  return decideBashWrites(scan, (featureId) => locks.get(featureId) ?? true, context);
+}
+
+function targetOf(e: { file_path?: unknown; notebook_path?: unknown }): string | undefined {
+  const target = e.file_path ?? e.notebook_path;
+  return typeof target === 'string' ? target : undefined;
+}
+
+/**
+ * Governs one agent write to kit-owned control-plane state. Ask when interactive, and refuse when
+ * the question is unanswered or the session is non-interactive. Writes outside the repository and
+ * writes the rule does not govern are forwarded unchanged.
+ */
+async function governWrite(
+  $: EngineInterface,
+  target: string | undefined,
+  forward: () => Promise<ToolCallResult<string>>,
+): Promise<ToolCallResult<string>> {
+  if (target === undefined || target === '') {
+    return { deny: 'sdlc-guard: write target unknown — refusing (fail closed)' };
+  }
+  const root = await $.session.cwd();
+  const rel = repoRelative(root, target);
+  if (rel === undefined && !isGlobalKitConfig(target)) return forward();
+  const locked = rel !== undefined && (await featureLockedIn($, root, rel));
+  const decision = decideControlPlaneWrite(rel ?? target, await getContext($), locked, rel === undefined);
+  if (decision.kind === 'allow') return forward();
+  if (decision.kind === 'deny') {
+    $.ui.log(`sdlc-guard: denied — ${decision.reason}`);
+    return { deny: decision.reason };
+  }
+  $.ui.log(`sdlc-guard: approval required — ${decision.reason}`);
+  let answer = 'Refuse';
+  try {
+    answer = await $.ui.ask(`${decision.reason} — allow this write?\n${target}`, ['Allow write', 'Refuse']);
+  } catch {
+    // Dismissed, or nobody to ask (a headless run): refuse.
+  }
+  if (answer !== 'Allow write') {
+    $.ui.log('sdlc-guard: user refused the write');
+    return { deny: `${decision.reason} — declined by the user` };
+  }
+  $.ui.log('sdlc-guard: user approved the write');
+  return forward();
 }
 
 export function register(on: On): void {
@@ -58,49 +149,70 @@ export function register(on: On): void {
   // The tool's arguments live under e.input for this event (untyped on
   // the official engine).
   on('tool.check', { tool: 'Bash' }, async ($, e, next) => {
-    const input = e.input as { command?: unknown } | undefined | null
-    const command = input?.command
-    if (typeof command !== 'string') return next(e)
-    const decision = decideBash(command, await getContext($))
-    if (decision.kind === 'deny') return { decision: 'deny', reason: decision.reason }
-    if (decision.kind === 'ask') return { decision: 'ask', reason: decision.reason }
-    return next(e)
+    const input = e.input as { command?: unknown } | undefined | null;
+    const command = input?.command;
+    if (typeof command !== 'string') return next(e);
+    const decision = decideBash(command, await getContext($));
+    if (decision.kind === 'deny') return { decision: 'deny', reason: decision.reason };
+    if (decision.kind === 'ask') return { decision: 'ask', reason: decision.reason };
+    return next(e);
   }).catch(() => ({
     decision: 'deny',
     reason: 'sdlc-guard: internal error — refusing (fail closed)',
-  }))
+  }));
 
   // tool.call: pre-execution governance for Bash destructive commands.
   // The command is a field of the event: e.command (the matcher narrows e
   // to the Bash variant).
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
-    const command = e.command
-    if (typeof command !== 'string') return next(e)
-    const decision = decideBash(command, await getContext($))
+    const command = e.command;
+    if (typeof command !== 'string') return next(e);
+    const context = await getContext($);
+    const decision = strictestDecision(
+      decideBash(command, context),
+      await bashWriteDecision($, command, context),
+    );
     if (decision.kind === 'deny') {
-      $.ui.log(`sdlc-guard: denied — ${decision.reason}`)
-      return { deny: decision.reason }
+      $.ui.log(`sdlc-guard: denied — ${decision.reason}`);
+      return { deny: decision.reason };
     }
     if (decision.kind === 'ask') {
       // Ask the user; start from the safe answer so an unanswered question
       // (dismissed dialog, headless run) REFUSES the command.
-      $.ui.log(`sdlc-guard: approval required — ${decision.reason}`)
-      let answer = 'Refuse'
+      $.ui.log(`sdlc-guard: approval required — ${decision.reason}`);
+      let answer = 'Refuse';
       try {
-        answer = await $.ui.ask(`${decision.reason} — run this command?\n${command}`, [
-          'Run it',
-          'Refuse',
-        ])
+        answer = await $.ui.ask(
+          `${decision.reason} — run this command?\n${command}`,
+          ['Run it', 'Refuse'],
+        );
       } catch {
         // Dismissed, or nobody to ask (e.g. a headless run): refuse.
       }
       if (answer !== 'Run it') {
-        $.ui.log('sdlc-guard: user refused the command')
-        return { deny: `${decision.reason} — declined by the user` }
+        $.ui.log('sdlc-guard: user refused the command');
+        return { deny: `${decision.reason} — declined by the user` };
       }
-      $.ui.log('sdlc-guard: user approved the command')
-      return next(e)
+      $.ui.log('sdlc-guard: user approved the command');
+      return next(e);
     }
-    return next(e)
-  }).catch(() => ({ deny: 'sdlc-guard: internal error — refusing (fail closed)' }))
+    return next(e);
+  }).catch(() => ({ deny: 'sdlc-guard: internal error — refusing (fail closed)' }));
+
+  // Control-plane writes (policies/write-guard.ts): kit-owned state, any criteria lock, and a plan
+  // or spec once its feature is locked. This guard runs only under Claude Code; no other host gets
+  // write interception from it.
+  on('tool.call', { tool: 'Edit' }, async ($, e, next) => {
+    return governWrite($, targetOf(e), () => next(e));
+  }).catch(() => ({ deny: 'sdlc-guard: internal error — refusing (fail closed)' }));
+
+  on('tool.call', { tool: ['Write', 'NotebookEdit'] }, async ($, e, next) => {
+    return governWrite($, targetOf(e), () => next(e));
+  }).catch(() => ({ deny: 'sdlc-guard: internal error — refusing (fail closed)' }));
+
+  // Headless sessions deny governed writes outright instead of asking. The default stays
+  // interactive, and an unanswered question still refuses, so a missed start event fails closed.
+  on('session.start', async ($, e) => {
+    await $.state.set({ plugin: 'sdlc-guard', key: 'context' }, { interactive: e.isInteractive });
+  });
 }

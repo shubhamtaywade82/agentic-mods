@@ -72,3 +72,4 @@ export function decideGate(
     ruleIds: result.ruleIds,
   };
 }
+
