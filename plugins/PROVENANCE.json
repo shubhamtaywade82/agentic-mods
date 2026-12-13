@@ -13,9 +13,10 @@
     "vitest.config.ts",
     "package.json",
     "tsconfig.json",
-    ".claude-plugin/types"
+    ".claude-plugin/types",
+    "tsconfig.test.json"
   ],
-  "generatedAt": "2026-12-13T21:41:11Z",
+  "generatedAt": "2026-12-13T22:04:27Z",
   "syncVerifiedBy": "scripts/sync-vendored-plugins.mjs",
   "sourcePluginPaths": {
     "sdlc-guard": "plugins/sdlc-guard",
@@ -33,11 +34,13 @@
         "contract.d.ts": "sha256:f471dcb483928b7f01ab43934ee395196441c443a2f488125394a34a69915519",
         "hooks/hooks.json": "sha256:232a87ccb8eb1e6c8612c03d31cb3d3f1888a5a424a900d12ada6eb85f310134",
         "hooks/register.ts": "sha256:dba2efe3fd11859b0405aee25eb82d9498ab3ba670f3e75e70994322308fa863",
+        "policies/bash-control-plane.ts": "sha256:c1f8f83e48aabc35f86b3a7123ce5d33067656e7fc3001f75498993b7d0b94e6",
         "policies/classify.ts": "sha256:e4989b0552bcae1e36ec5f013aa897112f749b77abdcd2def6f010458e0e8634",
         "policies/command-parser.ts": "sha256:f91394c0fd626e732568539ce3cd26f9f90ca359c8406f55c4f022d956496677",
         "policies/decision.ts": "sha256:f791015c3d0cb27845d2f7b9548ff9c2f5fc32123f73f3e5c7abc9885628f39e",
         "policies/evaluator.ts": "sha256:44e8ecc7276e6c10ff5f5f2a86b67fbc525f6c6d86fd8f8d253f1258667c5862",
-        "policies/types.ts": "sha256:f8b8941fcddd4cea9730366eb0590b9ed64bd60623d70dd77331c71f20b13bfd"
+        "policies/types.ts": "sha256:f8b8941fcddd4cea9730366eb0590b9ed64bd60623d70dd77331c71f20b13bfd",
+        "policies/write-guard.ts": "sha256:1ccb79d56dbadf6884726c312ffa05679040f1aac45be29a09b44b1eed65e57d"
       }
     },
     "secret-guard": {
