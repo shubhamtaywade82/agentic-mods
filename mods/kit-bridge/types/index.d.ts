@@ -31,10 +31,29 @@ export type KitBridgeState = {
   changedFiles: string[]
 }
 
+// The kit's `kit review <id> verdict --json` (review-status/1, kit 523550f). Only the kit's own gate
+// is ever `gateOpen: true`; a `null` runId means no review run has been named yet.
+export type KitBridgeReviewState =
+  | { kind: 'unset'; runId: null; reason: string }
+  | { kind: 'unavailable'; runId: string; reason: string }
+  | {
+      kind: 'ready'
+      runId: string
+      status: {
+        schemaVersion: 1
+        runId: string
+        verdict: 'passed' | 'none'
+        freshness: 'fresh' | 'stale' | 'unknown' | 'none'
+        gateOpen: boolean
+        reason: string | null
+      }
+    }
+
 declare module 'claude-code' {
   interface PluginState {
     'kit-bridge': {
       context: Shaped<KitBridgeState>
+      review: Shaped<KitBridgeReviewState>
     }
   }
 }

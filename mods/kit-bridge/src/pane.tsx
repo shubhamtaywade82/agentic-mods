@@ -3,16 +3,17 @@
 // its statement and nothing that could read as that rule's pass or fail.
 
 import type { RenderElement } from 'claude-code'
-import { kitLook, rulesBlockingFirst } from '@agentic-mods/core'
+import { kitLook, reviewView, rulesBlockingFirst, type ReviewState } from '@agentic-mods/core'
 import type { KitBridgeState } from '../types'
 import { card, chip, empty, header, type Kit } from '../../../packages/core/src/ui'
 
 const MAX_RULES = 12
 
-export function renderPane(kit: Kit, state: KitBridgeState): RenderElement {
+export function renderPane(kit: Kit, state: KitBridgeState, review: ReviewState): RenderElement {
   const { Box, Text } = kit
   const look = kitLook(state.verdict.verdict)
   const rules = rulesBlockingFirst(state.context?.rules ?? [])
+  const reviewed = reviewView(review)
   return (
     <Box flexDirection="column">
       {header(kit, {
@@ -25,6 +26,12 @@ export function renderPane(kit: Kit, state: KitBridgeState): RenderElement {
         title: `constitution  ${state.verdict.verdict}`,
         look,
         lines: [state.verdict.reason],
+      })}
+      {card(kit, {
+        key: 'review',
+        title: reviewed.title,
+        look: reviewed.look,
+        lines: [...reviewed.lines],
       })}
       {rules.length === 0 ? empty(kit, 'No rules in the kit context.', '/kit-context to fetch it') : null}
       {rules.slice(0, MAX_RULES).map((rule) =>

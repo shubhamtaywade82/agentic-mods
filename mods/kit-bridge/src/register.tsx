@@ -23,6 +23,7 @@ import {
 import type { KitBridgeState } from '../types'
 import { band } from '../../../packages/core/src/ui'
 import { renderPane } from './pane'
+import { currentReviewState, refreshReview, reviewSubcommand } from './review'
 
 const GIT_TIMEOUT_MS = 15_000
 const KIT_TIMEOUT_MS = 30_000
@@ -198,7 +199,8 @@ export function register(on: On): void {
     })
     await registerCommand($, {
       name: 'nemesis',
-      description: 'Open the kit pane, or run /nemesis doctor to diagnose the kit bridge',
+      description:
+        'Open the kit pane, name a review run with /nemesis review <id>, or run /nemesis doctor',
     })
     await refresh($)
     return next(e)
@@ -209,6 +211,9 @@ export function register(on: On): void {
   on('turn.start', async ($, e, next) => {
     const files = await changedFiles($)
     if (keyOf(files) !== lastKey && inFlight === null) void refresh($).catch(() => undefined)
+    // The review's freshness depends on content, not on the file list, so a named review is asked again
+    // on every turn. With no review named this does nothing.
+    void refreshReview($).catch(() => undefined)
     return next(e)
   }).catch(async () => undefined)
 
@@ -219,8 +224,11 @@ export function register(on: On): void {
   on('command.run', { command: 'nemesis' }, async ($, e) => {
     const sub = e.args.trim()
     if (sub === 'doctor') return { text: kitDoctorLines(await doctorFacts($)).join('\n') }
-    if (sub.length > 0) return { text: 'Usage: /nemesis [doctor]' }
+    const reviewed = await reviewSubcommand($, sub)
+    if (reviewed !== null) return { text: reviewed }
+    if (sub.length > 0) return { text: 'Usage: /nemesis [doctor | review <id>]' }
     const state = await refresh($)
+    await refreshReview($)
     await $.ui.open({ id: PANE, title: 'Kit' })
     return { text: renderState(state) }
   })
@@ -234,7 +242,7 @@ export function register(on: On): void {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    return renderPane($.ui.resolve(e), await currentKitState($))
+    return renderPane($.ui.resolve(e), await currentKitState($), await currentReviewState($))
   })
 
 }
