@@ -1,5 +1,7 @@
 // Parser for `ecosystem-status/1`: the read-only snapshot `kit ecosystem status --json` prints. It says
-// which tools the kit can reach (memory, repository intelligence, the Rails pack, this mod). It carries
+// which components the kit reports and whether each is present. The component list is open: the kit names
+// what it reports (today the kit itself, agent-memory on PATH, and the user's MCP registry), and this parser
+// never assumes a fixed set. It carries
 // facts, never verdicts: a component that is absent is `present: false`, and nothing here says a gate
 // passed.
 //
