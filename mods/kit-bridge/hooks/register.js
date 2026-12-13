@@ -1,5 +1,5 @@
 // mods/kit-bridge/src/register.tsx
-import { atom, read, update } from "claude-code";
+import { atom as atom2, read as read2, update as update2 } from "claude-code";
 
 // packages/core/src/paths.ts
 var STATE_DIR = ".agentic-mods";
@@ -27,9 +27,125 @@ var CONFIG_PATH = `${STATE_DIR}/config.json`;
 var encoder = new TextEncoder();
 
 // packages/core/src/kit-bridge.ts
+var KIT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 function parseKitVersion(output) {
   const match = /(\d+\.\d+\.\d+)/.exec(output);
   return match?.[1] ?? null;
+}
+
+// packages/core/src/review-status.ts
+var REVIEW_STATUS_SCHEMA_VERSION = 1;
+var VERDICTS = ["passed", "none"];
+var FRESHNESS = ["fresh", "stale", "unknown", "none"];
+var REVIEW_KEYS = [
+  "freshness",
+  "gateOpen",
+  "reason",
+  "runId",
+  "schemaVersion",
+  "verdict"
+];
+function kitReviewVerdictArgv(runId) {
+  return KIT_ID_PATTERN.test(runId) ? ["kit", "review", runId, "verdict", "--json"] : null;
+}
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function hasExactKeys(value, keys) {
+  const actual = Object.keys(value).sort();
+  return actual.length === keys.length && actual.every((key, index) => key === keys[index]);
+}
+function refuse(error) {
+  return { ok: false, error };
+}
+function checkOneOf(value, allowed2, field) {
+  if (typeof value === "string" && allowed2.includes(value)) {
+    return { ok: true, value };
+  }
+  return refuse(`review-status ${field} ${String(value)} is not one of ${allowed2.join(", ")}`);
+}
+function checkGate(verdict, freshness, gateOpen, reason) {
+  if (gateOpen !== (verdict === "passed" && freshness === "fresh")) {
+    return refuse("review-status gateOpen contradicts verdict and freshness");
+  }
+  if (gateOpen) {
+    return reason === null ? { ok: true, value: null } : refuse("review-status gate is open but carries a reason");
+  }
+  return typeof reason === "string" && reason.length > 0 ? { ok: true, value: null } : refuse("review-status gate is closed without a reason");
+}
+function parseReviewStatus(text, runId) {
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return refuse("kit review verdict did not print JSON");
+  }
+  if (!isRecord(raw) || !hasExactKeys(raw, REVIEW_KEYS)) {
+    return refuse("kit review verdict is not the exact review-status/1 shape");
+  }
+  if (raw["schemaVersion"] !== REVIEW_STATUS_SCHEMA_VERSION) {
+    return refuse(
+      `kit review verdict has schemaVersion ${String(raw["schemaVersion"])}, not ${REVIEW_STATUS_SCHEMA_VERSION}`
+    );
+  }
+  if (raw["runId"] !== runId) {
+    return refuse(`kit review verdict is for ${String(raw["runId"])}, not ${runId}`);
+  }
+  const verdict = checkOneOf(raw["verdict"], VERDICTS, "verdict");
+  if (!verdict.ok) return verdict;
+  const freshness = checkOneOf(raw["freshness"], FRESHNESS, "freshness");
+  if (!freshness.ok) return freshness;
+  const gateOpen = raw["gateOpen"];
+  const reason = raw["reason"];
+  if (typeof gateOpen !== "boolean") return refuse("review-status gateOpen is not a boolean");
+  if (!(reason === null || typeof reason === "string")) {
+    return refuse("review-status reason is neither null nor a string");
+  }
+  const gate = checkGate(verdict.value, freshness.value, gateOpen, reason);
+  if (!gate.ok) return gate;
+  return {
+    ok: true,
+    value: {
+      schemaVersion: REVIEW_STATUS_SCHEMA_VERSION,
+      runId,
+      verdict: verdict.value,
+      freshness: freshness.value,
+      gateOpen,
+      reason
+    }
+  };
+}
+
+// packages/core/src/review-view.ts
+var OPEN = { tone: "success", glyph: "✓" };
+var CLOSED_BLOCKER = { tone: "error", glyph: "✗" };
+var CLOSED_STALE = { tone: "warning", glyph: "↻" };
+var CLOSED_UNKNOWN = { tone: "warning", glyph: "!" };
+var NOT_NAMED = { tone: "inactive", glyph: "○" };
+var UNAVAILABLE = { tone: "warning", glyph: "!" };
+function closedLook(status) {
+  if (status.verdict === "none") return CLOSED_BLOCKER;
+  return status.freshness === "stale" ? CLOSED_STALE : CLOSED_UNKNOWN;
+}
+function readyView(runId, status) {
+  const title = `review  ${runId}  ${status.verdict}, ${status.freshness}`;
+  if (status.gateOpen) {
+    return { title, look: OPEN, lines: ["the kit gate accepts this review"] };
+  }
+  return { title, look: closedLook(status), lines: [status.reason ?? "the kit gate is closed"] };
+}
+function reviewView(state) {
+  if (state.kind === "unset") {
+    return { title: "review  not named", look: NOT_NAMED, lines: [state.reason] };
+  }
+  if (state.kind === "unavailable") {
+    return {
+      title: `review  ${state.runId}  unavailable`,
+      look: UNAVAILABLE,
+      lines: [state.reason]
+    };
+  }
+  return readyView(state.runId, state.status);
 }
 
 // packages/core/src/kit-context.ts
@@ -44,7 +160,7 @@ function hasControlCharacter(path) {
   }
   return false;
 }
-function isRecord(value) {
+function isRecord2(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function strings(value) {
@@ -75,7 +191,7 @@ var CHANGED_FILES_ARGVS = [
   ["git", "ls-files", "--others", "--exclude-standard"]
 ];
 function parseRule(value) {
-  if (!isRecord(value)) return null;
+  if (!isRecord2(value)) return null;
   const matched = strings(value["matchedFiles"]);
   if (typeof value["id"] !== "string" || typeof value["title"] !== "string" || typeof value["statement"] !== "string" || typeof value["status"] !== "string" || typeof value["mode"] !== "string" || matched === null) {
     return null;
@@ -93,14 +209,14 @@ function recordsWith(value, keys) {
   if (!Array.isArray(value)) return null;
   const out = [];
   for (const item of value) {
-    if (!isRecord(item) || !keys.every((k) => typeof item[k] === "string")) return null;
+    if (!isRecord2(item) || !keys.every((k) => typeof item[k] === "string")) return null;
     out.push(Object.fromEntries(keys.map((k) => [k, item[k]])));
   }
   return out;
 }
 function parseVerification(value) {
   if (value === null) return null;
-  if (!isRecord(value) || typeof value["runId"] !== "string" || typeof value["status"] !== "string" || typeof value["recordedAt"] !== "string") {
+  if (!isRecord2(value) || typeof value["runId"] !== "string" || typeof value["status"] !== "string" || typeof value["recordedAt"] !== "string") {
     return void 0;
   }
   return { runId: value["runId"], status: value["status"], recordedAt: value["recordedAt"] };
@@ -116,11 +232,11 @@ function parseKitContext(text) {
   } catch {
     return { ok: false, error: "kit context did not print JSON" };
   }
-  if (!isRecord(raw) || raw["schemaVersion"] !== KIT_CONTEXT_SCHEMA_VERSION) {
+  if (!isRecord2(raw) || raw["schemaVersion"] !== KIT_CONTEXT_SCHEMA_VERSION) {
     return { ok: false, error: `kit context payload is not schema v${KIT_CONTEXT_SCHEMA_VERSION}` };
   }
-  const project = isRecord(raw["project"]) ? raw["project"] : null;
-  const constitution = isRecord(raw["constitution"]) ? raw["constitution"] : null;
+  const project = isRecord2(raw["project"]) ? raw["project"] : null;
+  const constitution = isRecord2(raw["constitution"]) ? raw["constitution"] : null;
   const files = strings(raw["files"]);
   const notes = strings(raw["notes"]);
   const rules = Array.isArray(raw["rules"]) ? raw["rules"].map(parseRule) : null;
@@ -186,15 +302,15 @@ function kitVerdictFor(context, error, requiredHint2) {
 }
 
 // packages/core/src/kit-view.ts
-var UNAVAILABLE = { tone: "warning", glyph: "!" };
+var UNAVAILABLE2 = { tone: "warning", glyph: "!" };
 var LOOKS = {
   pass: { tone: "success", glyph: "✓" },
   failing: { tone: "error", glyph: "✗" },
-  unavailable: UNAVAILABLE,
+  unavailable: UNAVAILABLE2,
   "not-required": { tone: "inactive", glyph: "○" }
 };
 function kitLook(verdict) {
-  return LOOKS[verdict] ?? UNAVAILABLE;
+  return LOOKS[verdict] ?? UNAVAILABLE2;
 }
 function rulesBlockingFirst(rules) {
   return [...rules.filter((rule) => rule.mode === "blocking"), ...rules.filter((rule) => rule.mode !== "blocking")];
@@ -265,10 +381,11 @@ function empty(kit, text, hint) {
 
 // mods/kit-bridge/src/pane.tsx
 var MAX_RULES = 12;
-function renderPane(kit, state) {
+function renderPane(kit, state, review) {
   const { Box, Text } = kit;
   const look = kitLook(state.verdict.verdict);
   const rules = rulesBlockingFirst(state.context?.rules ?? []);
+  const reviewed = reviewView(review);
   return /* @__PURE__ */ h(Box, { flexDirection: "column" }, header(kit, {
     title: "Kit",
     meta: state.context ? state.context.project.name : "no context",
@@ -278,6 +395,11 @@ function renderPane(kit, state) {
     title: `constitution  ${state.verdict.verdict}`,
     look,
     lines: [state.verdict.reason]
+  }), card(kit, {
+    key: "review",
+    title: reviewed.title,
+    look: reviewed.look,
+    lines: [...reviewed.lines]
   }), rules.length === 0 ? empty(kit, "No rules in the kit context.", "/kit-context to fetch it") : null, rules.slice(0, MAX_RULES).map(
     (rule) => card(kit, {
       key: rule.id,
@@ -288,10 +410,84 @@ function renderPane(kit, state) {
   ), rules.length > MAX_RULES ? /* @__PURE__ */ h(Text, { dimColor: true }, `+${rules.length - MAX_RULES} more rule(s) in /kit-context`) : null, /* @__PURE__ */ h(Text, { dimColor: true }, "Per-rule results are not in the context; the verdict above is the constitution gate."));
 }
 
-// mods/kit-bridge/src/register.tsx
-var GIT_TIMEOUT_MS = 15e3;
+// mods/kit-bridge/src/review.ts
+import { atom, read, update } from "claude-code";
 var KIT_TIMEOUT_MS = 3e4;
 var TAIL_CHARS = 600;
+var NOT_NAMED2 = {
+  kind: "unset",
+  runId: null,
+  reason: "no review run is named: use /nemesis review <id>"
+};
+var kitReview = atom({ plugin: "kit-bridge", key: "review" }, NOT_NAMED2, {
+  shape: "kit-review-1"
+});
+var inFlight = null;
+function tail(text) {
+  const trimmed = text.trim();
+  return trimmed.length > TAIL_CHARS ? `…${trimmed.slice(-TAIL_CHARS)}` : trimmed;
+}
+function unavailable(runId, reason) {
+  return { kind: "unavailable", runId, reason };
+}
+function failureOf(exitCode, stderr, stdout) {
+  if (exitCode === 127 || /not found|ENOENT/i.test(stderr)) return KIT_CONTEXT_INSTALL_HINT;
+  return `kit review verdict failed (exit ${exitCode}): ${tail(stderr || stdout)}`;
+}
+async function fetchReview($, runId) {
+  const argv = kitReviewVerdictArgv(runId);
+  if (argv === null) return unavailable(runId, `${runId} is not a kit review id`);
+  try {
+    const res = await $.process.run(argv, { timeoutMs: KIT_TIMEOUT_MS });
+    const exitCode = res.exitCode ?? 1;
+    if (exitCode !== 0)
+      return unavailable(runId, failureOf(exitCode, res.stderr ?? "", res.stdout ?? ""));
+    const parsed = parseReviewStatus(res.stdout ?? "", runId);
+    return parsed.ok ? { kind: "ready", runId, status: parsed.value } : unavailable(runId, parsed.error);
+  } catch (cause) {
+    return unavailable(runId, cause instanceof Error ? cause.message : String(cause));
+  }
+}
+async function publish($, runId, next) {
+  const current = await read($, kitReview);
+  if (current.kind !== "unset" && current.runId === runId) await update($, kitReview, () => next);
+  return next;
+}
+function startFetch($, runId) {
+  const done = fetchReview($, runId).then((next) => publish($, runId, next));
+  inFlight = { runId, done };
+  return done.finally(() => {
+    if (inFlight?.done === done) inFlight = null;
+  });
+}
+async function refreshReview($) {
+  const current = await read($, kitReview);
+  if (current.kind === "unset") return current;
+  if (inFlight !== null && inFlight.runId === current.runId) return inFlight.done;
+  return startFetch($, current.runId);
+}
+async function currentReviewState($) {
+  return read($, kitReview);
+}
+async function nameRun($, runId) {
+  const awaiting = unavailable(runId, "the kit has not answered for this run yet");
+  await update($, kitReview, () => awaiting);
+  return refreshReview($);
+}
+var REVIEW_SUB = /^review(?:\s+(.*))?$/;
+async function reviewSubcommand($, sub) {
+  const match = REVIEW_SUB.exec(sub);
+  if (match === null) return null;
+  const runId = (match[1] ?? "").trim();
+  if (kitReviewVerdictArgv(runId) === null) return "Usage: /nemesis review <id>";
+  const view = reviewView(await nameRun($, runId));
+  return [view.title, ...view.lines].join("\n");
+}
+
+// mods/kit-bridge/src/register.tsx
+var GIT_TIMEOUT_MS = 15e3;
+var KIT_TIMEOUT_MS2 = 3e4;
+var TAIL_CHARS2 = 600;
 var PANE = "kit-bridge";
 var IDLE = {
   status: "idle",
@@ -302,14 +498,14 @@ var IDLE = {
   context: null,
   changedFiles: []
 };
-var kitContext = atom({ plugin: "kit-bridge", key: "context" }, IDLE, {
+var kitContext = atom2({ plugin: "kit-bridge", key: "context" }, IDLE, {
   shape: "kit-context-1"
 });
-var inFlight = null;
+var inFlight2 = null;
 var lastKey = "";
-function tail(text) {
+function tail2(text) {
   const trimmed = text.trim();
-  return trimmed.length > TAIL_CHARS ? `…${trimmed.slice(-TAIL_CHARS)}` : trimmed;
+  return trimmed.length > TAIL_CHARS2 ? `…${trimmed.slice(-TAIL_CHARS2)}` : trimmed;
 }
 async function changedFiles($) {
   const listed = [];
@@ -319,9 +515,9 @@ async function changedFiles($) {
   }
   return parseChangedFiles(listed.join("\n"));
 }
-function failureOf(exitCode, stderr, stdout) {
+function failureOf2(exitCode, stderr, stdout) {
   if (exitCode === 127 || /not found|ENOENT/i.test(stderr)) return KIT_CONTEXT_INSTALL_HINT;
-  return `kit context failed (exit ${exitCode}): ${tail(stderr || stdout)}`;
+  return `kit context failed (exit ${exitCode}): ${tail2(stderr || stdout)}`;
 }
 function contextFrom(stdout) {
   const parsed = parseKitContext(stdout);
@@ -336,10 +532,10 @@ async function requiredHint($) {
 }
 async function fetchState($) {
   const files = await changedFiles($);
-  const res = await $.process.run(kitContextArgv(files), { timeoutMs: KIT_TIMEOUT_MS });
+  const res = await $.process.run(kitContextArgv(files), { timeoutMs: KIT_TIMEOUT_MS2 });
   const exitCode = res.exitCode ?? 1;
   const stdout = res.stdout ?? "";
-  const { context, error } = exitCode === 0 ? contextFrom(stdout) : { context: null, error: failureOf(exitCode, res.stderr ?? "", stdout) };
+  const { context, error } = exitCode === 0 ? contextFrom(stdout) : { context: null, error: failureOf2(exitCode, res.stderr ?? "", stdout) };
   const hint = await requiredHint($);
   return {
     status: context === null ? "unavailable" : "ready",
@@ -355,12 +551,12 @@ function keyOf(files) {
   return files.join("\n");
 }
 async function refresh($) {
-  if (inFlight !== null) return inFlight;
-  inFlight = (async () => {
+  if (inFlight2 !== null) return inFlight2;
+  inFlight2 = (async () => {
     try {
       const next = await fetchState($);
       lastKey = keyOf(next.changedFiles);
-      await update($, kitContext, () => next);
+      await update2($, kitContext, () => next);
       showStatus($, next);
       return next;
     } catch (cause) {
@@ -371,13 +567,13 @@ async function refresh($) {
         required: await requiredHint($).catch(() => false),
         verdict: { verdict: "unavailable", reason: "the kit bridge failed; see reason" }
       };
-      await update($, kitContext, () => failed);
+      await update2($, kitContext, () => failed);
       return failed;
     } finally {
-      inFlight = null;
+      inFlight2 = null;
     }
   })();
-  return inFlight;
+  return inFlight2;
 }
 function showStatus($, state) {
   const required = state.required;
@@ -434,14 +630,15 @@ function register(on) {
     });
     await registerCommand($, {
       name: "nemesis",
-      description: "Open the kit pane, or run /nemesis doctor to diagnose the kit bridge"
+      description: "Open the kit pane, name a review run with /nemesis review <id>, or run /nemesis doctor"
     });
     await refresh($);
     return next(e);
   });
   on("turn.start", async ($, e, next) => {
     const files = await changedFiles($);
-    if (keyOf(files) !== lastKey && inFlight === null) void refresh($).catch(() => void 0);
+    if (keyOf(files) !== lastKey && inFlight2 === null) void refresh($).catch(() => void 0);
+    void refreshReview($).catch(() => void 0);
     return next(e);
   }).catch(async () => void 0);
   on("command.run", { command: "kit-context" }, async ($) => {
@@ -450,8 +647,11 @@ function register(on) {
   on("command.run", { command: "nemesis" }, async ($, e) => {
     const sub = e.args.trim();
     if (sub === "doctor") return { text: kitDoctorLines(await doctorFacts($)).join("\n") };
-    if (sub.length > 0) return { text: "Usage: /nemesis [doctor]" };
+    const reviewed = await reviewSubcommand($, sub);
+    if (reviewed !== null) return { text: reviewed };
+    if (sub.length > 0) return { text: "Usage: /nemesis [doctor | review <id>]" };
     const state = await refresh($);
+    await refreshReview($);
     await $.ui.open({ id: PANE, title: "Kit" });
     return { text: renderState(state) };
   });
@@ -461,11 +661,11 @@ function register(on) {
     return band($.ui.resolve(e), "kit", kitBandSegments(state.verdict));
   });
   on("ui.render", { component: "Pane", requestId: PANE }, async ($, e) => {
-    return renderPane($.ui.resolve(e), await currentKitState($));
+    return renderPane($.ui.resolve(e), await currentKitState($), await currentReviewState($));
   });
 }
 async function currentKitState($) {
-  return read($, kitContext);
+  return read2($, kitContext);
 }
 export {
   currentKitState,
