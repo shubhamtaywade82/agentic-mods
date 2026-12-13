@@ -1,8 +1,13 @@
-/**
- * TDD state machine and failure classification. Transitions are explicit; a RED result counts
- * only when the failure is behavioral, not a compile, import or environment error.
- */
-export type TddPhase = 'idle' | 'red' | 'green' | 'refactor' | 'complete'
+// packages/core/src/tdd.ts
+//
+// Failure classification for a failing test run. The TDD *state machine*
+// (idle/red/green/refactor/complete) is not here: the kit owns that
+// (RP-02). This module keeps only the pure classifier the mods use to
+// turn a test run's output into a verdict — the engine decides what to
+// do with the verdict.
+//
+// SPEC §12.5 / POL-08: a classifier that cannot tell is 'unknown', never
+// a pass; the host fails closed on that.
 
 export type FailureKind = 'behavioral' | 'environment' | 'unknown'
 
@@ -17,55 +22,4 @@ export function classifyFailure(stdout: string, stderr: string): FailureKind {
   if (ENVIRONMENT.test(text)) return 'environment'
   if (BEHAVIORAL.test(text)) return 'behavioral'
   return 'unknown'
-}
-
-export type TddEvent =
-  | 'red-verified'
-  | 'red-rejected'
-  | 'green-verified'
-  | 'green-rejected'
-  | 'refactor'
-  | 'complete'
-  | 'exception'
-
-export type TddTransition = { ok: true; phase: TddPhase } | { ok: false; reason: string }
-
-/** Legal transitions. A rejected run leaves the phase unchanged. */
-export function nextPhase(current: TddPhase, event: TddEvent): TddTransition {
-  switch (event) {
-    case 'red-verified':
-      if (current === 'idle' || current === 'refactor' || current === 'complete')
-        return { ok: true, phase: 'red' }
-      return { ok: false, reason: `RED is not valid from ${current}` }
-    case 'green-verified':
-      if (current === 'red') return { ok: true, phase: 'green' }
-      // A passing run during REFACTOR is the evidence that the refactor kept behavior.
-      if (current === 'refactor') return { ok: true, phase: 'refactor' }
-      return { ok: false, reason: `GREEN is not valid from ${current}` }
-    case 'refactor':
-      if (current === 'green') return { ok: true, phase: 'refactor' }
-      return { ok: false, reason: `REFACTOR needs GREEN first; now ${current}` }
-    case 'complete':
-      if (current === 'green' || current === 'refactor') return { ok: true, phase: 'complete' }
-      return { ok: false, reason: `a cycle completes from GREEN or REFACTOR; now ${current}` }
-    case 'red-rejected':
-    case 'green-rejected':
-    case 'exception':
-      return { ok: true, phase: current }
-  }
-}
-
-/**
- * Whether a production-code write is consistent with the phase. Production code is written only
- * after a verified RED (implementation) or during REFACTOR. Test files are always allowed.
- */
-export function productionWriteAllowed(phase: TddPhase): boolean {
-  return phase === 'red' || phase === 'refactor'
-}
-
-const TEST_PATH =
-  /(\.test\.|\.spec\.|(^|\/)__tests__\/|(^|\/)tests?\/|_test\.(go|py)$|(^|\/)test_[^/]*\.py$)/
-
-export function isTestPath(path: string): boolean {
-  return TEST_PATH.test(path.replace(/\\/g, '/'))
 }
