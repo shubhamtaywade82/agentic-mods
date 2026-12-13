@@ -622,6 +622,41 @@ async function loadConfig(read2) {
   return parseConfig(parsed);
 }
 
+// packages/core/src/kit-policy.ts
+import {
+  decideOperation
+} from "@agentic-sdlc-kit/core";
+function decideGate(action, mode, allChecksPass, blockingDetail) {
+  if (mode === "observe") {
+    return { decision: "allow", message: "", ruleIds: [] };
+  }
+  const op = {
+    kind: "push",
+    evidenceFresh: allChecksPass
+  };
+  const ctx = {
+    strictness: mode === "enforce" ? "enforced" : "advisory",
+    ceiling: "R4"
+  };
+  const result = decideOperation(op, ctx);
+  const label = action === "pr-create" ? "pull request" : action;
+  if (result.verdict === "ALLOW") {
+    return { decision: "allow", message: `${label}: evidence current`, ruleIds: result.ruleIds };
+  }
+  if (result.verdict === "ASK") {
+    return {
+      decision: "warn",
+      message: `${label} needs current evidence: ${blockingDetail}`,
+      ruleIds: result.ruleIds
+    };
+  }
+  return {
+    decision: "block",
+    message: `${label} needs current evidence: ${blockingDetail}`,
+    ruleIds: result.ruleIds
+  };
+}
+
 // packages/core/src/evidence.ts
 function evaluateChecks(required, latest, currentFingerprint, nowMs, maxAgeMs) {
   return required.map((check) => {
@@ -655,15 +690,16 @@ function overallVerdict(statuses) {
 }
 function gateDecision(action, statuses, mode) {
   const blocking = statuses.filter((status2) => status2.verdict !== "PASS");
-  const label = action === "pr-create" ? "pull request" : action;
-  if (blocking.length === 0) {
+  const detail = blocking.map((status2) => `${status2.check} ${status2.verdict} (${status2.reason})`).join("; ");
+  const result = decideGate(action, mode, blocking.length === 0, detail);
+  if (result.decision === "allow") {
+    const label = action === "pr-create" ? "pull request" : action;
     return { decision: "allow", policyId: "evidence-gate", message: `${label}: evidence current` };
   }
-  const detail = blocking.map((status2) => `${status2.check} ${status2.verdict} (${status2.reason})`);
   return violation(
     mode,
     "evidence-gate",
-    `${label} needs current evidence: ${detail.join("; ")}`,
+    result.message,
     "Run /evidence run to refresh the required checks, then retry."
   );
 }

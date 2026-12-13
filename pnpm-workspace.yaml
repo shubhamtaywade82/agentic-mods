@@ -2,3 +2,6 @@ packages:
   - 'packages/*'
 allowBuilds:
   esbuild: true
+minimumReleaseAgeExclude:
+  - '@agentic-sdlc-kit/contracts@2.1.0'
+  - '@agentic-sdlc-kit/core@2.1.0'

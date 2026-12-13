@@ -10,7 +10,7 @@ import { existsSync, mkdirSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { CORE_ENTRY, ROOT, listMods, run } from './lib/repo.mjs'
 
-const ALLOWED_BARE = new Set(['claude-code'])
+const ALLOWED_BARE = new Set(['claude-code', '@agentic-sdlc-kit/contracts', '@agentic-sdlc-kit/core'])
 
 let allOk = true
 for (const mod of listMods()) {
@@ -41,7 +41,7 @@ for (const mod of listMods()) {
       charset: 'utf8',
     })
     const inputs = Object.keys(result.metafile.inputs)
-    const npmInputs = inputs.filter((input) => input.includes('node_modules'))
+    const npmInputs = inputs.filter((input) => input.includes('node_modules') && !input.includes('agentic-sdlc-kit'))
     const outsideRoot = inputs.filter((input) => input.startsWith('..'))
     const imports = Object.values(result.metafile.outputs).flatMap((output) =>
       output.imports.filter((item) => item.external).map((item) => item.path),
