@@ -16,6 +16,11 @@ export const KIT_SCHEMA_VERSION = 1
 export const KIT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
 
 const STATUSES = ['pending', 'in_progress', 'blocked', 'completed', 'failed'] as const
+/**
+ * Mirrors `NextRequiredActionSchema` in the kit (packages/contracts/src/workflow/next-action.ts, kit
+ * 67d8b8e). A test pins this list: changing it is a contract change, not a refactor. A value the kit
+ * emits that is missing here is refused, which is fail-closed, but the bridge then cannot show the answer.
+ */
 const REQUIRED_ACTIONS = [
   'feature.start',
   'task.red',
@@ -23,6 +28,12 @@ const REQUIRED_ACTIONS = [
   'task.refactor',
   'feature.verify',
   'run.completed',
+  'review.start',
+  'review.collect',
+  'review.analyze',
+  'review.resolve',
+  'review.verify',
+  'human.clarification',
 ] as const
 const PHASES = ['red', 'green', 'refactor'] as const
 
@@ -156,7 +167,7 @@ export function parseKitNextAction(text: string): ParseResult<KitNextAction> {
   return { ok: true, value }
 }
 
-/** The phase command the kit expects next, as argv. Null when no command is due (run finished). */
+/** The phase command the kit expects next, as argv. Null when the bridge drives no command for it. */
 export function kitPhaseArgv(
   mode: KitMode,
   featureId: string,
@@ -166,6 +177,12 @@ export function kitPhaseArgv(
   if (action.featureId !== featureId) return null
   switch (action.requiredAction) {
     case 'run.completed':
+    case 'review.start':
+    case 'review.collect':
+    case 'review.analyze':
+    case 'review.resolve':
+    case 'review.verify':
+    case 'human.clarification':
       return null
     case 'feature.start':
       return ['kit', mode, featureId, 'start']
@@ -181,6 +198,50 @@ export function kitPhaseArgv(
   }
 }
 
+/** What the bridge does with one kit answer. The bridge drives feature and task phases only. */
+export type KitDisposition =
+  | { readonly kind: 'drive'; readonly argv: readonly string[] }
+  | { readonly kind: 'held'; readonly questions: readonly string[] }
+  | { readonly kind: 'review'; readonly invocation: string }
+  | { readonly kind: 'done' }
+  | { readonly kind: 'refused'; readonly reason: string }
+
+/**
+ * Decides what to do with a kit answer. The bridge never runs a review step (the review needs the kit's
+ * own review commands) and never answers a clarification for a human. A hold with no open question is
+ * refused: the kit's answer then contradicts itself, and the bridge cannot tell what it waits for.
+ */
+export function kitDisposition(
+  mode: KitMode,
+  featureId: string,
+  action: KitNextAction,
+): KitDisposition {
+  if (!KIT_ID_PATTERN.test(featureId) || action.featureId !== featureId) {
+    return { kind: 'refused', reason: `kit answer is for ${action.featureId}, not ${featureId}` }
+  }
+  if (action.requiredAction === 'run.completed') return { kind: 'done' }
+  if (action.requiredAction === 'human.clarification') {
+    if (action.blockingQuestions.length === 0) {
+      return {
+        kind: 'refused',
+        reason: 'kit holds the feature for a human but names no open question',
+      }
+    }
+    return { kind: 'held', questions: action.blockingQuestions }
+  }
+  if (action.requiredAction.startsWith('review.')) {
+    return { kind: 'review', invocation: action.nextInvocation }
+  }
+  const argv = kitPhaseArgv(mode, featureId, action)
+  if (argv === null) {
+    return {
+      kind: 'refused',
+      reason: `${action.requiredAction} has no command the bridge can build`,
+    }
+  }
+  return { kind: 'drive', argv }
+}
+
 /**
  * The argv that starts the kit's own orchestration loop for a run (`kit <mode> <id> run`, ADR-0019 Mode 1).
  * The kit drives an agent through its TDD state machine and its evidence gate. It runs the plan's
@@ -191,9 +252,9 @@ export function kitOrchestrationArgv(mode: KitMode, featureId: string): readonly
   return ['kit', mode, featureId, 'run']
 }
 
-/** True for the phases that execute the plan's verification commands. */
+/** True for the phases that execute the plan's verification commands: a task phase or the final verify. */
 export function executesVerification(action: KitNextAction): boolean {
-  return action.requiredAction !== 'feature.start' && action.requiredAction !== 'run.completed'
+  return action.requiredAction.startsWith('task.') || action.requiredAction === 'feature.verify'
 }
 
 /**

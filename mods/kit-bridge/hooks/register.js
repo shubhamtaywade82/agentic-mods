@@ -26,6 +26,12 @@ var CONFIG_PATH = `${STATE_DIR}/config.json`;
 // packages/core/src/hash.ts
 var encoder = new TextEncoder();
 
+// packages/core/src/kit-bridge.ts
+function parseKitVersion(output) {
+  const match = /(\d+\.\d+\.\d+)/.exec(output);
+  return match?.[1] ?? null;
+}
+
 // packages/core/src/kit-context.ts
 var KIT_CONTEXT_SCHEMA_VERSION = 1;
 var KIT_CONTEXT_INSTALL_HINT = "the Agentic SDLC Kit is not installed or not on PATH. Install it with `npm install -g @agentic-sdlc-kit/cli`, then try again.";
@@ -179,10 +185,114 @@ function kitVerdictFor(context, error, requiredHint2) {
   return policyVerdict(context, error);
 }
 
+// packages/core/src/kit-view.ts
+var UNAVAILABLE = { tone: "warning", glyph: "!" };
+var LOOKS = {
+  pass: { tone: "success", glyph: "✓" },
+  failing: { tone: "error", glyph: "✗" },
+  unavailable: UNAVAILABLE,
+  "not-required": { tone: "inactive", glyph: "○" }
+};
+function kitLook(verdict) {
+  return LOOKS[verdict] ?? UNAVAILABLE;
+}
+function rulesBlockingFirst(rules) {
+  return [...rules.filter((rule) => rule.mode === "blocking"), ...rules.filter((rule) => rule.mode !== "blocking")];
+}
+function kitBandSegments(verdict) {
+  const look = kitLook(verdict.verdict);
+  return [{ text: `${look.glyph} kit ${verdict.verdict}: ${verdict.reason}`, tone: look.tone }];
+}
+function fetchLines(facts) {
+  if (facts.fetchStatus === "ready") return [`  ok    context fetched at ${facts.fetchedAt ?? "an unknown time"}`];
+  if (facts.fetchStatus === "unavailable") {
+    return [`  FAIL  context unavailable: ${facts.fetchReason ?? "no reason recorded"}`];
+  }
+  return ["  warn  no context fetched yet: run /kit-context"];
+}
+function kitDoctorLines(facts) {
+  const kitLine = facts.kitVersion !== null ? `  ok    kit on PATH: ${facts.kitVersion}` : `  FAIL  kit not usable: ${facts.kitError ?? "no version reported"}`;
+  const profileLine = facts.profilePresent ? "  ok    .ai-kit/project.yml present" : "  FAIL  .ai-kit/project.yml missing";
+  return [
+    "kit-bridge doctor",
+    kitLine,
+    profileLine,
+    ...fetchLines(facts),
+    `  note  changed files: ${facts.changedFiles}`,
+    `  verdict: ${facts.verdict.verdict} — ${facts.verdict.reason}`
+  ];
+}
+
+// packages/core/src/ui.tsx
+function chip(kit, label, look) {
+  const { Text } = kit;
+  return /* @__PURE__ */ h(Text, { inverse: true, weight: "bold", color: look.tone }, ` ${look.glyph} ${label} `);
+}
+function header(kit, input) {
+  const { Box, Text } = kit;
+  return /* @__PURE__ */ h(Box, { flexDirection: "row", justifyContent: "space-between", marginBottom: 1 }, /* @__PURE__ */ h(Text, { weight: "bold", color: "claude" }, "◆ ", input.title), /* @__PURE__ */ h(Box, { flexDirection: "row", gap: 1 }, input.meta === void 0 ? null : /* @__PURE__ */ h(Text, { dimColor: true }, input.meta), input.badge ?? null));
+}
+function card(kit, input) {
+  const { Box, Text } = kit;
+  return /* @__PURE__ */ h(
+    Box,
+    {
+      key: input.key,
+      flexDirection: "column",
+      borderStyle: "round",
+      borderColor: input.look.tone,
+      paddingX: 1
+    },
+    /* @__PURE__ */ h(Text, { weight: "bold", color: input.look.tone }, input.look.glyph, " ", input.title),
+    (input.lines ?? []).map((line) => /* @__PURE__ */ h(Text, { dimColor: true, wrap: "truncate-end" }, line))
+  );
+}
+function band(kit, name, segments) {
+  const { Box, Text } = kit;
+  const parts = [];
+  segments.forEach((segment, index) => {
+    if (index > 0) parts.push(/* @__PURE__ */ h(Text, { dimColor: true }, " · "));
+    parts.push(
+      /* @__PURE__ */ h(Text, { color: segment.tone, weight: segment.bold === true ? "bold" : "regular" }, segment.text)
+    );
+  });
+  return /* @__PURE__ */ h(Box, { flexDirection: "row" }, /* @__PURE__ */ h(Text, { color: "claude" }, "◆ "), /* @__PURE__ */ h(Text, { dimColor: true }, name, " "), parts);
+}
+function empty(kit, text, hint) {
+  const { Box, Text } = kit;
+  return /* @__PURE__ */ h(Box, { flexDirection: "column" }, /* @__PURE__ */ h(Text, { dimColor: true, italic: true }, text), hint === void 0 ? null : /* @__PURE__ */ h(Text, { color: "suggestion" }, "→ ", hint));
+}
+
+// mods/kit-bridge/src/pane.tsx
+var MAX_RULES = 12;
+function renderPane(kit, state) {
+  const { Box, Text } = kit;
+  const look = kitLook(state.verdict.verdict);
+  const rules = rulesBlockingFirst(state.context?.rules ?? []);
+  return /* @__PURE__ */ h(Box, { flexDirection: "column" }, header(kit, {
+    title: "Kit",
+    meta: state.context ? state.context.project.name : "no context",
+    badge: chip(kit, state.verdict.verdict, look)
+  }), card(kit, {
+    key: "verdict",
+    title: `constitution  ${state.verdict.verdict}`,
+    look,
+    lines: [state.verdict.reason]
+  }), rules.length === 0 ? empty(kit, "No rules in the kit context.", "/kit-context to fetch it") : null, rules.slice(0, MAX_RULES).map(
+    (rule) => card(kit, {
+      key: rule.id,
+      title: `${rule.id}  ${rule.mode}`,
+      look: rule.mode === "blocking" ? { tone: "warning", glyph: "■" } : { tone: "inactive", glyph: "○" },
+      lines: [rule.statement]
+    })
+  ), rules.length > MAX_RULES ? /* @__PURE__ */ h(Text, { dimColor: true }, `+${rules.length - MAX_RULES} more rule(s) in /kit-context`) : null, /* @__PURE__ */ h(Text, { dimColor: true }, "Per-rule results are not in the context; the verdict above is the constitution gate."));
+}
+
 // mods/kit-bridge/src/register.tsx
 var GIT_TIMEOUT_MS = 15e3;
 var KIT_TIMEOUT_MS = 3e4;
 var TAIL_CHARS = 600;
+var PANE = "kit-bridge";
 var IDLE = {
   status: "idle",
   fetchedAt: null,
@@ -284,11 +394,47 @@ function renderState(state) {
   if (state.reason) lines.push(`reason: ${state.reason}`);
   return lines.join("\n");
 }
+async function kitVersionOf($) {
+  try {
+    const res = await $.process.run(["kit", "--version"], { timeoutMs: GIT_TIMEOUT_MS });
+    const exitCode = res.exitCode ?? 1;
+    if (exitCode !== 0) {
+      const missing = exitCode === 127 || /not found|ENOENT/i.test(res.stderr ?? "");
+      return { version: null, error: missing ? KIT_CONTEXT_INSTALL_HINT : `kit --version failed (exit ${exitCode})` };
+    }
+    const version = parseKitVersion(res.stdout ?? "");
+    return version !== null ? { version, error: null } : { version: null, error: "kit --version printed no recognisable version" };
+  } catch (cause) {
+    return { version: null, error: cause instanceof Error ? cause.message : String(cause) };
+  }
+}
+async function doctorFacts($) {
+  const state = await currentKitState($);
+  const version = await kitVersionOf($);
+  const profilePresent = await $.fs.read(".ai-kit/project.yml").then(
+    () => true,
+    () => false
+  );
+  return {
+    kitVersion: version.version,
+    kitError: version.error,
+    profilePresent,
+    verdict: state.verdict,
+    fetchStatus: state.status,
+    fetchedAt: state.fetchedAt,
+    fetchReason: state.reason,
+    changedFiles: state.changedFiles.length
+  };
+}
 function register(on) {
   on("session.start", async ($, e, next) => {
     await registerCommand($, {
       name: "kit-context",
       description: "Refresh and show the Agentic SDLC Kit context and constitution verdict"
+    });
+    await registerCommand($, {
+      name: "nemesis",
+      description: "Open the kit pane, or run /nemesis doctor to diagnose the kit bridge"
     });
     await refresh($);
     return next(e);
@@ -300,6 +446,22 @@ function register(on) {
   }).catch(async () => void 0);
   on("command.run", { command: "kit-context" }, async ($) => {
     return { text: renderState(await refresh($)) };
+  });
+  on("command.run", { command: "nemesis" }, async ($, e) => {
+    const sub = e.args.trim();
+    if (sub === "doctor") return { text: kitDoctorLines(await doctorFacts($)).join("\n") };
+    if (sub.length > 0) return { text: "Usage: /nemesis [doctor]" };
+    const state = await refresh($);
+    await $.ui.open({ id: PANE, title: "Kit" });
+    return { text: renderState(state) };
+  });
+  on("ui.render", { component: "AbovePrompt" }, async ($, e, next) => {
+    const state = await currentKitState($);
+    if (!state.required) return next(e);
+    return band($.ui.resolve(e), "kit", kitBandSegments(state.verdict));
+  });
+  on("ui.render", { component: "Pane", requestId: PANE }, async ($, e) => {
+    return renderPane($.ui.resolve(e), await currentKitState($));
   });
 }
 async function currentKitState($) {
