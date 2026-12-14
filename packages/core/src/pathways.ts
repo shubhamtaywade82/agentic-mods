@@ -10,6 +10,7 @@
 
 import { allowed, type Decision, type Mode, violation } from './policy.js'
 import { decideProcess } from './command-policy.js'
+import { isRfeRefreshCall, isRfeToolCall } from './rfe-snapshot.js'
 
 export type PolicyRoute =
   | 'native-tool'
@@ -72,7 +73,7 @@ export function decidePathway(input: PathwayInput): Decision {
 
   if (input.route === 'mcp-tool') {
     const tool = input.tool ?? ''
-    if (DESTRUCTIVE_TOOL.test(tool)) {
+    if (DESTRUCTIVE_TOOL.test(tool) || isRfeRefreshCall(tool)) {
       return violation(mode, policyId, `mcp tool ${tool} requires approval`, 'requires human approval')
     }
     return allowed(policyId)
@@ -111,4 +112,49 @@ export function decidePathway(input: PathwayInput): Decision {
   }
 
   return violation(mode, policyId, `${input.route} not yet classified by central engine`, 'requires human approval')
+}
+
+/** Workflow stages from SPEC §8.2, where `tool.offer` availability is stage-sensitive. */
+export type WorkflowStage =
+  | 'discovery'
+  | 'research'
+  | 'audit'
+  | 'specification'
+  | 'planning'
+  | 'execution'
+  | 'verification'
+  | 'review'
+  | 'release_readiness'
+
+export type ToolOfferDecision = {
+  isOffered: boolean
+  policyId: string
+  reason: string
+}
+
+const READ_ONLY_STAGES: ReadonlySet<string> = new Set(['discovery', 'research', 'audit'])
+
+/** DISCOVERY / RESEARCH / AUDIT offer READ-only tools (§8.2). */
+export function isReadOnlyStage(stage: string): boolean {
+  return READ_ONLY_STAGES.has(stage)
+}
+
+/**
+ * Stage-sensitive `tool.offer` decision (XT-R3, §8.2, POL-07). RFE reads
+ * are R0 and stay offered in every stage; everything else is stripped in
+ * read-only stages — `rfe_refresh_graph` included, since it writes the
+ * graph cache. Fail closed on unknown tools.
+ */
+export function decideToolOffer(input: { stage: string; tool: string }): ToolOfferDecision {
+  const policyId = 'POL-07'
+  if (isRfeToolCall(input.tool) && !isRfeRefreshCall(input.tool)) {
+    return { isOffered: true, policyId, reason: 'RFE read tool (R0)' }
+  }
+  if (isReadOnlyStage(input.stage)) {
+    const reason = isRfeRefreshCall(input.tool)
+      ? 'rfe_refresh_graph mutates the graph cache and is stripped under the read-only profile'
+      : `tool is not offered in read-only stage ${input.stage}`
+    return { isOffered: false, policyId, reason }
+  }
+  return { isOffered: true, policyId, reason: 'stage permits tool' }
 }
