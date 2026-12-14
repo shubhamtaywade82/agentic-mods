@@ -1,13 +1,19 @@
-# Vendored Kit plugin provenance check (plan section E2 / P7-1, ticket MOD-002).
+# Vendored Kit plugin provenance check (plan section E2 / P7-1, ticket MOD-002; ADR-ECO-003).
 #
-# The four plugins under plugins/ are vendored artifacts of the Agentic SDLC Kit, pinned
-# to the exact commit in plugins/PROVENANCE.json. This workflow verifies they still match
-# the pinned source: file structure (exclusions honoured), JSON semantics, and normalised
-# text content. Any drift fails the check; the Mods release is blocked until the pin is
-# moved deliberately with `scripts/sync-vendored-plugins.mjs --update <kit-commit>`.
+# The four plugins under plugins/ are copies of the Agentic SDLC Kit's plugins at one Kit
+# release. plugins/PROVENANCE.json pins the release tag AND the commit it must resolve to;
+# nothing here compares against "latest" or a branch.
 #
-# Token: the Kit repository is public, so the default github.token is sufficient. Nothing
-# is written: permissions are contents: read only.
+#   sync       the tag resolves to the pinned commit; every vendored file is byte-identical to
+#              the Kit's file at that commit (no normalisation); no file missing or extra; the
+#              sha256 snapshot holds; plugin.json, capabilities.json and marketplace.json agree.
+#   kit-tests  checks out the Kit at the pinned release, lays the vendored copy over its
+#              plugins and runs the Kit's own plugin test suites against those exact bytes. The
+#              Kit's tests are the specification of the guard rules; this repository keeps none
+#              of its own copies of them beyond scripts/vendored-rules.test.ts.
+#
+# Moving the pin is deliberate: `node scripts/sync-vendored-plugins.mjs --update <kit tag>`.
+# Token: the Kit repository is public, so the default github.token is enough. Read-only.
 
 name: Vendored plugin sync
 
@@ -15,13 +21,19 @@ on:
   pull_request:
     paths:
       - 'plugins/**'
+      - '.claude-plugin/marketplace.json'
       - 'scripts/sync-vendored-plugins.mjs'
+      - 'scripts/lib/vendored-plugins.mjs'
+      - 'scripts/vendored-*.test.*'
+      - 'packages/tooling/test-vendored.mjs'
       - '.github/workflows/vendored-sync.yml'
   push:
     branches: [main]
     paths:
       - 'plugins/**'
+      - '.claude-plugin/marketplace.json'
       - 'scripts/sync-vendored-plugins.mjs'
+      - 'scripts/lib/vendored-plugins.mjs'
   workflow_dispatch:
 
 permissions:
@@ -33,7 +45,7 @@ concurrency:
 
 jobs:
   sync:
-    name: provenance vs pinned Kit source
+    name: provenance vs pinned Kit release
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -43,7 +55,66 @@ jobs:
         with:
           node-version: 22
 
-      - name: Verify vendored plugins against the pinned Kit commit
+      - name: Verify vendored plugins against the pinned Kit release
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/sync-vendored-plugins.mjs
+
+  kit-tests:
+    name: Kit plugin tests on the vendored bytes
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: mods
+
+      - name: Read the pin
+        id: pin
+        run: |
+          release="$(jq -r .release mods/plugins/PROVENANCE.json)"
+          commit="$(jq -r .commit mods/plugins/PROVENANCE.json)"
+          [[ "$release" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::bad release '$release'"; exit 1; }
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::bad commit '$commit'"; exit 1; }
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: shubhamtaywade82/agentic-sdlc-kit
+          ref: refs/tags/${{ steps.pin.outputs.release }}
+          path: kit
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: The Kit checkout is the pinned release and matches the copy byte for byte
+        working-directory: mods
+        env:
+          RELEASE: ${{ steps.pin.outputs.release }}
+        run: |
+          git -C ../kit rev-parse --verify -q "refs/tags/$RELEASE" >/dev/null \
+            || git -C ../kit fetch --depth=1 origin "refs/tags/$RELEASE:refs/tags/$RELEASE"
+          node scripts/sync-vendored-plugins.mjs --source-dir ../kit
+
+      - name: Lay the vendored copy over the Kit plugins
+        working-directory: mods
+        run: |
+          node scripts/sync-vendored-plugins.mjs --overlay ../kit
+          git -C ../kit status --porcelain -- plugins
+
+      - name: Install and build the Kit at the pin
+        working-directory: kit
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+          pnpm --filter "@agentic-sdlc-kit/mod-sdk..." build
+
+      - name: Run the Kit's plugin tests against the vendored bytes
+        working-directory: kit
+        run: >-
+          pnpm --no-bail
+          --filter ./plugins/sdlc-guard --filter ./plugins/secret-guard
+          --filter ./plugins/model-router --filter ./plugins/run-observer
+          test

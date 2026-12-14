@@ -15,45 +15,56 @@ They are **generated artifacts, never hand edits**:
 
 ## Synchronisation contract
 
-| Guarantee       | Mechanism                                                                                                                                                                                                                                   |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Pinned source   | `PROVENANCE.json` `commit` (40-hex Kit SHA)                                                                                                                                                                                                 |
-| Structure       | the file list of each plugin must match the Kit source tree at the pin, after exclusions                                                                                                                                                    |
-| Exclusions      | `tests`, `vitest.config.ts`, `package.json`, `tsconfig.json`, `.claude-plugin/types` stay Kit-side                                                                                                                                          |
-| Content         | JSON compared semantically (deep equality); TypeScript and Markdown compared after normalising re-styleable trivia (whitespace, semicolons, commas, union pipes, grouping parens, table alignment) — see `normalisation` in PROVENANCE.json |
-| Local integrity | every vendored file must match its recorded sha256 snapshot — a hand edit fails the check                                                                                                                                                   |
+| Guarantee       | Mechanism                                                                                                                               |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Pinned release  | `PROVENANCE.json` `release` (a Kit release tag, e.g. `v2.2.0`) and `commit` (its 40-hex SHA); the tag must resolve to that commit       |
+| Structure       | each plugin's file list equals the Kit's at the pinned commit, after exclusions; a missing or extra file is drift                       |
+| Exclusions      | `tests`, `vitest.config.ts`, `package.json`, `tsconfig.json`, `tsconfig.test.json`, `.claude-plugin/types` stay Kit-side                |
+| Content         | byte-identical to the Kit file at the pinned commit; no normalisation, so nothing here is restyled (`plugins/*/` is in .prettierignore) |
+| Versions        | `plugin.json`, `capabilities.json` and the `.claude-plugin/marketplace.json` entry carry one version                                    |
+| Local integrity | every vendored file matches its recorded sha256 snapshot, so a hand edit fails even before the Kit is consulted                         |
+| Behaviour       | CI runs the Kit's own plugin test suites at the pinned release against these exact bytes (`vendored-sync.yml`, job `kit-tests`)         |
+| Fail closed     | a tag that does not resolve, an API error or an unreadable file fails the check                                                         |
 
-The comparison script is [`scripts/sync-vendored-plugins.mjs`](../scripts/sync-vendored-plugins.mjs)
-(zero npm dependencies; plain Node >= 20 with `GH_TOKEN`, the default
-`github.token` is sufficient — the Kit repository is public).
+The check is [`scripts/sync-vendored-plugins.mjs`](../scripts/sync-vendored-plugins.mjs)
+(logic in `scripts/lib/vendored-plugins.mjs`; zero npm dependencies; Node 22).
+It reads the Kit through the GitHub API with `GH_TOKEN` (the default
+`github.token` is enough, the Kit repository is public) or, with
+`--source-dir <kit clone>`, from a local clone's git objects.
+
+Its tests run in the release gate (`pnpm check:offline`, `pnpm test:vendored`):
+`scripts/vendored-plugins.test.mjs` covers the drift check, and
+`scripts/vendored-rules.test.ts` checks the 13 sdlc-guard and secret-guard
+rules added in Kit v2.2.0 against the vendored copy.
 
 ## Where the check runs
 
-- **Every PR touching `plugins/**`**: `.github/workflows/vendored-sync.yml`
+- **Every PR touching `plugins/**`** or the check itself: `.github/workflows/vendored-sync.yml`
+  (`sync` against the GitHub API, `kit-tests` against a Kit clone at the release)
 - **The release gate**: the offline job of `.github/workflows/check.yml` runs
-  the same check, so a drift blocks the whole release (plan E2 item 7:
-  publish the Mods release only after provenance validation passes)
+  the same check, so a drift blocks the whole release (plan E2 item 7)
 - **Schedules**: the ecosystem governance audit on `engineering-workflows`
   verifies the pin is a real Kit commit (Kit-to-Mod provenance drift check)
 
 ## Updating the vendored plugins (deliberate, reviewable)
 
-Never pull silently from `main` (plan E2 item 6). A plugin update is a
-reviewable pull request:
+Never pull from `main` and never compare against "latest" (plan E2 item 6).
+Vendor only a Kit **release**; a plugin update is a reviewable pull request:
 
 ```bash
-# 1. Pick the Kit commit to vendor from (its full 40-hex SHA)
-# 2. Move the pin and rewrite the vendored copies:
-GH_TOKEN=<token> node scripts/sync-vendored-plugins.mjs --update <kit-commit-sha>
-# 3. Run the marketplace's formatter on plugins/ if your style differs
-# 4. Re-run the check locally:
+# 1. Pick the Kit release tag to vendor (e.g. v2.3.0).
+# 2. Move the pin and copy the files verbatim (GitHub, or --source-dir <kit clone>):
+GH_TOKEN=<token> node scripts/sync-vendored-plugins.mjs --update v2.3.0
+# 3. Regenerate the marketplace so it lists the new plugin versions:
+pnpm registry
+# 4. Re-run the check:
 GH_TOKEN=<token> node scripts/sync-vendored-plugins.mjs
 # 5. Open the PR: the diff of every changed file IS the vendoring review
 ```
 
-`--update` rewrites the vendored files from the new pin (JSON re-emitted,
-text as-is), refreshes the `PROVENANCE.json` snapshot, and prints the
-per-file change summary. The PR shows the exact content being absorbed.
+`--update` resolves the tag to its commit, writes every shipped file byte for
+byte, removes files the Kit no longer ships, and refreshes the snapshot. Do
+not run a formatter on `plugins/*/`: a restyle is drift.
 
 ## Rollback
 

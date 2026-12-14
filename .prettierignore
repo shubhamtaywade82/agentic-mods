@@ -5,3 +5,5 @@ packages/tooling/engine-types/
 registry/
 .claude-plugin/marketplace.json
 **/.claude-plugin/types/
+# Vendored Kit plugins are copied byte for byte from a Kit release; restyling them is drift.
+plugins/*/
