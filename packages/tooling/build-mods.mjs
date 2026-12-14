@@ -8,9 +8,8 @@
 import { build } from 'esbuild'
 import { existsSync, mkdirSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { CORE_ENTRY, ROOT, listMods, run } from './lib/repo.mjs'
-
-const ALLOWED_BARE = new Set(['claude-code', '@agentic-sdlc-kit/contracts', '@agentic-sdlc-kit/core'])
+import { ROOT, listMods, run } from './lib/repo.mjs'
+import { ALLOWED_BARE, HOOK_BUNDLE_OPTIONS } from './lib/hook-bundle.mjs'
 
 let allOk = true
 for (const mod of listMods()) {
@@ -22,26 +21,11 @@ for (const mod of listMods()) {
   }
   mkdirSync(join(mod.dir, 'hooks'), { recursive: true })
   try {
-    const result = await build({
-      entryPoints: [entry],
-      outfile,
-      bundle: true,
-      format: 'esm',
-      platform: 'neutral',
-      target: 'es2023',
-      jsx: 'transform',
-      jsxFactory: 'h',
-      jsxFragment: 'Fragment',
-      external: [...ALLOWED_BARE],
-      alias: { '@agentic-mods/core': CORE_ENTRY },
-      legalComments: 'none',
-      metafile: true,
-      logLevel: 'silent',
-      write: true,
-      charset: 'utf8',
-    })
+    const result = await build({ ...HOOK_BUNDLE_OPTIONS, entryPoints: [entry], outfile })
     const inputs = Object.keys(result.metafile.inputs)
-    const npmInputs = inputs.filter((input) => input.includes('node_modules') && !input.includes('agentic-sdlc-kit'))
+    const npmInputs = inputs.filter(
+      (input) => input.includes('node_modules') && !input.includes('agentic-sdlc-kit'),
+    )
     const outsideRoot = inputs.filter((input) => input.startsWith('..'))
     const imports = Object.values(result.metafile.outputs).flatMap((output) =>
       output.imports.filter((item) => item.external).map((item) => item.path),
