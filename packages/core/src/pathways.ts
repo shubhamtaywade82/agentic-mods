@@ -1,6 +1,6 @@
 // packages/core/src/pathways.ts
 //
-// NEMESIS §12.3 — one authority for all 8 policy routes.
+// SPEC §12.3 — one authority for all 8 policy routes.
 //
 // Each route that Claude Code / mods can trigger (native tool calls, MCP,
 // subagent calls, process.run, interactive process, fs writes, $.http,

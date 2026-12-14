@@ -1,6 +1,6 @@
 // packages/core/test/policy.pathways.test.ts
 //
-// NEMESIS T1.2 — one authority for all 8 policy routes (§12.3).
+// SPEC T1.2 — one authority for all 8 policy routes (§12.3).
 // Every route yields an allow/ask(warn)/deny(block) decision from the
 // central engine, never a silent pass. Process routes are argv-based.
 

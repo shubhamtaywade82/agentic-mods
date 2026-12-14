@@ -8,19 +8,27 @@ import type { EngineInterface, On } from 'claude-code'
 import {
   CHANGED_FILES_ARGVS,
   KIT_CONTEXT_INSTALL_HINT,
+  kitBandSegments,
   kitContextArgv,
+  kitDoctorLines,
   kitVerdictFor,
   parseChangedFiles,
   parseKitContext,
+  parseKitVersion,
   profileRequiresConstitution,
   registerCommand,
   type KitContext,
+  type KitDoctorFacts,
 } from '@agentic-mods/core'
 import type { KitBridgeState } from '../types'
+import { band } from '../../../packages/core/src/ui'
+import { renderPane } from './pane'
+import { currentReviewState, refreshReview, reviewSubcommand } from './review'
 
 const GIT_TIMEOUT_MS = 15_000
 const KIT_TIMEOUT_MS = 30_000
 const TAIL_CHARS = 600
+const PANE = 'kit-bridge'
 
 const IDLE: KitBridgeState = {
   status: 'idle',
@@ -145,11 +153,54 @@ function renderState(state: KitBridgeState): string {
   return lines.join('\n')
 }
 
+// `kit --version`, read for /nemesis doctor. A missing binary gets the install hint; any other
+// failure is named with its exit code, so the diagnosis never reads as a working kit.
+async function kitVersionOf($: EngineInterface): Promise<{ version: string | null; error: string | null }> {
+  try {
+    const res = await $.process.run(['kit', '--version'], { timeoutMs: GIT_TIMEOUT_MS })
+    const exitCode = res.exitCode ?? 1
+    if (exitCode !== 0) {
+      const missing = exitCode === 127 || /not found|ENOENT/i.test(res.stderr ?? '')
+      return { version: null, error: missing ? KIT_CONTEXT_INSTALL_HINT : `kit --version failed (exit ${exitCode})` }
+    }
+    const version = parseKitVersion(res.stdout ?? '')
+    return version !== null
+      ? { version, error: null }
+      : { version: null, error: 'kit --version printed no recognisable version' }
+  } catch (cause) {
+    return { version: null, error: cause instanceof Error ? cause.message : String(cause) }
+  }
+}
+
+async function doctorFacts($: EngineInterface): Promise<KitDoctorFacts> {
+  const state = await currentKitState($)
+  const version = await kitVersionOf($)
+  const profilePresent = await $.fs.read('.ai-kit/project.yml').then(
+    () => true,
+    () => false,
+  )
+  return {
+    kitVersion: version.version,
+    kitError: version.error,
+    profilePresent,
+    verdict: state.verdict,
+    fetchStatus: state.status,
+    fetchedAt: state.fetchedAt,
+    fetchReason: state.reason,
+    changedFiles: state.changedFiles.length,
+  }
+}
+
 export function register(on: On): void {
   on('session.start', async ($, e, next) => {
     await registerCommand($, {
       name: 'kit-context',
       description: 'Refresh and show the Agentic SDLC Kit context and constitution verdict',
+    })
+    await registerCommand($, {
+      name: 'nemesis',
+      description:
+        'Open the kit pane, name a review run with /nemesis review <id>, or run /nemesis doctor',
     })
     await refresh($)
     return next(e)
@@ -160,11 +211,38 @@ export function register(on: On): void {
   on('turn.start', async ($, e, next) => {
     const files = await changedFiles($)
     if (keyOf(files) !== lastKey && inFlight === null) void refresh($).catch(() => undefined)
+    // The review's freshness depends on content, not on the file list, so a named review is asked again
+    // on every turn. With no review named this does nothing.
+    void refreshReview($).catch(() => undefined)
     return next(e)
   }).catch(async () => undefined)
 
   on('command.run', { command: 'kit-context' }, async ($) => {
     return { text: renderState(await refresh($)) }
+  })
+
+  on('command.run', { command: 'nemesis' }, async ($, e) => {
+    const sub = e.args.trim()
+    if (sub === 'doctor') return { text: kitDoctorLines(await doctorFacts($)).join('\n') }
+    const reviewed = await reviewSubcommand($, sub)
+    if (reviewed !== null) return { text: reviewed }
+    if (sub.length > 0) return { text: 'Usage: /nemesis [doctor | review <id>]' }
+    const state = await refresh($)
+    await refreshReview($)
+    await $.ui.open({ id: PANE, title: 'Kit' })
+    return { text: renderState(state) }
+  })
+
+  // The band shows only for a required constitution, as the status line does: an advisory one is
+  // not a claim anyone needs to act on. Unavailable is drawn as a warning, never as a pass.
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    const state = await currentKitState($)
+    if (!state.required) return next(e)
+    return band($.ui.resolve(e), 'kit', kitBandSegments(state.verdict))
+  })
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    return renderPane($.ui.resolve(e), await currentKitState($), await currentReviewState($))
   })
 
 }
