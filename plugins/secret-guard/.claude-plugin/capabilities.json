@@ -1,8 +1,14 @@
 {
   "id": "secret-guard",
-  "version": "0.8.0",
-  "hooks": ["tool.call"],
-  "apiAccess": ["ui.log", "process.run", "state.get"],
+  "version": "0.9.1",
+  "hooks": [
+    "tool.call"
+  ],
+  "apiAccess": [
+    "ui.log",
+    "process.run",
+    "state.get"
+  ],
   "filesystemAccess": [],
   "networkAccess": false,
   "processExecution": true,
