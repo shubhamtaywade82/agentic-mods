@@ -258,6 +258,13 @@ export function isRfeToolCall(tool: string): boolean {
   return RFE_TOOLS.includes(name) || KIT_CODE_TOOLS.includes(name)
 }
 
+/** The one mutating RFE tool: it refreshes the on-disk graph cache (a filesystem write). */
+export function isRfeRefreshCall(tool: string): boolean {
+  if (!tool.startsWith('mcp__')) return false
+  const name = tool.slice(tool.lastIndexOf('__') + 2)
+  return name === 'rfe_refresh_graph'
+}
+
 export type RfeMode = 'auto' | 'manual' | 'off'
 
 /** `/rfe auto|manual|off`: empty means auto (the default); anything else is refused, not guessed. */
