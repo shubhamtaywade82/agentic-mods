@@ -7,10 +7,6 @@
 // git/external side effects) is judged here, so no route can bypass the
 // central engine by string-matching alone. Every route returns a Decision
 // in { allow, warn, block } plus a policy id and message.
-//
-// Slice 1: route surface + dispatch. Routes without a dedicated classifier
-// yet are conservative (block on destructive intent unknown -> ask), and are
-// refined in later slices (argv-based process, fs-path, http-host, git).
 
 import { allowed, type Decision, type Mode, violation } from './policy.js'
 import { decideProcess } from './command-policy.js'
@@ -57,7 +53,8 @@ const POLICY_ID: Record<PolicyRoute, string> = {
   'git-external': 'POL-01',
 }
 
-/** Stub: refined per route in later slices. */
+const DESTRUCTIVE_TOOL = /delete|drop|destroy|force.?push|reset.?hard/i
+
 export function decidePathway(input: PathwayInput): Decision {
   const mode = input.mode ?? 'enforce'
   const policyId = POLICY_ID[input.route]
@@ -66,11 +63,52 @@ export function decidePathway(input: PathwayInput): Decision {
     const argv = input.argv ?? []
     const r = decideProcess(argv)
     if (r.kind === 'allow') return allowed(policyId)
-    if (r.kind === 'ask') return violation(mode, policyId, r.reason)
     return violation(mode, policyId, r.reason)
   }
 
-  // Conservative default for routes not yet classified: require approval
-  // rather than silently allowing (fail closed, §6).
+  if (input.route === 'native-tool') {
+    return allowed(policyId)
+  }
+
+  if (input.route === 'mcp-tool') {
+    const tool = input.tool ?? ''
+    if (DESTRUCTIVE_TOOL.test(tool)) {
+      return violation(mode, policyId, `mcp tool ${tool} requires approval`, 'requires human approval')
+    }
+    return allowed(policyId)
+  }
+
+  if (input.route === 'subagent-tool') {
+    return allowed(policyId)
+  }
+
+  if (input.route === 'fs-write') {
+    const p = input.path ?? ''
+    if (p === '') {
+      return violation(mode, policyId, 'fs-write missing path', 'requires human approval')
+    }
+    if (/(^|\/)\.env|secret|credential/i.test(p)) {
+      return violation(mode, policyId, `sensitive path ${p}`, 'requires human approval')
+    }
+    return allowed(policyId)
+  }
+
+  if (input.route === 'http-request') {
+    const url = input.url ?? ''
+    if (url === '') {
+      return violation(mode, policyId, 'http-request missing url', 'requires human approval')
+    }
+    return allowed(policyId)
+  }
+
+  if (input.route === 'git-external') {
+    const argv = input.argv ?? []
+    if (argv.length > 0) {
+      const r = decideProcess(argv)
+      if (r.kind !== 'allow') return violation(mode, policyId, r.reason)
+    }
+    return allowed(policyId)
+  }
+
   return violation(mode, policyId, `${input.route} not yet classified by central engine`, 'requires human approval')
 }
