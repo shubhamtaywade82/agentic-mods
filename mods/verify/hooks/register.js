@@ -124,18 +124,7 @@ function parseCommand(input) {
 }
 
 // plugins/sdlc-guard/policies/classify.ts
-var WRAPPERS = /* @__PURE__ */ new Set([
-  "sudo",
-  "doas",
-  "env",
-  "time",
-  "nohup",
-  "nice",
-  "command",
-  "exec",
-  "builtin",
-  "timeout"
-]);
+var WRAPPERS = /* @__PURE__ */ new Set(["sudo", "doas", "env", "time", "nohup", "nice", "command", "exec", "builtin", "timeout"]);
 var SHELLS = /* @__PURE__ */ new Set(["sh", "bash", "zsh", "dash", "ksh"]);
 var MAX_DEPTH = 4;
 function classifyCommand(command) {
@@ -178,6 +167,7 @@ function classifySimple(cmd, depth) {
   if (name === "xargs") return classifySimple({ argv: skipXargsOptions(args), piped: false }, depth);
   if (name === "eval") return classifyText(args.join(" "), depth + 1);
   if (SHELLS.has(name)) return classifyShell(args, cmd.piped, depth);
+  if (KIT_RUNNERS.has(name)) return [...classifyRunner(args), ...classifyProgram(name, args, production)];
   return classifyProgram(name, args, production);
 }
 function skipXargsOptions(args) {
@@ -202,6 +192,37 @@ function shortFlagLetters(args) {
     if (/^-[A-Za-z]+$/.test(a)) for (const ch of a.slice(1)) letters.add(ch);
   }
   return letters;
+}
+var KIT_HUMAN_ONLY_COMMANDS = /* @__PURE__ */ new Set(["accept-changes"]);
+var KIT_HUMAN_ONLY = [
+  ["feature", "accept"],
+  ["lesson", "activate"],
+  ["lesson", "deactivate"],
+  ["tune", "apply"],
+  ["tune", "reject"],
+  ["tune", "keep"],
+  ["tune", "revert"]
+];
+var KIT_HUMAN_ONLY_FLAGS = [["elicit", "--exempt"]];
+function isKitHumanOnly(args) {
+  const [cmd, maybeSub] = args;
+  if (cmd === void 0) return false;
+  if (KIT_HUMAN_ONLY_COMMANDS.has(cmd)) return true;
+  if (maybeSub !== void 0 && !maybeSub.startsWith("-") && KIT_HUMAN_ONLY.some((pair) => pair[0] === cmd && pair[1] === maybeSub)) {
+    return true;
+  }
+  return KIT_HUMAN_ONLY_FLAGS.some(([c, flag]) => c === cmd && args.includes(flag));
+}
+var KIT_RUNNERS = /* @__PURE__ */ new Set(["npx", "bunx", "pnpm", "yarn", "npm", "bun", "node", "tsx", "ts-node"]);
+var KIT_CLI_ENTRY = "packages/cli/dist/index.js";
+function isKitBinary(token) {
+  const name = baseName(token);
+  return name === "kit" || name === "agentic-sdlc-kit" || token.endsWith(KIT_CLI_ENTRY);
+}
+function classifyRunner(args) {
+  const forwarded = args.flatMap((token, i) => isKitBinary(token) ? [args.slice(i + 1)] : []);
+  const human = forwarded.some((rest) => isKitHumanOnly(rest)) || args.includes("accept-changes");
+  return human ? [action("kit.human-only", "local")] : [];
 }
 function classifyProgram(name, args, production) {
   switch (name) {
@@ -233,6 +254,9 @@ function classifyProgram(name, args, production) {
       return ["install", "upgrade", "uninstall"].includes(args[0] ?? "") ? [action("release.deploy", "production")] : [];
     case "terraform":
       return ["apply", "destroy"].includes(args[0] ?? "") ? [action("release.deploy", "production")] : [];
+    case "kit":
+    case "agentic-sdlc-kit":
+      return isKitHumanOnly(args) ? [action("kit.human-only", "local")] : [];
     default:
       return [];
   }
@@ -240,24 +264,13 @@ function classifyProgram(name, args, production) {
 function classifyRm(args) {
   const recursive = args.includes("--recursive") || shortFlagLetters(args).has("r") || shortFlagLetters(args).has("R");
   if (!recursive) return [];
-  return [
-    action(
-      "file.delete",
-      "local",
-      args.filter((a) => !a.startsWith("-"))
-    )
-  ];
+  return [action("file.delete", "local", args.filter((a) => !a.startsWith("-")))];
 }
 function classifySql(args, production) {
   const text = args.join(" ");
   if (!/\b(DROP\s+(TABLE|DATABASE|SCHEMA)|TRUNCATE)\b/i.test(text)) return [];
   const prodTarget = production || /prod/i.test(text);
-  return [
-    action(
-      prodTarget ? "db.mutate-production" : "db.mutate-dev",
-      prodTarget ? "production" : "local"
-    )
-  ];
+  return [action(prodTarget ? "db.mutate-production" : "db.mutate-dev", prodTarget ? "production" : "local")];
 }
 function classifyDbTask(args, production) {
   const task = args.find((a) => a.startsWith("db:"));
@@ -266,12 +279,7 @@ function classifyDbTask(args, production) {
     return production ? [action("db.mutate-production", "production")] : [action("db.migrate", "local")];
   }
   if (/^db:(drop|reset|seed|truncate)/.test(task)) {
-    return [
-      action(
-        production ? "db.mutate-production" : "db.mutate-dev",
-        production ? "production" : "local"
-      )
-    ];
+    return [action(production ? "db.mutate-production" : "db.mutate-dev", production ? "production" : "local")];
   }
   return [];
 }
@@ -310,10 +318,7 @@ function classifyGit(args) {
   }
 }
 function isForcePush(rest) {
-  if (rest.some(
-    (a) => a === "--force" || a.startsWith("--force-") || a === "--mirror" || a === "--delete"
-  ))
-    return true;
+  if (rest.some((a) => a === "--force" || a.startsWith("--force-") || a === "--mirror" || a === "--delete")) return true;
   if (rest.some((a) => a.startsWith("+") || a.startsWith(":") && a.length > 1)) return true;
   return shortFlagLetters(rest).has("f") || shortFlagLetters(rest).has("d");
 }
@@ -332,6 +337,8 @@ var DESTRUCTIVE_CATEGORIES = [
   "shell.remote-exec",
   "shell.unparsed",
   "release.publish",
+  "kit.human-only",
+  "control-plane.write",
   "release.deploy"
 ];
 function isDestructive(action2) {
@@ -344,15 +351,9 @@ function evaluateAction(action2, context) {
     return { verdict: "allow", reason: "non-destructive action" };
   }
   if (!context.interactive) {
-    return {
-      verdict: "deny",
-      reason: `${action2.category}: destructive action denied (non-interactive, fail-closed)`
-    };
+    return { verdict: "deny", reason: `${action2.category}: destructive action denied (non-interactive, fail-closed)` };
   }
-  return {
-    verdict: "require-approval",
-    reason: `${action2.category}: destructive action requires approval`
-  };
+  return { verdict: "require-approval", reason: `${action2.category}: destructive action requires approval` };
 }
 
 // plugins/sdlc-guard/policies/decision.ts
@@ -360,8 +361,7 @@ function decideBash(command, context = { interactive: true }) {
   let pending = null;
   for (const action2 of classifyCommand(command)) {
     const evaluation = evaluateAction(action2, context);
-    if (evaluation.verdict === "deny")
-      return { kind: "deny", reason: `sdlc-guard: ${evaluation.reason}` };
+    if (evaluation.verdict === "deny") return { kind: "deny", reason: `sdlc-guard: ${evaluation.reason}` };
     if (evaluation.verdict === "require-approval") pending ??= `sdlc-guard: ${evaluation.reason}`;
   }
   return pending === null ? { kind: "allow" } : { kind: "ask", reason: pending };
@@ -642,6 +642,11 @@ async function loadConfig(read) {
   }
   return parseConfig(parsed);
 }
+
+// packages/core/src/kit-policy.ts
+import {
+  decideOperation
+} from "@agentic-sdlc-kit/core";
 
 // packages/core/src/hash.ts
 var encoder = new TextEncoder();

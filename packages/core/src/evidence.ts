@@ -1,5 +1,6 @@
 import type { CheckName } from './classify'
 import { type Decision, type Mode, type Verdict, violation, worstVerdict } from './policy'
+import { decideGate } from './kit-policy'
 
 /**
  * One recorded run of a check. `source` is `run` only when this mod executed the configured
@@ -80,15 +81,16 @@ export function gateDecision(
   mode: Mode,
 ): Decision {
   const blocking = statuses.filter((status) => status.verdict !== 'PASS')
-  const label = action === 'pr-create' ? 'pull request' : action
-  if (blocking.length === 0) {
+  const detail = blocking.map((status) => `${status.check} ${status.verdict} (${status.reason})`).join('; ')
+  const result = decideGate(action, mode, blocking.length === 0, detail)
+  if (result.decision === 'allow') {
+    const label = action === 'pr-create' ? 'pull request' : action
     return { decision: 'allow', policyId: 'evidence-gate', message: `${label}: evidence current` }
   }
-  const detail = blocking.map((status) => `${status.check} ${status.verdict} (${status.reason})`)
   return violation(
     mode,
     'evidence-gate',
-    `${label} needs current evidence: ${detail.join('; ')}`,
+    result.message,
     'Run /evidence run to refresh the required checks, then retry.',
   )
 }

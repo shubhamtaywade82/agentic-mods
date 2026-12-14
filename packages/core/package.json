@@ -8,5 +8,9 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@agentic-sdlc-kit/contracts": "^2.2.0",
+    "@agentic-sdlc-kit/core": "^2.2.0"
   }
 }

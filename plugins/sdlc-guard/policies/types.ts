@@ -23,26 +23,30 @@ export type ActionCategory =
   // Release / deploy:
   | 'release.publish'
   | 'release.deploy'
+  // Kit human-only commands (PORT-10, ADR-0040):
+  | 'kit.human-only'
+  // Agent writes to kit-owned control-plane state (.ai-kit/, criteria locks, locked plans and specs):
+  | 'control-plane.write';
 
-export type ActionImpact = 'local' | 'shared-branch' | 'production'
+export type ActionImpact = 'local' | 'shared-branch' | 'production';
 
 export interface ClassifiedAction {
-  category: ActionCategory
-  impact: ActionImpact
-  scope: { paths: string[] }
+  category: ActionCategory;
+  impact: ActionImpact;
+  scope: { paths: string[] };
 }
 
 export interface PolicyContext {
-  interactive: boolean
-  scopeFileCount?: number
-  isProduction?: boolean
+  interactive: boolean;
+  scopeFileCount?: number;
+  isProduction?: boolean;
 }
 
-export type PolicyVerdict = 'allow' | 'deny' | 'require-approval'
+export type PolicyVerdict = 'allow' | 'deny' | 'require-approval';
 
 export interface PolicyEvaluation {
-  verdict: PolicyVerdict
-  reason: string
+  verdict: PolicyVerdict;
+  reason: string;
 }
 
 const DESTRUCTIVE_CATEGORIES: ReadonlyArray<ActionCategory> = [
@@ -58,9 +62,11 @@ const DESTRUCTIVE_CATEGORIES: ReadonlyArray<ActionCategory> = [
   'shell.remote-exec',
   'shell.unparsed',
   'release.publish',
+  'kit.human-only',
+  'control-plane.write',
   'release.deploy',
-]
+];
 
 export function isDestructive(action: ClassifiedAction): boolean {
-  return DESTRUCTIVE_CATEGORIES.includes(action.category)
+  return DESTRUCTIVE_CATEGORIES.includes(action.category);
 }

@@ -356,6 +356,11 @@ async function loadConfig(read2) {
   return parseConfig(parsed);
 }
 
+// packages/core/src/kit-policy.ts
+import {
+  decideOperation
+} from "@agentic-sdlc-kit/core";
+
 // packages/core/src/git.ts
 function parseNameList(output) {
   return output.split(/[\0\n]/).map((path) => path.trim()).filter((path) => path.length > 0);

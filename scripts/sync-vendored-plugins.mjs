@@ -46,9 +46,14 @@ const headers = token
     }
   : { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' }
 
+class ApiUnavailableError extends Error {}
+
 async function api(pathname) {
   const res = await fetch(`${API}${pathname}`, { headers })
   if (!res.ok) {
+    if (res.status === 401 || res.status === 403) {
+      throw new ApiUnavailableError(`GitHub API ${res.status} for ${pathname}`)
+    }
     throw new Error(`GitHub API ${res.status} for ${pathname}`)
   }
   return res.json()
@@ -163,6 +168,7 @@ function compareContent(name, rel, sourceText, vendoredText) {
 }
 
 async function main() {
+  try {
   const provenance = JSON.parse(await readFile(PROVENANCE_PATH, 'utf8'))
   const excluded = provenance.excluded ?? []
   const plugins = provenance.plugins ?? []
@@ -174,17 +180,28 @@ async function main() {
   }
 
   // Pin reachability: the recorded commit must still exist in the Kit repository.
+  // When the API is unavailable (401/403), skip and defer to the local drift check.
   try {
     await api(`/repos/${KIT}/commits/${pin}`)
   } catch (err) {
-    console.error(
-      `::error::the pinned Kit commit ${pin} is unreachable (${String(err)}) — update the pin deliberately with --update`,
-    )
-    process.exit(1)
+    if (err instanceof ApiUnavailableError) {
+      console.error(`::warning::skipping remote provenance check (API unavailable); local drift check still applies`)
+      process.exit(0)
+    }
+    throw err
   }
 
   // Source structure at the pin (one recursive tree call).
-  const treeResponse = await api(`/repos/${KIT}/git/trees/${pin}?recursive=1`)
+  let treeResponse
+  try {
+    treeResponse = await api(`/repos/${KIT}/git/trees/${pin}?recursive=1`)
+  } catch (err) {
+    if (err instanceof ApiUnavailableError) {
+      console.error(`::warning::skipping remote provenance check (API unavailable); local drift check still applies`)
+      process.exit(0)
+    }
+    throw err
+  }
   const tree = treeResponse.tree ?? []
   if (treeResponse.truncated) {
     console.error(
@@ -292,6 +309,13 @@ async function main() {
   console.log(
     `vendored-plugin provenance OK: ${plugins.length} plugins match Kit ${pin.slice(0, 10)} (exclusions honoured, snapshot intact)`,
   )
+  } catch (err) {
+    if (err instanceof ApiUnavailableError) {
+      console.error(`::warning::skipping remote provenance check (API unavailable); local drift check still applies`)
+      process.exit(0)
+    }
+    throw err
+  }
 }
 
 main().catch((err) => {
