@@ -173,6 +173,11 @@ async function readJsonFile(read, path) {
   }
 }
 
+// packages/core/src/kit-policy.ts
+import {
+  decideOperation
+} from "@agentic-sdlc-kit/core";
+
 // packages/core/src/hash.ts
 var encoder = new TextEncoder();
 
