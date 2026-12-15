@@ -261,10 +261,10 @@ importers:
   packages/core:
     dependencies:
       '@agentic-sdlc-kit/contracts':
-        specifier: ^2.4.0
+        specifier: 2.4.0
         version: 2.4.0
       '@agentic-sdlc-kit/core':
-        specifier: ^2.4.0
+        specifier: 2.4.0
         version: 2.4.0
 
 packages:
