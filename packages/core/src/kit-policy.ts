@@ -33,6 +33,20 @@ export function decidePolicy(
   return decideOperation(op, ctx);
 }
 
+/**
+ * The ceiling the gate sends the Kit. R4 is "blocked unless an explicit privileged procedure
+ * authorizes" (NEMESIS spec §12.1) and the gate has no such procedure, so it never sends R4.
+ * R3 is the highest band that needs none. The trusted source is the active task contract's
+ * `autonomy_ceiling`; until the Kit exposes it, this constant is the gate's cap, and nothing a
+ * caller or the repository config passes can raise it.
+ */
+const GATE_CEILING = 'R3' as const satisfies AutonomyContext['ceiling'];
+
+/** The Kit context for a gated git action: strictness from the mode, the fixed ceiling. */
+export function gateContext(mode: 'warn' | 'enforce'): AutonomyContext {
+  return { strictness: toStrictness(mode), ceiling: GATE_CEILING };
+}
+
 /** Each git action is asked about by its own Kit operation kind, so the Kit's audit names it. */
 const KIT_KIND = {
   commit: 'commit',
@@ -66,11 +80,7 @@ export function decideGate(
     kind: KIT_KIND[action],
     evidenceFresh: allChecksPass,
   };
-  const ctx: AutonomyContext = {
-    strictness: toStrictness(mode),
-    ceiling: 'R4',
-  };
-  const result = decideOperation(op, ctx);
+  const result = decideOperation(op, gateContext(mode));
   const label = action === 'pr-create' ? 'pull request' : action;
   const decision =
     result.verdict === 'ALLOW' ? 'allow' : result.verdict === 'ASK' ? 'warn' : 'block';

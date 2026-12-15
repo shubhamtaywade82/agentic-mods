@@ -13,7 +13,7 @@
  *   node packages/tooling/test-evidence-gate-hook.mjs
  */
 import { build } from 'esbuild'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -131,6 +131,17 @@ try {
     logLevel: 'silent',
   })
   const { register } = await import(pathToFileURL(outfile).href)
+
+  // The hook that Claude Code runs must never raise the Kit's ceiling to R4 (spec §12.1 reserves
+  // R4 for an explicit privileged procedure). Its only ceiling is the gate's R3 cap.
+  const bundled = readFileSync(outfile, 'utf8')
+  const literal = [...bundled.matchAll(/ceiling:\s*["'](R[0-4])["']/g)].map((m) => m[1])
+  const cap = bundled.match(/GATE_CEILING\s*=\s*["'](R[0-4])["']/)?.[1] ?? null
+  expect(
+    'evidence-gate hook: sends the Kit ceiling R3 only, never R4',
+    cap === 'R3' && literal.every((c) => c === 'R3'),
+    `cap ${cap}, literal ceilings ${JSON.stringify(literal)}`,
+  )
 
   for (const action of ACTIONS) {
     const bash = { tool: 'Bash', command: action.command }
