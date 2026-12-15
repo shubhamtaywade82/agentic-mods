@@ -622,10 +622,100 @@ async function loadConfig(read2) {
   return parseConfig(parsed);
 }
 
+// node_modules/.pnpm/@agentic-sdlc-kit+contracts@2.4.0/node_modules/@agentic-sdlc-kit/contracts/dist/control-plane/autonomy-vocabulary.js
+var NEVER_DOWNGRADABLE = ["POL-08", "POL-09", "POL-10"];
+
+// node_modules/.pnpm/@agentic-sdlc-kit+core@2.4.0/node_modules/@agentic-sdlc-kit/core/dist/autonomy/decide.js
+var RISK_LADDER = {
+  read: "R0",
+  write: "R1",
+  "http-request": "R0",
+  "mutation-tool": "R1",
+  "plan-advance": "R2",
+  "dependency-change": "R2",
+  "schema-change": "R2",
+  migration: "R2",
+  "broad-refactor": "R2",
+  push: "R3",
+  release: "R3",
+  publish: "R3",
+  "shared-service-change": "R3",
+  deploy: "R4",
+  "destructive-data-op": "R4",
+  "security-control-bypass": "R4"
+};
+var RISK_ORDER = {
+  R0: 0,
+  R1: 1,
+  R2: 2,
+  R3: 3,
+  R4: 4
+};
+function classifyOperation(kind) {
+  return RISK_LADDER[kind] ?? null;
+}
+function evaluateRules(op, ctx) {
+  const ruleIds = [];
+  let verdict = "ALLOW";
+  const flag = (id, v) => {
+    ruleIds.push(id);
+    if (v === "DENY" || v === "ASK" && verdict !== "DENY")
+      verdict = v;
+  };
+  if (op.forcePushToProtectedBranch === true)
+    flag("POL-01", "DENY");
+  if (op.kind === "write" && op.withinContractPaths !== true)
+    flag("POL-02", "DENY");
+  if (op.payloadContainsSecret === true)
+    flag("POL-03", "DENY");
+  if (op.privilegedMutation === true)
+    flag("POL-04", "ASK");
+  if (op.kind === "http-request" && op.hostAllowlisted !== true)
+    flag("POL-05", "ASK");
+  if ((op.kind === "release" || op.kind === "publish") && op.evidenceFresh !== true) {
+    flag("POL-06", "DENY");
+  }
+  if (op.kind === "mutation-tool" && ctx.readOnlyProfile === true)
+    flag("POL-07", "DENY");
+  if (op.guardFailed === true)
+    flag("POL-08", "DENY");
+  if (op.kind === "plan-advance" && op.approvalRecorded !== true)
+    flag("POL-11", "DENY");
+  if (op.ownershipConflicts === true)
+    flag("POL-12", "DENY");
+  return { verdict, ruleIds };
+}
+function decideOperation(op, ctx) {
+  const risk = classifyOperation(op.kind);
+  if (risk === null) {
+    return audit("DENY", "R0", ["POL-10"], "unknown operation kind");
+  }
+  if (RISK_ORDER[risk] > RISK_ORDER[ctx.ceiling]) {
+    return audit("DENY", risk, ["POL-09"], `risk ${risk} above ceiling ${ctx.ceiling}`);
+  }
+  const { verdict, ruleIds } = evaluateRules(op, ctx);
+  if (ruleIds.includes("POL-08")) {
+    return audit("DENY", risk, ruleIds, "guard handler failed (fail closed)");
+  }
+  let final = verdict;
+  if (ctx.strictness === "advisory" && final === "DENY" && !ruleIds.some((id) => NEVER_DOWNGRADABLE.includes(id))) {
+    final = "ASK";
+  }
+  if (ctx.strictness === "lockdown" && RISK_ORDER[risk] >= RISK_ORDER.R3) {
+    final = "DENY";
+  }
+  return audit(final, risk, ruleIds, `${ctx.strictness} decision`);
+}
+function audit(verdict, risk, ruleIds, reason) {
+  return {
+    verdict,
+    risk,
+    ruleIds,
+    auditLine: `verdict=${verdict} risk=${risk} rules=${ruleIds.join(",") || "none"} — ${reason}`
+  };
+}
+
 // packages/core/src/kit-policy.ts
-import {
-  decideOperation
-} from "@agentic-sdlc-kit/core";
 function decideGate(action, mode, allChecksPass, blockingDetail) {
   if (mode === "observe") {
     return { decision: "allow", message: "", ruleIds: [] };

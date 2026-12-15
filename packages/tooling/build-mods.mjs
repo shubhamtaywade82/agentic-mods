@@ -10,7 +10,7 @@ import { existsSync, mkdirSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { CORE_ENTRY, ROOT, listMods, run } from './lib/repo.mjs'
 
-const ALLOWED_BARE = new Set(['claude-code', '@agentic-sdlc-kit/contracts', '@agentic-sdlc-kit/core'])
+const ALLOWED_BARE = new Set(['claude-code'])
 
 let allOk = true
 for (const mod of listMods()) {
