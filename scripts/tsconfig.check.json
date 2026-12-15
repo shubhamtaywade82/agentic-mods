@@ -13,7 +13,8 @@
     "paths": {
       "claude-code": ["./stub/claude-code.d.ts"],
       "claude-code/testing": ["./stub/claude-code-testing.d.ts"],
-      "@agentic-mods/core": ["../packages/core/src/index.ts"]
+      "@agentic-mods/core": ["../packages/core/src/index.ts"],
+      "@agentic-sdlc-kit/core": ["./stub/agentic-sdlc-kit-core.d.ts"]
     }
   },
   "include": [
@@ -35,7 +36,8 @@
     "../mods/verify/hooks",
     "../mods/verify/tests",
     "./stub/claude-code.d.ts",
-    "./stub/claude-code-testing.d.ts"
+    "./stub/claude-code-testing.d.ts",
+    "./stub/agentic-sdlc-kit-core.d.ts"
   ],
   "exclude": ["../packages/core/src/ui.tsx"]
 }
