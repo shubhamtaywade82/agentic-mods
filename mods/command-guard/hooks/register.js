@@ -707,11 +707,6 @@ async function loadConfig(read2) {
   return parseConfig(parsed);
 }
 
-// packages/core/src/kit-policy.ts
-import {
-  decideOperation
-} from "@agentic-sdlc-kit/core";
-
 // packages/core/src/hash.ts
 var encoder = new TextEncoder();
 async function sha256Hex(text) {

@@ -135,11 +135,6 @@ function trimContext(ops, context) {
   return out;
 }
 
-// packages/core/src/kit-policy.ts
-import {
-  decideOperation
-} from "@agentic-sdlc-kit/core";
-
 // packages/core/src/hash.ts
 var encoder = new TextEncoder();
 

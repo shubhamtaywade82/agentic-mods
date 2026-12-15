@@ -3,12 +3,12 @@
 // AutonomyOperation/AutonomyContext shapes and delegates the verdict.
 // It contains no verdict logic of its own (ENF-05).
 
-import {
-  decideOperation,
-  type AutonomyContext,
-  type AutonomyDecision,
-  type AutonomyOperation,
-} from '@agentic-sdlc-kit/core';
+import { decideOperation } from '@agentic-sdlc-kit/core/autonomy';
+import type {
+  AutonomyContext,
+  AutonomyDecision,
+  AutonomyOperation,
+} from '@agentic-sdlc-kit/contracts/autonomy';
 
 export type { AutonomyContext, AutonomyDecision, AutonomyOperation };
 

@@ -50,6 +50,92 @@ export type AgentNode = {
   toolCalls: number
   files: string[]
   report: string
+  /** T3.2: contract-bound role/model/ownership assigned at spawn, when bound. */
+  role?: SpawnRole
+  model?: string
+  ownedPaths?: readonly string[]
+}
+
+/** Roles from SPEC §15.1, mirrored from the kit contracts (T3.1). */
+export type SpawnRole =
+  | 'orchestrator'
+  | 'repository_analyst'
+  | 'architect'
+  | 'implementer'
+  | 'test_engineer'
+  | 'security_reviewer'
+  | 'code_reviewer'
+  | 'release_engineer'
+
+export type SpawnContractInput = {
+  role?: string
+  model?: string
+  ownedPaths?: readonly string[]
+  subagentType?: string
+}
+
+export type SpawnContract = {
+  role: SpawnRole
+  model: string
+  ownedPaths: readonly string[]
+}
+
+export type SpawnBindResult =
+  | { ok: true; contract: SpawnContract }
+  | { ok: false; reason: string }
+
+const SPAWN_ROLES: readonly SpawnRole[] = [
+  'orchestrator',
+  'repository_analyst',
+  'architect',
+  'implementer',
+  'test_engineer',
+  'security_reviewer',
+  'code_reviewer',
+  'release_engineer',
+]
+
+/** Roles that may write product code; mirrors the kit's roleMayWrite (T3.1). */
+const WRITING_ROLES: ReadonlySet<SpawnRole> = new Set([
+  'implementer',
+  'test_engineer',
+  'release_engineer',
+])
+
+/** Default model strategy per role (SPEC §15.1); an explicit model outranks it. */
+const DEFAULT_MODEL: Record<SpawnRole, string> = {
+  orchestrator: 'strong-reasoning',
+  repository_analyst: 'efficient',
+  architect: 'strong-reasoning',
+  implementer: 'coding-agent',
+  test_engineer: 'specialist-test',
+  security_reviewer: 'security-focused',
+  code_reviewer: 'separate-strong',
+  release_engineer: 'balanced',
+}
+
+function asSpawnRole(value: string | undefined): SpawnRole | undefined {
+  return value !== undefined && (SPAWN_ROLES as readonly string[]).includes(value)
+    ? (value as SpawnRole)
+    : undefined
+}
+
+/**
+ * Assigns role/model/ownership at subagent birth (T3.2). Fails closed:
+ * an undeterminable role, or owned paths claimed by a role that never
+ * writes product code (§15.1), refuses the spawn rather than guessing.
+ */
+export function bindSpawnContract(input: SpawnContractInput): SpawnBindResult {
+  const role = asSpawnRole(input.role) ?? asSpawnRole(input.subagentType)
+  if (role === undefined) {
+    return { ok: false, reason: `no role can be determined for spawn (${input.subagentType ?? 'unnamed'})` }
+  }
+  const ownedPaths = input.ownedPaths ?? []
+  if (!WRITING_ROLES.has(role) && ownedPaths.length > 0) {
+    return { ok: false, reason: `role ${role} never writes product code and cannot own paths` }
+  }
+  const model = input.model !== undefined && input.model !== '' ? input.model : DEFAULT_MODEL[role]
+  return { ok: true, contract: { role, model, ownedPaths } }
 }
 
 export function spawnAgent(
@@ -60,6 +146,7 @@ export function spawnAgent(
     subagentType: string
     description: string
     at: number
+    contract?: SpawnContract
   },
 ): Map<string, AgentNode> {
   const next = new Map(nodes)
@@ -74,6 +161,13 @@ export function spawnAgent(
     toolCalls: 0,
     files: [],
     report: '',
+    ...(input.contract !== undefined
+      ? {
+          role: input.contract.role,
+          model: input.contract.model,
+          ownedPaths: input.contract.ownedPaths,
+        }
+      : {}),
   })
   return next
 }
