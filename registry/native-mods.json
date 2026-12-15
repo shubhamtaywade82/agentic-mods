@@ -380,14 +380,14 @@
     },
     {
       "name": "sdlc-guard",
-      "version": "0.9.1",
+      "version": "0.10.0",
       "description": "Runtime governance Mod: destructive-operation protection, approval gates, migration and deployment controls. Uses the M10 policy evaluator and action classification.",
       "types": "./contract.d.ts",
       "path": "plugins/sdlc-guard"
     },
     {
       "name": "secret-guard",
-      "version": "0.9.1",
+      "version": "0.10.0",
       "description": "Secret protection Mod: detect and redact secrets in tool output, file writes, and git operations. Uses the M11 detector and redactor.",
       "types": "./contract.d.ts",
       "path": "plugins/secret-guard"
