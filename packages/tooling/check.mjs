@@ -22,6 +22,10 @@ const steps = [
   ['build (bundles, bare-import check)', ['node', 'packages/tooling/build-mods.mjs']],
   ...(enforceDrift ? [['hook bundles match source', () => noDrift('mods')]] : []),
   ['unit tests (packages/core)', ['node', 'packages/tooling/test-core.mjs']],
+  [
+    'evidence-gate hook end to end (Kit decision for commit, push, PR)',
+    ['node', 'packages/tooling/test-evidence-gate-hook.mjs'],
+  ],
   ['lint (JavaScript tooling)', ['./node_modules/.bin/eslint', '.']],
   [
     'validate (engine validator, command checks)',
