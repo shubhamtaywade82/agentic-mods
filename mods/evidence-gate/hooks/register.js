@@ -626,35 +626,31 @@ async function loadConfig(read2) {
 import {
   decideOperation
 } from "@agentic-sdlc-kit/core";
+function toStrictness(mode) {
+  return mode === "enforce" ? "enforced" : "advisory";
+}
+var KIT_KIND = {
+  commit: "commit",
+  push: "push",
+  "pr-create": "pull-request"
+};
 function decideGate(action, mode, allChecksPass, blockingDetail) {
   if (mode === "observe") {
-    return { decision: "allow", message: "", ruleIds: [] };
+    return { decision: "allow", message: "", ruleIds: [], auditLine: "" };
   }
   const op = {
-    kind: "push",
+    kind: KIT_KIND[action],
     evidenceFresh: allChecksPass
   };
   const ctx = {
-    strictness: mode === "enforce" ? "enforced" : "advisory",
+    strictness: toStrictness(mode),
     ceiling: "R4"
   };
   const result = decideOperation(op, ctx);
   const label = action === "pr-create" ? "pull request" : action;
-  if (result.verdict === "ALLOW") {
-    return { decision: "allow", message: `${label}: evidence current`, ruleIds: result.ruleIds };
-  }
-  if (result.verdict === "ASK") {
-    return {
-      decision: "warn",
-      message: `${label} needs current evidence: ${blockingDetail}`,
-      ruleIds: result.ruleIds
-    };
-  }
-  return {
-    decision: "block",
-    message: `${label} needs current evidence: ${blockingDetail}`,
-    ruleIds: result.ruleIds
-  };
+  const decision = result.verdict === "ALLOW" ? "allow" : result.verdict === "ASK" ? "warn" : "block";
+  const message = decision === "allow" ? `${label}: evidence current` : `${label} needs current evidence: ${blockingDetail} [kit: ${result.auditLine}]`;
+  return { decision, message, ruleIds: result.ruleIds, auditLine: result.auditLine };
 }
 
 // packages/core/src/evidence.ts
@@ -696,12 +692,12 @@ function gateDecision(action, statuses, mode) {
     const label = action === "pr-create" ? "pull request" : action;
     return { decision: "allow", policyId: "evidence-gate", message: `${label}: evidence current` };
   }
-  return violation(
-    mode,
-    "evidence-gate",
-    result.message,
-    "Run /evidence run to refresh the required checks, then retry."
-  );
+  return {
+    decision: result.decision,
+    policyId: "evidence-gate",
+    message: result.message,
+    remediation: "Run /evidence run to refresh the required checks, then retry."
+  };
 }
 
 // packages/core/src/git.ts
