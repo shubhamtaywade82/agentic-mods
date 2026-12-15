@@ -17,7 +17,12 @@ function spawnAgent(nodes2, input) {
     endedAt: null,
     toolCalls: 0,
     files: [],
-    report: ""
+    report: "",
+    ...input.contract !== void 0 ? {
+      role: input.contract.role,
+      model: input.contract.model,
+      ownedPaths: input.contract.ownedPaths
+    } : {}
   });
   return next;
 }
@@ -85,11 +90,6 @@ async function registerCommand(host, spec) {
 
 // packages/core/src/config.ts
 var CONFIG_PATH = `${STATE_DIR}/config.json`;
-
-// packages/core/src/kit-policy.ts
-import {
-  decideOperation
-} from "@agentic-sdlc-kit/core";
 
 // packages/core/src/hash.ts
 var encoder = new TextEncoder();
