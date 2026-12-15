@@ -5,7 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { decideGate } from '../src/kit-policy'
+import { decideGate, gateContext } from '../src/kit-policy'
 import { evaluateChecks, gateDecision, type CheckRecord, type GatedAction } from '../src/evidence'
 
 const ACTIONS: ReadonlyArray<[GatedAction, string]> = [
@@ -93,3 +93,18 @@ for (const [action, kind] of ACTIONS) {
     assert.equal(gateDecision(action, statusesFor(record()), 'enforce').decision, 'allow')
   })
 }
+
+// The host must not raise the Kit's autonomy ceiling. R4 is "blocked unless an explicit privileged
+// procedure authorizes" (NEMESIS spec §12.1); the gate has no such procedure, so it never sends R4.
+// Until the Kit exposes the active task contract's ceiling, the gate sends R3, the highest band that
+// needs no privileged procedure, so no git action is authorized above what push already needed.
+test('the gate never sends the Kit a ceiling above R3', () => {
+  for (const mode of ['warn', 'enforce'] as const) {
+    assert.equal(gateContext(mode).ceiling, 'R3')
+  }
+})
+
+test('the gate context comes from the mode only, never from the caller', () => {
+  assert.deepEqual(gateContext('enforce'), { strictness: 'enforced', ceiling: 'R3' })
+  assert.deepEqual(gateContext('warn'), { strictness: 'advisory', ceiling: 'R3' })
+})
