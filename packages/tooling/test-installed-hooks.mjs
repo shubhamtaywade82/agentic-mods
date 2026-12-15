@@ -5,6 +5,9 @@
  *   1. Kit pin: packages/core depends on @agentic-sdlc-kit/core and /contracts at one exact
  *      version (x.y.z, no range), and that is the version installed. Hooks inline the Kit's own
  *      policy engine at build time, so the pin is what decides which Kit code ships.
+ *   1b. Kit entry: the bridge (packages/core/src/kit-policy.ts) takes its runtime value only
+ *      from the Kit's lightweight '@agentic-sdlc-kit/core/autonomy' entry, and only types from
+ *      anywhere else, so hooks inline the policy engine and its vocabulary, not the Kit root.
  *   2. Installed hooks: each mod is packed exactly as `pnpm package` packs it, unpacked into a
  *      fresh temporary folder outside the repository, and checked: hooks/register.js may import
  *      only 'claude-code' and node: built-ins, and it loads in plain Node with a stand-in engine
@@ -45,6 +48,22 @@ try {
       run(`installed ${name} matches the pin`, {
         ok: pin !== null && installed === pin,
         note: `installed ${installed ?? 'none'}, pinned ${pin ?? 'none'}`,
+      }) && allOk
+  }
+
+  // 1b. Kit entry -----------------------------------------------------------------------------------
+  {
+    const bridge = readFileSync(join(CORE_DIR, 'src', 'kit-policy.ts'), 'utf8')
+    const kitImports = [
+      ...bridge.matchAll(/^import\s+(type\s+)?\{[^}]*\}\s+from\s+'(@agentic-sdlc-kit\/[^']+)'/gm),
+    ]
+    const valueSources = kitImports.filter((m) => !m[1]).map((m) => m[2])
+    allOk =
+      run('Kit policy bridge imports values only from @agentic-sdlc-kit/core/autonomy', {
+        ok:
+          valueSources.length > 0 &&
+          valueSources.every((source) => source === '@agentic-sdlc-kit/core/autonomy'),
+        note: `value imports: ${valueSources.join(', ') || 'none'}`,
       }) && allOk
   }
 
