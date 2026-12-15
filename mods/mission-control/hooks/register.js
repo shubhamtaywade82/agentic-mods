@@ -17,7 +17,12 @@ function spawnAgent(nodes2, input) {
     endedAt: null,
     toolCalls: 0,
     files: [],
-    report: ""
+    report: "",
+    ...input.contract !== void 0 ? {
+      role: input.contract.role,
+      model: input.contract.model,
+      ownedPaths: input.contract.ownedPaths
+    } : {}
   });
   return next;
 }
