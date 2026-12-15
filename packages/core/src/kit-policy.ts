@@ -3,6 +3,9 @@
 // AutonomyOperation/AutonomyContext shapes and delegates the verdict.
 // It contains no verdict logic of its own (ENF-05).
 
+// The lightweight Kit entry: only the policy engine and its dependency-free vocabulary are
+// inlined into the installed hooks (no zod, no node: built-ins). It is the same function the
+// core root exports. The contract types come from the contracts vocabulary subpath.
 import { decideOperation } from '@agentic-sdlc-kit/core/autonomy';
 import type {
   AutonomyContext,
