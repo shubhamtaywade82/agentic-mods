@@ -33,7 +33,7 @@
 
 ### Fixed (vendored Kit guards)
 
-- `plugins/`: the four vendored Kit plugins are byte-identical copies of Kit release v2.4.0. The old
+- `plugins/`: the four vendored Kit plugins are byte-identical copies of Kit release v2.6.0. The old
   copy, pinned to a bare commit, was missing 13 safety rules (sdlc-guard control-plane writes and
   human-only Kit commands; secret-guard fail-closed redaction). `scripts/sync-vendored-plugins.mjs`
   now pins a release tag and its commit, compares bytes, fails on missing or extra files and on

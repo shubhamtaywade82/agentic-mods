@@ -1,7 +1,7 @@
 {
   "source": "https://github.com/shubhamtaywade82/agentic-sdlc-kit",
-  "release": "v2.4.0",
-  "commit": "e32c292c2560c771ec9cbfe18503602675c1ef9b",
+  "release": "v2.6.0",
+  "commit": "a6f556023d14ac898a7098c54fb973c5a5070c1e",
   "plugins": [
     "sdlc-guard",
     "secret-guard",
@@ -17,7 +17,7 @@
     "tsconfig.test.json",
     ".claude-plugin/types"
   ],
-  "generatedAt": "2026-12-15T02:46:35Z",
+  "generatedAt": "2026-12-16T00:12:51Z",
   "sourcePluginPaths": {
     "sdlc-guard": "plugins/sdlc-guard",
     "secret-guard": "plugins/secret-guard",
