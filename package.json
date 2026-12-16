@@ -24,6 +24,7 @@
     "check": "node packages/tooling/check.mjs",
     "check:offline": "node packages/tooling/check.mjs --offline",
     "test:core": "node packages/tooling/test-core.mjs",
+    "test:vendored": "node packages/tooling/test-vendored.mjs",
     "smoke:live": "node packages/tooling/smoke-live.mjs",
     "measure:kit": "node packages/tooling/measure-kit-loop.mjs"
   },

@@ -107,6 +107,30 @@ function targetOf(e: { file_path?: unknown; notebook_path?: unknown }): string |
 }
 
 /**
+ * Asks one yes/no question; `yes` is the only affirmative answer. A dismissed or unanswered question,
+ * or a headless run with nobody to ask, refuses: the answer starts from the safe 'Refuse'.
+ */
+async function askApproval($: EngineInterface, question: string, yes: string): Promise<boolean> {
+  let answer = 'Refuse';
+  try {
+    answer = await $.ui.ask(question, [yes, 'Refuse']);
+  } catch {
+    // Dismissed, or nobody to ask (e.g. a headless run): refuse.
+  }
+  return answer === yes;
+}
+
+/** Asks before a Bash command the policy marks for approval. Returns whether the user approved it. */
+async function confirmCommand($: EngineInterface, command: string, reason: string): Promise<boolean> {
+  $.ui.log(`sdlc-guard: approval required — ${reason}`);
+  const approved = await askApproval($, `${reason} — run this command?\n${command}`, 'Run it');
+  $.ui.log(
+    approved ? 'sdlc-guard: user approved the command' : 'sdlc-guard: user refused the command',
+  );
+  return approved;
+}
+
+/**
  * Governs one agent write to kit-owned control-plane state. Ask when interactive, and refuse when
  * the question is unanswered or the session is non-interactive. Writes outside the repository and
  * writes the rule does not govern are forwarded unchanged.
@@ -130,13 +154,7 @@ async function governWrite(
     return { deny: decision.reason };
   }
   $.ui.log(`sdlc-guard: approval required — ${decision.reason}`);
-  let answer = 'Refuse';
-  try {
-    answer = await $.ui.ask(`${decision.reason} — allow this write?\n${target}`, ['Allow write', 'Refuse']);
-  } catch {
-    // Dismissed, or nobody to ask (a headless run): refuse.
-  }
-  if (answer !== 'Allow write') {
+  if (!(await askApproval($, `${decision.reason} — allow this write?\n${target}`, 'Allow write'))) {
     $.ui.log('sdlc-guard: user refused the write');
     return { deny: `${decision.reason} — declined by the user` };
   }
@@ -144,7 +162,15 @@ async function governWrite(
   return forward();
 }
 
+/** Wires every sdlc-guard handler. The order of registration is fixed and matches the host's chain. */
 export function register(on: On): void {
+  registerBashPermission(on);
+  registerBashCall(on);
+  registerWriteGuards(on);
+  registerSessionStart(on);
+}
+
+function registerBashPermission(on: On): void {
   // tool.check: permission decision (allow / ask / deny) for Bash calls.
   // The tool's arguments live under e.input for this event (untyped on
   // the official engine).
@@ -160,7 +186,9 @@ export function register(on: On): void {
     decision: 'deny',
     reason: 'sdlc-guard: internal error — refusing (fail closed)',
   }));
+}
 
+function registerBashCall(on: On): void {
   // tool.call: pre-execution governance for Bash destructive commands.
   // The command is a field of the event: e.command (the matcher narrows e
   // to the Bash variant).
@@ -177,28 +205,15 @@ export function register(on: On): void {
       return { deny: decision.reason };
     }
     if (decision.kind === 'ask') {
-      // Ask the user; start from the safe answer so an unanswered question
-      // (dismissed dialog, headless run) REFUSES the command.
-      $.ui.log(`sdlc-guard: approval required — ${decision.reason}`);
-      let answer = 'Refuse';
-      try {
-        answer = await $.ui.ask(
-          `${decision.reason} — run this command?\n${command}`,
-          ['Run it', 'Refuse'],
-        );
-      } catch {
-        // Dismissed, or nobody to ask (e.g. a headless run): refuse.
-      }
-      if (answer !== 'Run it') {
-        $.ui.log('sdlc-guard: user refused the command');
+      if (!(await confirmCommand($, command, decision.reason))) {
         return { deny: `${decision.reason} — declined by the user` };
       }
-      $.ui.log('sdlc-guard: user approved the command');
-      return next(e);
     }
     return next(e);
   }).catch(() => ({ deny: 'sdlc-guard: internal error — refusing (fail closed)' }));
+}
 
+function registerWriteGuards(on: On): void {
   // Control-plane writes (policies/write-guard.ts): kit-owned state, any criteria lock, and a plan
   // or spec once its feature is locked. This guard runs only under Claude Code; no other host gets
   // write interception from it.
@@ -209,7 +224,9 @@ export function register(on: On): void {
   on('tool.call', { tool: ['Write', 'NotebookEdit'] }, async ($, e, next) => {
     return governWrite($, targetOf(e), () => next(e));
   }).catch(() => ({ deny: 'sdlc-guard: internal error — refusing (fail closed)' }));
+}
 
+function registerSessionStart(on: On): void {
   // Headless sessions deny governed writes outright instead of asking. The default stays
   // interactive, and an unanswered question still refuses, so a missed start event fails closed.
   on('session.start', async ($, e) => {

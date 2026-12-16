@@ -155,7 +155,7 @@
       "name": "mod-firewall",
       "source": "./mods/mod-firewall",
       "description": "Watches network requests and process launches made by other mods, enforces an allowlist, and keeps an audit trail.",
-      "version": "0.2.0"
+      "version": "0.3.0"
     },
     {
       "name": "mod-template",
@@ -287,13 +287,13 @@
       "name": "verify",
       "source": "./mods/verify",
       "description": "Runs the verification checks a repository declares under evidence.commands and passes only when every command exits 0. Only declared commands run, each once, under the process policy. The adapter lives in mods/verify; the check logic lives in packages/core.",
-      "version": "0.1.0"
+      "version": "0.2.0"
     },
     {
       "name": "workflow-conductor",
       "source": "./mods/workflow-conductor",
       "description": "Runs delivery workflows. Feature development and bug fixes are run by the Agentic SDLC Kit, which owns their state and evidence; this mod asks the kit what is next and runs the phase it names. Regression, refactoring, pull request, release, hotfix, incident and TDD workflows run on this mod's stage engine, where a stage advances only when its gate's evidence is current or an approved deferral is recorded.",
-      "version": "0.2.0"
+      "version": "0.3.0"
     },
     {
       "name": "worktree-orchestrator",
@@ -305,13 +305,13 @@
       "name": "sdlc-guard",
       "source": "./plugins/sdlc-guard",
       "description": "Runtime governance Mod: destructive-operation protection, approval gates, migration and deployment controls. Uses the M10 policy evaluator and action classification.",
-      "version": "0.9.1"
+      "version": "0.10.0"
     },
     {
       "name": "secret-guard",
       "source": "./plugins/secret-guard",
       "description": "Secret protection Mod: detect and redact secrets in tool output, file writes, and git operations. Uses the M11 detector and redactor.",
-      "version": "0.9.1"
+      "version": "0.10.0"
     },
     {
       "name": "model-router",

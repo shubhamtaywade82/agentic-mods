@@ -27,6 +27,10 @@ const steps = [
   ],
   ['unit tests (packages/core)', ['node', 'packages/tooling/test-core.mjs']],
   [
+    'vendored plugins (drift check + guard rule conformance)',
+    ['node', 'packages/tooling/test-vendored.mjs'],
+  ],
+  [
     'evidence-gate hook end to end (Kit decision for commit, push, PR)',
     ['node', 'packages/tooling/test-evidence-gate-hook.mjs'],
   ],

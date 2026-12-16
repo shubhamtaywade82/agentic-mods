@@ -32,7 +32,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/sync-vendored-plugins.mjs
-        continue-on-error: true
 
       - name: Install pinned tooling
         run: |

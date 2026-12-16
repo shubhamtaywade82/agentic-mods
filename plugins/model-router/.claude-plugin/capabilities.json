@@ -1,14 +1,8 @@
 {
   "id": "model-router",
   "version": "0.9.1",
-  "hooks": [
-    "turn.step",
-    "agent.spawn"
-  ],
-  "apiAccess": [
-    "ui.log",
-    "state.get"
-  ],
+  "hooks": ["turn.step", "agent.spawn"],
+  "apiAccess": ["ui.log", "state.get"],
   "filesystemAccess": [],
   "networkAccess": false,
   "processExecution": false,

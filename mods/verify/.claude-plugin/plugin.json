@@ -1,6 +1,6 @@
 {
   "name": "verify",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Runs the verification checks a repository declares under evidence.commands and passes only when every command exits 0. Only declared commands run, each once, under the process policy. The adapter lives in mods/verify; the check logic lives in packages/core.",
   "author": {
     "name": "Agentic Mods"
