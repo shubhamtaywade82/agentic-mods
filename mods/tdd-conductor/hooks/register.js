@@ -56,6 +56,59 @@ function truncate(text, max) {
   return `${text.slice(0, Math.max(0, max - 1))}…`;
 }
 
+// node_modules/.pnpm/@agentic-sdlc-kit+contracts@2.6.0/node_modules/@agentic-sdlc-kit/contracts/dist/control-plane/tdd-gate-vocabulary.js
+var TDD_GATE_PHASES = ["idle", "red", "green", "refactor", "complete"];
+var TDD_GATE_EVENTS = [
+  "red-verified",
+  "red-rejected",
+  "green-verified",
+  "green-rejected",
+  "refactor",
+  "complete",
+  "exception"
+];
+
+// node_modules/.pnpm/@agentic-sdlc-kit+core@2.6.0/node_modules/@agentic-sdlc-kit/core/dist/tdd/host-gate.js
+var PHASES = new Set(TDD_GATE_PHASES);
+var EVENTS = new Set(TDD_GATE_EVENTS);
+var allow = (phase) => ({ ok: true, phase });
+var refuse = (reason) => ({ ok: false, reason });
+function nextTddGatePhase(current, event) {
+  if (!PHASES.has(current))
+    return refuse(`unknown TDD gate phase: ${String(current)}`);
+  if (!EVENTS.has(event))
+    return refuse(`unknown TDD gate event: ${String(event)}`);
+  switch (event) {
+    case "red-verified":
+      if (current === "idle" || current === "refactor" || current === "complete")
+        return allow("red");
+      return refuse(`RED is not valid from ${current}`);
+    case "green-verified":
+      if (current === "red")
+        return allow("green");
+      if (current === "refactor")
+        return allow("refactor");
+      return refuse(`GREEN is not valid from ${current}`);
+    case "refactor":
+      if (current === "green")
+        return allow("refactor");
+      return refuse(`REFACTOR needs GREEN first; now ${current}`);
+    case "complete":
+      if (current === "green" || current === "refactor")
+        return allow("complete");
+      return refuse(`a cycle completes from GREEN or REFACTOR; now ${current}`);
+    default:
+      return allow(current);
+  }
+}
+function productionWriteAllowed(phase) {
+  return phase === "red" || phase === "refactor";
+}
+var TEST_PATH = /(\.test\.|\.spec\.|(^|\/)__tests__\/|(^|\/)tests?\/|_test\.(go|py)$|(^|\/)test_[^/]*\.py$)/;
+function isTestPath(path) {
+  return TEST_PATH.test(path.replace(/\\/g, "/"));
+}
+
 // packages/core/src/tdd.ts
 var ENVIRONMENT = /Cannot find module|MODULE_NOT_FOUND|ModuleNotFoundError|ImportError|SyntaxError|error TS\d+|Could not resolve|command not found|ENOENT|ECONNREFUSED|compilation failed|cannot find symbol|undefined reference/i;
 var BEHAVIORAL = /AssertionError|AssertionFailed|expect\(|toBe\(|toEqual\(|Expected|Received|assert(ion)?\s|\bFAIL\b|\d+ failed|failures?:\s*[1-9]/i;
@@ -65,35 +118,6 @@ ${stderr}`;
   if (ENVIRONMENT.test(text)) return "environment";
   if (BEHAVIORAL.test(text)) return "behavioral";
   return "unknown";
-}
-function nextPhase(current, event) {
-  switch (event) {
-    case "red-verified":
-      if (current === "idle" || current === "refactor" || current === "complete")
-        return { ok: true, phase: "red" };
-      return { ok: false, reason: `RED is not valid from ${current}` };
-    case "green-verified":
-      if (current === "red") return { ok: true, phase: "green" };
-      if (current === "refactor") return { ok: true, phase: "refactor" };
-      return { ok: false, reason: `GREEN is not valid from ${current}` };
-    case "refactor":
-      if (current === "green") return { ok: true, phase: "refactor" };
-      return { ok: false, reason: `REFACTOR needs GREEN first; now ${current}` };
-    case "complete":
-      if (current === "green" || current === "refactor") return { ok: true, phase: "complete" };
-      return { ok: false, reason: `a cycle completes from GREEN or REFACTOR; now ${current}` };
-    case "red-rejected":
-    case "green-rejected":
-    case "exception":
-      return { ok: true, phase: current };
-  }
-}
-function productionWriteAllowed(phase) {
-  return phase === "red" || phase === "refactor";
-}
-var TEST_PATH = /(\.test\.|\.spec\.|(^|\/)__tests__\/|(^|\/)tests?\/|_test\.(go|py)$|(^|\/)test_[^/]*\.py$)/;
-function isTestPath(path) {
-  return TEST_PATH.test(path.replace(/\\/g, "/"));
 }
 
 // mods/tdd-conductor/src/register.tsx
@@ -186,7 +210,7 @@ function register(on) {
           text: `RED rejected: the failure is ${kind}. Fix the environment or compile error first.`
         };
       }
-      const transition = nextPhase(phase, "red-verified");
+      const transition = nextTddGatePhase(phase, "red-verified");
       if (!transition.ok) return { text: transition.reason };
       await publish($, transition.phase, "PASS", `RED verified: ${testPath}`);
       return {
@@ -195,7 +219,7 @@ function register(on) {
     }
     if (subcommand === "green") {
       if (testPath === "") return { text: "Usage: /tdd-cycle green <test path>" };
-      const transition = nextPhase(phase, "green-verified");
+      const transition = nextTddGatePhase(phase, "green-verified");
       if (!transition.ok) return { text: transition.reason };
       const run = await runTests($, testPath);
       if (typeof run === "string") return { text: run };
@@ -208,7 +232,7 @@ function register(on) {
       return { text: `${label}: ${testPath} passes.` };
     }
     if (subcommand === "refactor") {
-      const transition = nextPhase(phase, "refactor");
+      const transition = nextTddGatePhase(phase, "refactor");
       if (!transition.ok) return { text: transition.reason };
       await publish(
         $,
@@ -221,7 +245,7 @@ function register(on) {
       };
     }
     if (subcommand === "complete") {
-      const transition = nextPhase(phase, "complete");
+      const transition = nextTddGatePhase(phase, "complete");
       if (!transition.ok) return { text: transition.reason };
       await publish($, transition.phase, "PASS", "cycle complete");
       return { text: "Cycle complete." };
