@@ -55,3 +55,89 @@ export function rateLevel(percentUsed: number, warnAt: number): Level {
   if (percentUsed >= 100) return 'critical'
   return percentUsed >= warnAt ? 'warn' : 'ok'
 }
+
+/** Per-request usage as the engine reports it on a `turn.step` result. */
+export type EngineTurnUsage = {
+  input_tokens: number
+  output_tokens: number
+  cache_read_input_tokens: number
+  cache_creation_input_tokens: number
+  model: string
+}
+
+/** Normalized captured usage (T4.5m): what the kit telemetry sink receives. */
+export type CapturedUsage = {
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheCreationTokens: number
+  model: string
+}
+
+export type UsageTotals = {
+  reportedSteps: number
+  unreportedSteps: number
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheCreationTokens: number
+  byModel: Readonly<Record<string, number>>
+}
+
+function isTokenCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+}
+
+/**
+ * Captures one step's reported usage (T4.5m). Absent or malformed usage
+ * stays unreported (null): estimates never become facts.
+ */
+export function captureTurnStepUsage(
+  usage: EngineTurnUsage | null | undefined,
+): CapturedUsage | null {
+  if (usage === null || usage === undefined) return null
+  const counts = [
+    usage.input_tokens,
+    usage.output_tokens,
+    usage.cache_read_input_tokens,
+    usage.cache_creation_input_tokens,
+  ]
+  if (!counts.every(isTokenCount)) return null
+  if (typeof usage.model !== 'string' || usage.model === '') return null
+  return {
+    inputTokens: usage.input_tokens,
+    outputTokens: usage.output_tokens,
+    cacheReadTokens: usage.cache_read_input_tokens,
+    cacheCreationTokens: usage.cache_creation_input_tokens,
+    model: usage.model,
+  }
+}
+
+/** Totals over captured steps; unreported steps are counted, not dropped. */
+export function summarizeTurnUsage(
+  records: readonly (CapturedUsage | null)[],
+): UsageTotals {
+  const totals: UsageTotals = {
+    reportedSteps: 0,
+    unreportedSteps: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheCreationTokens: 0,
+    byModel: {},
+  }
+  const byModel: Record<string, number> = {}
+  for (const record of records) {
+    if (record === null) {
+      totals.unreportedSteps += 1
+      continue
+    }
+    totals.reportedSteps += 1
+    totals.inputTokens += record.inputTokens
+    totals.outputTokens += record.outputTokens
+    totals.cacheReadTokens += record.cacheReadTokens
+    totals.cacheCreationTokens += record.cacheCreationTokens
+    byModel[record.model] = (byModel[record.model] ?? 0) + 1
+  }
+  return { ...totals, byModel }
+}

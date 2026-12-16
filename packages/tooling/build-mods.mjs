@@ -1,16 +1,34 @@
 /**
- * Bundles each mod's source into hooks/register.js. Everything from packages/core is inlined.
+ * Bundles each mod's source into hooks/register.js. Everything from packages/core is inlined, and
+ * so is the Kit policy engine it delegates to, from the exact Kit version packages/core pins.
  * The only import left is 'claude-code', which the engine provides at run time.
  *
- * The build fails if a bundle would contain a dependency from node_modules or any bare import
- * other than 'claude-code', because a hooks module has no npm resolution.
+ * The build fails if the Kit is not pinned to one exact version, if a bundle would contain any
+ * npm dependency other than the pinned Kit packages, or any bare import other than 'claude-code',
+ * because a hooks module has no npm resolution.
  */
 import { build } from 'esbuild'
 import { existsSync, mkdirSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { CORE_ENTRY, ROOT, listMods, run } from './lib/repo.mjs'
+import { ROOT, listMods, run } from './lib/repo.mjs'
+import {
+  ALLOWED_BARE,
+  HOOK_BUNDLE_OPTIONS,
+  kitRuntimeDependencies,
+  npmInputProblems,
+  readKitPin,
+  shippedInputs,
+} from './lib/hook-bundle.mjs'
 
-const ALLOWED_BARE = new Set(['claude-code', '@agentic-sdlc-kit/contracts', '@agentic-sdlc-kit/core'])
+let pin = null
+try {
+  pin = readKitPin()
+} catch (error) {
+  process.stdout.write(`${error instanceof Error ? error.message : String(error)}\n`)
+  run('Kit pin (packages/core/package.json)', { ok: false })
+  process.exit(1)
+}
+const kitDependencies = kitRuntimeDependencies()
 
 let allOk = true
 for (const mod of listMods()) {
@@ -22,33 +40,15 @@ for (const mod of listMods()) {
   }
   mkdirSync(join(mod.dir, 'hooks'), { recursive: true })
   try {
-    const result = await build({
-      entryPoints: [entry],
-      outfile,
-      bundle: true,
-      format: 'esm',
-      platform: 'neutral',
-      target: 'es2023',
-      jsx: 'transform',
-      jsxFactory: 'h',
-      jsxFragment: 'Fragment',
-      external: [...ALLOWED_BARE],
-      alias: { '@agentic-mods/core': CORE_ENTRY },
-      legalComments: 'none',
-      metafile: true,
-      logLevel: 'silent',
-      write: true,
-      charset: 'utf8',
-    })
+    const result = await build({ ...HOOK_BUNDLE_OPTIONS, entryPoints: [entry], outfile })
     const inputs = Object.keys(result.metafile.inputs)
-    const npmInputs = inputs.filter((input) => input.includes('node_modules') && !input.includes('agentic-sdlc-kit'))
     const outsideRoot = inputs.filter((input) => input.startsWith('..'))
     const imports = Object.values(result.metafile.outputs).flatMap((output) =>
       output.imports.filter((item) => item.external).map((item) => item.path),
     )
     const badImports = [...new Set(imports)].filter((path) => !ALLOWED_BARE.has(path))
     const problems = [
-      ...npmInputs.map((input) => `npm input ${input}`),
+      ...npmInputProblems(shippedInputs(result.metafile), pin, kitDependencies),
       ...badImports.map((path) => `bare import ${path}`),
       ...outsideRoot.map((input) => `input outside repo ${input}`),
     ]

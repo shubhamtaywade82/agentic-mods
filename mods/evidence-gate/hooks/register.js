@@ -622,12 +622,119 @@ async function loadConfig(read2) {
   return parseConfig(parsed);
 }
 
+// node_modules/.pnpm/@agentic-sdlc-kit+contracts@2.6.0/node_modules/@agentic-sdlc-kit/contracts/dist/control-plane/autonomy-vocabulary.js
+var NEVER_DOWNGRADABLE = ["POL-08", "POL-09", "POL-10"];
+
+// node_modules/.pnpm/@agentic-sdlc-kit+core@2.6.0/node_modules/@agentic-sdlc-kit/core/dist/autonomy/decide.js
+var RISK_LADDER = {
+  read: "R0",
+  write: "R1",
+  "http-request": "R0",
+  "mutation-tool": "R1",
+  "plan-advance": "R2",
+  "dependency-change": "R2",
+  "schema-change": "R2",
+  migration: "R2",
+  "broad-refactor": "R2",
+  // Hosts sent commits and pull requests as `push` before spec v1.1.0, so both
+  // keep push's band: splitting the kinds changes the audit record, not who may
+  // act. A lower band for a local commit is a separate decision (REG-015).
+  // All three are POL-06-gated (see below).
+  commit: "R3",
+  push: "R3",
+  "pull-request": "R3",
+  release: "R3",
+  publish: "R3",
+  "shared-service-change": "R3",
+  deploy: "R4",
+  "destructive-data-op": "R4",
+  "security-control-bypass": "R4"
+};
+var RISK_ORDER = {
+  R0: 0,
+  R1: 1,
+  R2: 2,
+  R3: 3,
+  R4: 4
+};
+function classifyOperation(kind) {
+  return RISK_LADDER[kind] ?? null;
+}
+var EVIDENCE_GATED_KINDS = /* @__PURE__ */ new Set([
+  "commit",
+  "push",
+  "pull-request",
+  "release",
+  "publish"
+]);
+function evaluateRules(op, ctx) {
+  const ruleIds = [];
+  let verdict = "ALLOW";
+  const flag = (id, v) => {
+    ruleIds.push(id);
+    if (v === "DENY" || v === "ASK" && verdict !== "DENY")
+      verdict = v;
+  };
+  if (op.forcePushToProtectedBranch === true)
+    flag("POL-01", "DENY");
+  if (op.kind === "write" && op.withinContractPaths !== true)
+    flag("POL-02", "DENY");
+  if (op.payloadContainsSecret === true)
+    flag("POL-03", "DENY");
+  if (op.privilegedMutation === true)
+    flag("POL-04", "ASK");
+  if (op.kind === "http-request" && op.hostAllowlisted !== true)
+    flag("POL-05", "ASK");
+  if (EVIDENCE_GATED_KINDS.has(op.kind) && op.evidenceFresh !== true)
+    flag("POL-06", "DENY");
+  if (op.kind === "mutation-tool" && ctx.readOnlyProfile === true)
+    flag("POL-07", "DENY");
+  if (op.guardFailed === true)
+    flag("POL-08", "DENY");
+  if (op.kind === "plan-advance" && op.approvalRecorded !== true)
+    flag("POL-11", "DENY");
+  if (op.ownershipConflicts === true)
+    flag("POL-12", "DENY");
+  return { verdict, ruleIds };
+}
+function decideOperation(op, ctx) {
+  const risk = classifyOperation(op.kind);
+  const kind = risk === null ? "unknown" : op.kind;
+  if (risk === null) {
+    return audit("DENY", "R0", ["POL-10"], kind, "unknown operation kind");
+  }
+  if (RISK_ORDER[risk] > RISK_ORDER[ctx.ceiling]) {
+    return audit("DENY", risk, ["POL-09"], kind, `risk ${risk} above ceiling ${ctx.ceiling}`);
+  }
+  const { verdict, ruleIds } = evaluateRules(op, ctx);
+  if (ruleIds.includes("POL-08")) {
+    return audit("DENY", risk, ruleIds, kind, "guard handler failed (fail closed)");
+  }
+  let final = verdict;
+  if (ctx.strictness === "advisory" && final === "DENY" && !ruleIds.some((id) => NEVER_DOWNGRADABLE.includes(id))) {
+    final = "ASK";
+  }
+  if (ctx.strictness === "lockdown" && RISK_ORDER[risk] >= RISK_ORDER.R3) {
+    final = "DENY";
+  }
+  return audit(final, risk, ruleIds, kind, `${ctx.strictness} decision`);
+}
+function audit(verdict, risk, ruleIds, kind, reason) {
+  return {
+    verdict,
+    risk,
+    ruleIds,
+    auditLine: `verdict=${verdict} risk=${risk} rules=${ruleIds.join(",") || "none"} kind=${kind} — ${reason}`
+  };
+}
+
 // packages/core/src/kit-policy.ts
-import {
-  decideOperation
-} from "@agentic-sdlc-kit/core";
 function toStrictness(mode) {
   return mode === "enforce" ? "enforced" : "advisory";
+}
+var GATE_CEILING = "R3";
+function gateContext(mode) {
+  return { strictness: toStrictness(mode), ceiling: GATE_CEILING };
 }
 var KIT_KIND = {
   commit: "commit",
@@ -642,11 +749,7 @@ function decideGate(action, mode, allChecksPass, blockingDetail) {
     kind: KIT_KIND[action],
     evidenceFresh: allChecksPass
   };
-  const ctx = {
-    strictness: toStrictness(mode),
-    ceiling: "R4"
-  };
-  const result = decideOperation(op, ctx);
+  const result = decideOperation(op, gateContext(mode));
   const label = action === "pr-create" ? "pull request" : action;
   const decision = result.verdict === "ALLOW" ? "allow" : result.verdict === "ASK" ? "warn" : "block";
   const message = decision === "allow" ? `${label}: evidence current` : `${label} needs current evidence: ${blockingDetail} [kit: ${result.auditLine}]`;
