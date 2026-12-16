@@ -1,15 +1,27 @@
 // mods/pr-readiness/src/register.tsx
 import { atom, read } from "claude-code";
 
-// packages/core/src/policy.ts
-var RANK = { PASS: 0, STALE: 1, UNKNOWN: 2, FAIL: 3 };
-function worstVerdict(verdicts) {
-  if (verdicts.length === 0) return "UNKNOWN";
-  let worst = "PASS";
+// node_modules/.pnpm/@agentic-sdlc-kit+core@2.7.0/node_modules/@agentic-sdlc-kit/core/dist/evidence/checks.js
+var RANKED = ["PASS", "STALE", "UNKNOWN", "FAIL"];
+var RANK = {
+  PASS: 0,
+  STALE: 1,
+  UNKNOWN: 2,
+  FAIL: 3
+};
+function worstEvidenceVerdict(verdicts) {
+  if (verdicts.length === 0)
+    return "UNKNOWN";
+  let worst = 0;
   for (const verdict of verdicts) {
-    if (RANK[verdict] > RANK[worst]) worst = verdict;
+    worst = Math.max(worst, RANK[verdict] ?? RANK.UNKNOWN);
   }
-  return worst;
+  return RANKED[worst] ?? "UNKNOWN";
+}
+
+// packages/core/src/policy.ts
+function worstVerdict(verdicts) {
+  return worstEvidenceVerdict(verdicts);
 }
 
 // packages/core/src/paths.ts

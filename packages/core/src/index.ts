@@ -5,7 +5,6 @@ export * from './command-policy'
 export * from './coordination'
 export * from './config'
 export * from './diff'
-export * from './evidence'
 export * from './git'
 export * from './governance'
 export * from './hash'
@@ -18,7 +17,6 @@ export * from './kit-context'
 export * from './kit-view'
 export * from './rfe-live'
 export * from './rfe-snapshot'
-export * from './strength-verdict'
 export * from './log'
 export * from './manifests'
 export * from './migrations'
@@ -31,7 +29,6 @@ export * from './regression'
 export * from './spec'
 export * from './surface'
 export * from './tdd'
-export * from './workflow'
 export * from './paths'
 export * from './pathways'
 export * from './policy'
@@ -47,3 +44,12 @@ export * from './trace'
 export * from './verification'
 export * from './verify'
 export * from './kit-state-root'
+
+export {
+  evaluateEvidenceChecks,
+  evaluateStrengthFreshness,
+  overallEvidenceVerdict,
+  parseStrengthVerdict,
+  worstEvidenceVerdict,
+} from '@agentic-sdlc-kit/core/evidence'
+export type { EvidenceCheckRecord as CheckRecord } from '@agentic-sdlc-kit/contracts/evidence'

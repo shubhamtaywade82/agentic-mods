@@ -56,7 +56,7 @@ function truncate(text, max) {
   return `${text.slice(0, Math.max(0, max - 1))}…`;
 }
 
-// node_modules/.pnpm/@agentic-sdlc-kit+contracts@2.6.0/node_modules/@agentic-sdlc-kit/contracts/dist/control-plane/tdd-gate-vocabulary.js
+// node_modules/.pnpm/@agentic-sdlc-kit+contracts@2.7.0/node_modules/@agentic-sdlc-kit/contracts/dist/control-plane/tdd-gate-vocabulary.js
 var TDD_GATE_PHASES = ["idle", "red", "green", "refactor", "complete"];
 var TDD_GATE_EVENTS = [
   "red-verified",
@@ -68,7 +68,7 @@ var TDD_GATE_EVENTS = [
   "exception"
 ];
 
-// node_modules/.pnpm/@agentic-sdlc-kit+core@2.6.0/node_modules/@agentic-sdlc-kit/core/dist/tdd/host-gate.js
+// node_modules/.pnpm/@agentic-sdlc-kit+core@2.7.0/node_modules/@agentic-sdlc-kit/core/dist/tdd/host-gate.js
 var PHASES = new Set(TDD_GATE_PHASES);
 var EVENTS = new Set(TDD_GATE_EVENTS);
 var allow = (phase) => ({ ok: true, phase });

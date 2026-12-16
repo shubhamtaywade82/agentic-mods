@@ -2,18 +2,14 @@
  * Verdicts are the only vocabulary a mod may use to describe a check.
  * PASS requires current evidence. Missing evidence is UNKNOWN, never PASS.
  */
+import { worstEvidenceVerdict } from '@agentic-sdlc-kit/core/evidence'
+import { decideGate } from './kit-policy'
+
 export type Verdict = 'PASS' | 'FAIL' | 'STALE' | 'UNKNOWN'
 
-const RANK: Record<Verdict, number> = { PASS: 0, STALE: 1, UNKNOWN: 2, FAIL: 3 }
-
-/** The worst verdict of a set. An empty set is UNKNOWN. */
+/** The worst verdict of a set. An empty set is UNKNOWN. Delegated to the Kit (ENF-05). */
 export function worstVerdict(verdicts: readonly Verdict[]): Verdict {
-  if (verdicts.length === 0) return 'UNKNOWN'
-  let worst: Verdict = 'PASS'
-  for (const verdict of verdicts) {
-    if (RANK[verdict] > RANK[worst]) worst = verdict
-  }
-  return worst
+  return worstEvidenceVerdict(verdicts as readonly ('PASS' | 'FAIL' | 'STALE' | 'UNKNOWN')[])
 }
 
 /**
@@ -23,6 +19,7 @@ export function worstVerdict(verdicts: readonly Verdict[]): Verdict {
 export type Mode = 'observe' | 'warn' | 'enforce'
 
 export type DecisionKind = 'allow' | 'warn' | 'block'
+export type GatedAction = 'commit' | 'push' | 'pr-create'
 
 export type Decision = {
   decision: DecisionKind
@@ -56,4 +53,28 @@ export function describeDecision(decision: Decision): string {
 
 export function isBlocking(decision: Decision): boolean {
   return decision.decision === 'block'
+}
+
+
+
+export type GatedAction = 'commit' | 'push' | 'pr-create'
+
+export function gateDecision(
+  action: GatedAction,
+  statuses: readonly { readonly check: string; readonly verdict: Verdict; readonly reason: string }[],
+  mode: Mode,
+): Decision {
+  const blocking = statuses.filter((status) => status.verdict !== 'PASS')
+  const detail = blocking.map((status) => `${status.check} ${status.verdict} (${status.reason})`).join('; ')
+  const result = decideGate(action, mode, blocking.length === 0, detail)
+  if (result.decision === 'allow') {
+    const label = action === 'pr-create' ? 'pull request' : action
+    return { decision: 'allow', policyId: 'evidence-gate', message: `${label}: evidence current` }
+  }
+  return {
+    decision: result.decision,
+    policyId: 'evidence-gate',
+    message: result.message,
+    remediation: 'Run /evidence run to refresh the required checks, then retry.',
+  }
 }
