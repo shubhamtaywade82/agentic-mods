@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { decideGate, gateContext } from '../src/kit-policy'
-import { evaluateChecks, gateDecision, type CheckRecord, type GatedAction } from '../src/evidence'
+import { evaluateEvidenceChecks as evaluateChecks, gateDecision, type CheckRecord, type GatedAction } from '@agentic-mods/core'
 
 const ACTIONS: ReadonlyArray<[GatedAction, string]> = [
   ['commit', 'commit'],
@@ -32,7 +32,7 @@ function record(over: Partial<CheckRecord> = {}): CheckRecord {
 
 function statusesFor(latest: CheckRecord | null) {
   const map = new Map(latest === null ? [] : [[latest.check, latest] as const])
-  return evaluateChecks(['build'], map, FINGERPRINT, NOW, MAX_AGE)
+  return evaluateChecks({ required: ['build'], latest: map, currentFingerprint: FINGERPRINT, nowMs: NOW, maxAgeMs: MAX_AGE })
 }
 
 for (const [action, kind] of ACTIONS) {

@@ -58,7 +58,7 @@ export type KitNextAction = {
 /** The kit command family a run belongs to. `feature` is TDD for a feature, `fix` for a defect. */
 export type KitMode = 'feature' | 'fix'
 
-/** The workflow ids this bridge drives. Every other workflow stays on the legacy engine. */
+/** The workflow ids the kit owns and this bridge drives. */
 export const KIT_BACKED_WORKFLOWS: Readonly<Record<string, KitMode>> = {
   'feature-development': 'feature',
   'bug-fix': 'fix',

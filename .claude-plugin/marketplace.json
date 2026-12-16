@@ -292,8 +292,8 @@
     {
       "name": "workflow-conductor",
       "source": "./mods/workflow-conductor",
-      "description": "Runs delivery workflows. Feature development and bug fixes are run by the Agentic SDLC Kit, which owns their state and evidence; this mod asks the kit what is next and runs the phase it names. Regression, refactoring, pull request, release, hotfix, incident and TDD workflows run on this mod's stage engine, where a stage advances only when its gate's evidence is current or an approved deferral is recorded.",
-      "version": "0.3.0"
+      "description": "Runs delivery workflows. Feature development and bug fixes are run by the Agentic SDLC Kit, which owns their state and evidence; this mod asks the kit what is next and runs the phase it names.",
+      "version": "0.4.0"
     },
     {
       "name": "worktree-orchestrator",
