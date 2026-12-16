@@ -57,7 +57,6 @@ export function isBlocking(decision: Decision): boolean {
 
 
 
-export type GatedAction = 'commit' | 'push' | 'pr-create'
 
 export function gateDecision(
   action: GatedAction,
