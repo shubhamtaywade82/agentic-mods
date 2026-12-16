@@ -34,47 +34,59 @@ export function decidePolicy(
 }
 
 /**
- * Maps the mods' evidence-gate decision onto the kit's policy engine.
- * The mods' `mode` maps to strictness: observe -> advisory (allow),
- * warn -> advisory (downgrade to ASK = warn), enforce -> enforced
- * (DENY stays DENY = block). The kit's POL-06 fires on stale/missing
- * evidence.
+ * The ceiling the gate sends the Kit. R4 is "blocked unless an explicit privileged procedure
+ * authorizes" (NEMESIS spec §12.1) and the gate has no such procedure, so it never sends R4.
+ * R3 is the highest band that needs none. The trusted source is the active task contract's
+ * `autonomy_ceiling`; until the Kit exposes it, this constant is the gate's cap, and nothing a
+ * caller or the repository config passes can raise it.
+ */
+const GATE_CEILING = 'R3' as const satisfies AutonomyContext['ceiling'];
+
+/** The Kit context for a gated git action: strictness from the mode, the fixed ceiling. */
+export function gateContext(mode: 'warn' | 'enforce'): AutonomyContext {
+  return { strictness: toStrictness(mode), ceiling: GATE_CEILING };
+}
+
+/** Each git action is asked about by its own Kit operation kind, so the Kit's audit names it. */
+const KIT_KIND = {
+  commit: 'commit',
+  push: 'push',
+  'pr-create': 'pull-request',
+} as const satisfies Record<'commit' | 'push' | 'pr-create', AutonomyOperation['kind']>;
+
+/**
+ * Asks the kit's policy engine about one gated git action. The mods'
+ * `mode` maps to strictness: observe -> no gate (allow), warn ->
+ * advisory, enforce -> enforced. The Kit's verdict is the decision:
+ * ALLOW -> allow, ASK -> warn, anything else -> block (fail closed).
+ * The Kit's POL-06 fires on failed, stale or missing evidence; the
+ * caller reduces its check statuses to `allChecksPass`.
  */
 export function decideGate(
   action: 'commit' | 'push' | 'pr-create',
   mode: ModsMode,
   allChecksPass: boolean,
   blockingDetail: string,
-): { decision: 'allow' | 'warn' | 'block'; message: string; ruleIds: readonly string[] } {
+): {
+  decision: 'allow' | 'warn' | 'block';
+  message: string;
+  ruleIds: readonly string[];
+  auditLine: string;
+} {
   if (mode === 'observe') {
-    return { decision: 'allow', message: '', ruleIds: [] };
+    return { decision: 'allow', message: '', ruleIds: [], auditLine: '' };
   }
   const op: AutonomyOperation = {
-    kind: 'push',
+    kind: KIT_KIND[action],
     evidenceFresh: allChecksPass,
   };
-  const ctx: AutonomyContext = {
-    strictness: mode === 'enforce' ? 'enforced' : 'advisory',
-    ceiling: 'R4',
-  };
-  const result = decideOperation(op, ctx);
+  const result = decideOperation(op, gateContext(mode));
   const label = action === 'pr-create' ? 'pull request' : action;
-  if (result.verdict === 'ALLOW') {
-    return { decision: 'allow', message: `${label}: evidence current`, ruleIds: result.ruleIds };
-  }
-  if (result.verdict === 'ASK') {
-    return {
-      decision: 'warn',
-      message: `${label} needs current evidence: ${blockingDetail}`,
-      ruleIds: result.ruleIds,
-    };
-  }
-  return {
-    decision: 'block',
-    message: `${label} needs current evidence: ${blockingDetail}`,
-    ruleIds: result.ruleIds,
-  };
+  const decision =
+    result.verdict === 'ALLOW' ? 'allow' : result.verdict === 'ASK' ? 'warn' : 'block';
+  const message =
+    decision === 'allow'
+      ? `${label}: evidence current`
+      : `${label} needs current evidence: ${blockingDetail} [kit: ${result.auditLine}]`;
+  return { decision, message, ruleIds: result.ruleIds, auditLine: result.auditLine };
 }
-
-
-

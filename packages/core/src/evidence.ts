@@ -1,5 +1,5 @@
 import type { CheckName } from './classify'
-import { type Decision, type Mode, type Verdict, violation, worstVerdict } from './policy'
+import { type Decision, type Mode, type Verdict, worstVerdict } from './policy'
 import { decideGate } from './kit-policy'
 
 /**
@@ -74,7 +74,11 @@ export function overallVerdict(statuses: readonly CheckStatus[]): Verdict {
 
 export type GatedAction = 'commit' | 'push' | 'pr-create'
 
-/** A gated action is allowed only when every required check is PASS. */
+/**
+ * A gated action is allowed only when every required check is PASS. The Kit decides: its verdict
+ * for the action's own kind becomes allow, warn or block here, and the message carries the Kit's
+ * audit line so the refusal names the action the Kit judged.
+ */
 export function gateDecision(
   action: GatedAction,
   statuses: readonly CheckStatus[],
@@ -87,10 +91,10 @@ export function gateDecision(
     const label = action === 'pr-create' ? 'pull request' : action
     return { decision: 'allow', policyId: 'evidence-gate', message: `${label}: evidence current` }
   }
-  return violation(
-    mode,
-    'evidence-gate',
-    result.message,
-    'Run /evidence run to refresh the required checks, then retry.',
-  )
+  return {
+    decision: result.decision,
+    policyId: 'evidence-gate',
+    message: result.message,
+    remediation: 'Run /evidence run to refresh the required checks, then retry.',
+  }
 }

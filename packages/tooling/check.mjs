@@ -26,6 +26,10 @@ const steps = [
     ['node', 'packages/tooling/test-installed-hooks.mjs'],
   ],
   ['unit tests (packages/core)', ['node', 'packages/tooling/test-core.mjs']],
+  [
+    'evidence-gate hook end to end (Kit decision for commit, push, PR)',
+    ['node', 'packages/tooling/test-evidence-gate-hook.mjs'],
+  ],
   ['lint (JavaScript tooling)', ['./node_modules/.bin/eslint', '.']],
   [
     'validate (engine validator, command checks)',

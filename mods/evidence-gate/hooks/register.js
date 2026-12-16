@@ -622,10 +622,10 @@ async function loadConfig(read2) {
   return parseConfig(parsed);
 }
 
-// node_modules/.pnpm/@agentic-sdlc-kit+contracts@2.4.0/node_modules/@agentic-sdlc-kit/contracts/dist/control-plane/autonomy-vocabulary.js
+// node_modules/.pnpm/@agentic-sdlc-kit+contracts@2.6.0/node_modules/@agentic-sdlc-kit/contracts/dist/control-plane/autonomy-vocabulary.js
 var NEVER_DOWNGRADABLE = ["POL-08", "POL-09", "POL-10"];
 
-// node_modules/.pnpm/@agentic-sdlc-kit+core@2.4.0/node_modules/@agentic-sdlc-kit/core/dist/autonomy/decide.js
+// node_modules/.pnpm/@agentic-sdlc-kit+core@2.6.0/node_modules/@agentic-sdlc-kit/core/dist/autonomy/decide.js
 var RISK_LADDER = {
   read: "R0",
   write: "R1",
@@ -636,7 +636,13 @@ var RISK_LADDER = {
   "schema-change": "R2",
   migration: "R2",
   "broad-refactor": "R2",
+  // Hosts sent commits and pull requests as `push` before spec v1.1.0, so both
+  // keep push's band: splitting the kinds changes the audit record, not who may
+  // act. A lower band for a local commit is a separate decision (REG-015).
+  // All three are POL-06-gated (see below).
+  commit: "R3",
   push: "R3",
+  "pull-request": "R3",
   release: "R3",
   publish: "R3",
   "shared-service-change": "R3",
@@ -654,6 +660,13 @@ var RISK_ORDER = {
 function classifyOperation(kind) {
   return RISK_LADDER[kind] ?? null;
 }
+var EVIDENCE_GATED_KINDS = /* @__PURE__ */ new Set([
+  "commit",
+  "push",
+  "pull-request",
+  "release",
+  "publish"
+]);
 function evaluateRules(op, ctx) {
   const ruleIds = [];
   let verdict = "ALLOW";
@@ -672,9 +685,8 @@ function evaluateRules(op, ctx) {
     flag("POL-04", "ASK");
   if (op.kind === "http-request" && op.hostAllowlisted !== true)
     flag("POL-05", "ASK");
-  if ((op.kind === "release" || op.kind === "publish") && op.evidenceFresh !== true) {
+  if (EVIDENCE_GATED_KINDS.has(op.kind) && op.evidenceFresh !== true)
     flag("POL-06", "DENY");
-  }
   if (op.kind === "mutation-tool" && ctx.readOnlyProfile === true)
     flag("POL-07", "DENY");
   if (op.guardFailed === true)
@@ -687,15 +699,16 @@ function evaluateRules(op, ctx) {
 }
 function decideOperation(op, ctx) {
   const risk = classifyOperation(op.kind);
+  const kind = risk === null ? "unknown" : op.kind;
   if (risk === null) {
-    return audit("DENY", "R0", ["POL-10"], "unknown operation kind");
+    return audit("DENY", "R0", ["POL-10"], kind, "unknown operation kind");
   }
   if (RISK_ORDER[risk] > RISK_ORDER[ctx.ceiling]) {
-    return audit("DENY", risk, ["POL-09"], `risk ${risk} above ceiling ${ctx.ceiling}`);
+    return audit("DENY", risk, ["POL-09"], kind, `risk ${risk} above ceiling ${ctx.ceiling}`);
   }
   const { verdict, ruleIds } = evaluateRules(op, ctx);
   if (ruleIds.includes("POL-08")) {
-    return audit("DENY", risk, ruleIds, "guard handler failed (fail closed)");
+    return audit("DENY", risk, ruleIds, kind, "guard handler failed (fail closed)");
   }
   let final = verdict;
   if (ctx.strictness === "advisory" && final === "DENY" && !ruleIds.some((id) => NEVER_DOWNGRADABLE.includes(id))) {
@@ -704,47 +717,43 @@ function decideOperation(op, ctx) {
   if (ctx.strictness === "lockdown" && RISK_ORDER[risk] >= RISK_ORDER.R3) {
     final = "DENY";
   }
-  return audit(final, risk, ruleIds, `${ctx.strictness} decision`);
+  return audit(final, risk, ruleIds, kind, `${ctx.strictness} decision`);
 }
-function audit(verdict, risk, ruleIds, reason) {
+function audit(verdict, risk, ruleIds, kind, reason) {
   return {
     verdict,
     risk,
     ruleIds,
-    auditLine: `verdict=${verdict} risk=${risk} rules=${ruleIds.join(",") || "none"} — ${reason}`
+    auditLine: `verdict=${verdict} risk=${risk} rules=${ruleIds.join(",") || "none"} kind=${kind} — ${reason}`
   };
 }
 
 // packages/core/src/kit-policy.ts
+function toStrictness(mode) {
+  return mode === "enforce" ? "enforced" : "advisory";
+}
+var GATE_CEILING = "R3";
+function gateContext(mode) {
+  return { strictness: toStrictness(mode), ceiling: GATE_CEILING };
+}
+var KIT_KIND = {
+  commit: "commit",
+  push: "push",
+  "pr-create": "pull-request"
+};
 function decideGate(action, mode, allChecksPass, blockingDetail) {
   if (mode === "observe") {
-    return { decision: "allow", message: "", ruleIds: [] };
+    return { decision: "allow", message: "", ruleIds: [], auditLine: "" };
   }
   const op = {
-    kind: "push",
+    kind: KIT_KIND[action],
     evidenceFresh: allChecksPass
   };
-  const ctx = {
-    strictness: mode === "enforce" ? "enforced" : "advisory",
-    ceiling: "R4"
-  };
-  const result = decideOperation(op, ctx);
+  const result = decideOperation(op, gateContext(mode));
   const label = action === "pr-create" ? "pull request" : action;
-  if (result.verdict === "ALLOW") {
-    return { decision: "allow", message: `${label}: evidence current`, ruleIds: result.ruleIds };
-  }
-  if (result.verdict === "ASK") {
-    return {
-      decision: "warn",
-      message: `${label} needs current evidence: ${blockingDetail}`,
-      ruleIds: result.ruleIds
-    };
-  }
-  return {
-    decision: "block",
-    message: `${label} needs current evidence: ${blockingDetail}`,
-    ruleIds: result.ruleIds
-  };
+  const decision = result.verdict === "ALLOW" ? "allow" : result.verdict === "ASK" ? "warn" : "block";
+  const message = decision === "allow" ? `${label}: evidence current` : `${label} needs current evidence: ${blockingDetail} [kit: ${result.auditLine}]`;
+  return { decision, message, ruleIds: result.ruleIds, auditLine: result.auditLine };
 }
 
 // packages/core/src/evidence.ts
@@ -786,12 +795,12 @@ function gateDecision(action, statuses, mode) {
     const label = action === "pr-create" ? "pull request" : action;
     return { decision: "allow", policyId: "evidence-gate", message: `${label}: evidence current` };
   }
-  return violation(
-    mode,
-    "evidence-gate",
-    result.message,
-    "Run /evidence run to refresh the required checks, then retry."
-  );
+  return {
+    decision: result.decision,
+    policyId: "evidence-gate",
+    message: result.message,
+    remediation: "Run /evidence run to refresh the required checks, then retry."
+  };
 }
 
 // packages/core/src/git.ts
