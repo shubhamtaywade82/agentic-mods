@@ -112,7 +112,7 @@ try {
     probeEntry,
     [
       "import { decidePolicy } from '@agentic-mods/core'",
-      'const ctx = { strictness: "enforced", ceiling: "R4" }',
+      'const ctx = { strictness: "enforced", ceiling: "R3" }',
       'process.stdout.write(JSON.stringify({',
       '  read: decidePolicy({ kind: "read" }, ctx),',
       '  forcePush: decidePolicy({ kind: "push", forcePushToProtectedBranch: true, evidenceFresh: true }, ctx),',
