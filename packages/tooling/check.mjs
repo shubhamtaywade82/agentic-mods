@@ -30,6 +30,10 @@ const steps = [
     'vendored plugins (drift check + guard rule conformance)',
     ['node', 'packages/tooling/test-vendored.mjs'],
   ],
+  [
+    'evidence-gate hook end to end (Kit decision for commit, push, PR)',
+    ['node', 'packages/tooling/test-evidence-gate-hook.mjs'],
+  ],
   ['lint (JavaScript tooling)', ['./node_modules/.bin/eslint', '.']],
   [
     'validate (engine validator, command checks)',
