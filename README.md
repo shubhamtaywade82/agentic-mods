@@ -5,7 +5,7 @@ checks, and delivery workflows. Each mod is an independent plugin built from one
 dependency-free core library.
 
 **Status:** version 0.2.0, a production candidate. `pnpm check` runs the full release gate: strict
-typecheck, bundle build, lint, the engine validator, command-name checks and the registry. All 47 mods
+typecheck, bundle build, lint, the engine validator, command-name checks and the registry. All 49 native mods plus 4 vendored Kit plugins (53 registry entries)
 and the 4 vendored plugins pass `claude plugin validate` (Claude Code 2.1.332) and `claude plugin test`:
 every mod has tests that run its commands and pass an ordinary tool call through, and guardian, trace,
 verify, sdlc, pulse, design-patterns and mod-template have deeper behaviour tests. On every pull request and on pushes to `main`, GitHub Actions runs the offline release gate
@@ -93,7 +93,7 @@ Presets are lists in `presets/*.json`; each lists every mod it needs, dependenci
 with `--plugin-dir` loads only the folders it is given). They do not
 enable anything by themselves: the person turns mods on.
 
-## Mods (47)
+## Mods (49 native + 4 vendored Kit plugins = 53 registry entries)
 
 **Safety and boundary:** command-guard (holds or refuses destructive commands, keeps secret files out
 of edits and reads), mod-firewall (checks outbound requests and process launches by non-native mods),

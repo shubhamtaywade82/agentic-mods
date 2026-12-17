@@ -1,0 +1,28 @@
+{
+  "name": "debug-timeline",
+  "capabilities": {
+    "filesystem": {
+      "read": [
+        "mods/debug-timeline/**"
+      ],
+      "write": []
+    },
+    "process": {
+      "execute": false
+    },
+    "network": {
+      "access": false
+    },
+    "hooks": [
+      "tool.call",
+      "tool.check"
+    ]
+  },
+  "permissions": {
+    "approval_required": []
+  },
+  "trust": {
+    "level": "reviewed",
+    "provenance_required": false
+  }
+}

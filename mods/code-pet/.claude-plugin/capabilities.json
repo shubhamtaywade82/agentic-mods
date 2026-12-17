@@ -1,0 +1,28 @@
+{
+  "name": "code-pet",
+  "capabilities": {
+    "filesystem": {
+      "read": [
+        "mods/code-pet/**"
+      ],
+      "write": []
+    },
+    "process": {
+      "execute": false
+    },
+    "network": {
+      "access": false
+    },
+    "hooks": [
+      "tool.call",
+      "tool.check"
+    ]
+  },
+  "permissions": {
+    "approval_required": []
+  },
+  "trust": {
+    "level": "reviewed",
+    "provenance_required": false
+  }
+}

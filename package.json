@@ -14,6 +14,7 @@
     "typecheck": "node packages/tooling/typecheck.mjs",
     "build": "node packages/tooling/build-mods.mjs",
     "validate": "node packages/tooling/validate-mods.mjs",
+    "validate:capabilities": "node scripts/validate-capabilities.mjs",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

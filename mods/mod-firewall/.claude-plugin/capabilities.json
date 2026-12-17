@@ -1,0 +1,28 @@
+{
+  "name": "mod-firewall",
+  "capabilities": {
+    "filesystem": {
+      "read": [
+        "mods/mod-firewall/**"
+      ],
+      "write": []
+    },
+    "process": {
+      "execute": false
+    },
+    "network": {
+      "access": false
+    },
+    "hooks": [
+      "tool.call",
+      "tool.check"
+    ]
+  },
+  "permissions": {
+    "approval_required": []
+  },
+  "trust": {
+    "level": "trusted",
+    "provenance_required": false
+  }
+}

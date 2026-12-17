@@ -1,0 +1,28 @@
+{
+  "name": "task-orientation",
+  "capabilities": {
+    "filesystem": {
+      "read": [
+        "mods/task-orientation/**"
+      ],
+      "write": []
+    },
+    "process": {
+      "execute": false
+    },
+    "network": {
+      "access": false
+    },
+    "hooks": [
+      "tool.call",
+      "tool.check"
+    ]
+  },
+  "permissions": {
+    "approval_required": []
+  },
+  "trust": {
+    "level": "reviewed",
+    "provenance_required": false
+  }
+}

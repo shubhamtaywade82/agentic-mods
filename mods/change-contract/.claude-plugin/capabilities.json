@@ -1,0 +1,28 @@
+{
+  "name": "change-contract",
+  "capabilities": {
+    "filesystem": {
+      "read": [
+        "mods/change-contract/**"
+      ],
+      "write": []
+    },
+    "process": {
+      "execute": false
+    },
+    "network": {
+      "access": false
+    },
+    "hooks": [
+      "tool.call",
+      "tool.check"
+    ]
+  },
+  "permissions": {
+    "approval_required": []
+  },
+  "trust": {
+    "level": "reviewed",
+    "provenance_required": false
+  }
+}
