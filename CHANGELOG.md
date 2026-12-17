@@ -28,8 +28,8 @@
   0.9.1 or later, `npm install -g @agentic-sdlc-kit/cli`). The kit owns their run state, phases and
   evidence. This mod reads the kit's `next --json` answer, runs the phase command it names as argv, and
   keeps one pointer to the run. It checks every verification command in `plan.json` before a phase that
-  executes it. The other seven workflows still run on this mod's stage engine. Two engines remain until
-  those workflows are moved or retired.
+  executes it. Any other workflow id is refused as unknown: this mod's own stage engine was removed, so
+  the other seven workflows no longer run through Mods. Moving them to the kit is planned, not done.
 
 ### Fixed (vendored Kit guards)
 

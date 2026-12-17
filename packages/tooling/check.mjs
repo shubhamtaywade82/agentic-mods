@@ -41,6 +41,10 @@ const steps = [
   ],
   ['validate (capability manifests)', ['node', 'scripts/validate-capabilities.mjs']],
   ['registry, marketplace and READMEs', ['node', 'packages/tooling/generate-registry.mjs']],
+  [
+    'README counts match the registry, README defines its terms',
+    ['node', '--test', 'packages/tooling/readme-counts.test.mjs'],
+  ],
   ...(enforceDrift
     ? [['registry and READMEs match committed', () => noDrift('registry', 'mods')]]
     : []),
