@@ -1,0 +1,28 @@
+{
+  "name": "release-conductor",
+  "capabilities": {
+    "filesystem": {
+      "read": [
+        "mods/release-conductor/**"
+      ],
+      "write": []
+    },
+    "process": {
+      "execute": false
+    },
+    "network": {
+      "access": false
+    },
+    "hooks": [
+      "tool.call",
+      "tool.check"
+    ]
+  },
+  "permissions": {
+    "approval_required": []
+  },
+  "trust": {
+    "level": "reviewed",
+    "provenance_required": false
+  }
+}
