@@ -22,7 +22,7 @@
     "approval_required": []
   },
   "trust": {
-    "level": "reviewed",
+    "level": "trusted",
     "provenance_required": false
   }
 }

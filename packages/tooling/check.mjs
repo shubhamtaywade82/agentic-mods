@@ -27,6 +27,7 @@ const steps = [
     'validate (engine validator, command checks)',
     ['node', 'packages/tooling/validate-mods.mjs', ...(offline ? ['--offline'] : [])],
   ],
+  ['validate (capability manifests)', ['node', 'scripts/validate-capabilities.mjs']],
   ['registry, marketplace and READMEs', ['node', 'packages/tooling/generate-registry.mjs']],
   ...(enforceDrift
     ? [['registry and READMEs match committed', () => noDrift('registry', 'mods')]]
