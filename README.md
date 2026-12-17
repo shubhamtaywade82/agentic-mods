@@ -95,6 +95,19 @@ enable anything by themselves: the person turns mods on.
 
 ## Mods (49 native + 4 vendored Kit plugins = 53 registry entries)
 
+Terms used in this README. The counts in this section and in the introduction are checked
+against `registry/native-mods.json` by the release gate (`packages/tooling/readme-counts.test.mjs`).
+
+- **Native mod:** a mod built from source in this repository, under `mods/<name>`.
+- **Vendored Kit plugin:** a runtime plugin copied byte for byte from an agentic-sdlc-kit release,
+  under `plugins/<name>` and pinned in `plugins/PROVENANCE.json`. It is never edited here. See
+  "Vendored plugins from agentic-sdlc-kit".
+- **Integrated local mod:** one of the seven native mods listed under "Integrated local mods"
+  below. They came from an earlier local mod collection and were added in one commit on
+  2026-11-25. They are built, counted and installed like every other native mod.
+- **Active mod:** a mod that a person has installed and turned on in Claude Code. Nothing in this
+  repository is active by default. Presets only list mods to install.
+
 **Safety and boundary:** command-guard (holds or refuses destructive commands, keeps secret files out
 of edits and reads), mod-firewall (checks outbound requests and process launches by non-native mods),
 incident-timeline (strict command profile while an incident is open).
