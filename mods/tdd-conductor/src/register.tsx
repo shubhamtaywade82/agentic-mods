@@ -3,11 +3,11 @@ import type { EngineInterface, On } from 'claude-code'
 
 import {
   classifyFailure,
-  isTestPath,
-  nextPhase,
-  productionWriteAllowed,
+  kitIsTestPath,
+  kitProductionWriteAllowed,
+  nextTddGatePhase,
   stateRelativePath,
-  type TddPhase,
+  type TddGatePhase,
   truncate,
   normalizePath,
   registerCommand,
@@ -35,7 +35,7 @@ async function commandOf($: EngineInterface): Promise<string[] | null> {
   return null
 }
 
-async function phaseOf($: EngineInterface): Promise<TddPhase> {
+async function phaseOf($: EngineInterface): Promise<TddGatePhase> {
   const value = await $.store.get('phase')
   return value === 'red' || value === 'green' || value === 'refactor' || value === 'complete'
     ? value
@@ -44,7 +44,7 @@ async function phaseOf($: EngineInterface): Promise<TddPhase> {
 
 async function publish(
   $: EngineInterface,
-  phase: TddPhase,
+  phase: TddGatePhase,
   verdict: GateState['verdict'],
   reason: string,
 ): Promise<void> {
@@ -73,9 +73,9 @@ async function runTests(
 }
 
 async function guardProduction($: EngineInterface, path: string): Promise<string | null> {
-  if (isTestPath(path)) return null
+  if (kitIsTestPath(path)) return null
   const phase = await phaseOf($)
-  if (productionWriteAllowed(phase)) return null
+  if (kitProductionWriteAllowed(phase)) return null
   if ((await $.store.get('exception')) === true) return null
   return `tdd-conductor: ${path} is production code, and the cycle is ${phase}. Write a failing test first (/tdd-cycle red <test>), or record an exception with /tdd-cycle exception <reason>.`
 }
@@ -136,7 +136,7 @@ export function register(on: On): void {
           text: `RED rejected: the failure is ${kind}. Fix the environment or compile error first.`,
         }
       }
-      const transition = nextPhase(phase, 'red-verified')
+      const transition = nextTddGatePhase(phase, 'red-verified')
       if (!transition.ok) return { text: transition.reason }
       await publish($, transition.phase, 'PASS', `RED verified: ${testPath}`)
       return {
@@ -146,7 +146,7 @@ export function register(on: On): void {
 
     if (subcommand === 'green') {
       if (testPath === '') return { text: 'Usage: /tdd-cycle green <test path>' }
-      const transition = nextPhase(phase, 'green-verified')
+      const transition = nextTddGatePhase(phase, 'green-verified')
       if (!transition.ok) return { text: transition.reason }
       const run = await runTests($, testPath)
       if (typeof run === 'string') return { text: run }
@@ -160,7 +160,7 @@ export function register(on: On): void {
     }
 
     if (subcommand === 'refactor') {
-      const transition = nextPhase(phase, 'refactor')
+      const transition = nextTddGatePhase(phase, 'refactor')
       if (!transition.ok) return { text: transition.reason }
       await publish(
         $,
@@ -174,7 +174,7 @@ export function register(on: On): void {
     }
 
     if (subcommand === 'complete') {
-      const transition = nextPhase(phase, 'complete')
+      const transition = nextTddGatePhase(phase, 'complete')
       if (!transition.ok) return { text: transition.reason }
       await publish($, transition.phase, 'PASS', 'cycle complete')
       return { text: 'Cycle complete.' }

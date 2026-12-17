@@ -1,16 +1,278 @@
 // mods/evidence-gate/src/register.tsx
 import { atom, read, update } from "claude-code";
 
-// packages/core/src/policy.ts
-var RANK = { PASS: 0, STALE: 1, UNKNOWN: 2, FAIL: 3 };
-function worstVerdict(verdicts) {
-  if (verdicts.length === 0) return "UNKNOWN";
-  let worst = "PASS";
-  for (const verdict of verdicts) {
-    if (RANK[verdict] > RANK[worst]) worst = verdict;
+// node_modules/.pnpm/@agentic-sdlc-kit+core@2.7.0/node_modules/@agentic-sdlc-kit/core/dist/evidence/checks.js
+var RANKED = ["PASS", "STALE", "UNKNOWN", "FAIL"];
+var RANK = {
+  PASS: 0,
+  STALE: 1,
+  UNKNOWN: 2,
+  FAIL: 3
+};
+function statusOf(check, record, freshness) {
+  if (record === null) {
+    return { check, verdict: "UNKNOWN", reason: "not run", record };
   }
-  return worst;
+  if (record.source !== "run") {
+    return { check, verdict: "UNKNOWN", reason: "observed only; never a pass", record };
+  }
+  if (record.exitCode === null) {
+    return { check, verdict: "UNKNOWN", reason: "exit code unavailable", record };
+  }
+  if (record.exitCode !== 0) {
+    return { check, verdict: "FAIL", reason: `exit ${record.exitCode}`, record };
+  }
+  if (freshness.currentFingerprint === null) {
+    return { check, verdict: "UNKNOWN", reason: "repository state unreadable", record };
+  }
+  if (record.fingerprint !== freshness.currentFingerprint) {
+    return { check, verdict: "STALE", reason: "files changed after the run", record };
+  }
+  if (freshness.nowMs - record.ranAt > freshness.maxAgeMs) {
+    return { check, verdict: "STALE", reason: "older than the configured age", record };
+  }
+  return { check, verdict: "PASS", reason: "current", record };
 }
+function evaluateEvidenceChecks(input) {
+  const freshness = {
+    currentFingerprint: input.currentFingerprint,
+    nowMs: input.nowMs,
+    maxAgeMs: input.maxAgeMs
+  };
+  return input.required.map((check) => statusOf(check, input.latest.get(check) ?? null, freshness));
+}
+function worstEvidenceVerdict(verdicts) {
+  if (verdicts.length === 0)
+    return "UNKNOWN";
+  let worst = 0;
+  for (const verdict of verdicts) {
+    worst = Math.max(worst, RANK[verdict] ?? RANK.UNKNOWN);
+  }
+  return RANKED[worst] ?? "UNKNOWN";
+}
+function overallEvidenceVerdict(statuses) {
+  return worstEvidenceVerdict(statuses.map((status2) => status2.verdict));
+}
+
+// node_modules/.pnpm/@agentic-sdlc-kit+core@2.7.0/node_modules/@agentic-sdlc-kit/core/dist/evidence/strength.js
+var PROXY_NOTE = "a mutation score is a proxy for test strength, not proof of correctness";
+function unknown(reason) {
+  return { verdict: "UNKNOWN", score: null, threshold: null, tool: null, reason };
+}
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function passedVerdict(score, threshold, tool) {
+  if (score >= threshold) {
+    return {
+      verdict: "PASS",
+      score,
+      threshold,
+      tool,
+      reason: `mutation score ${score}% meets ${threshold}% (${PROXY_NOTE})`
+    };
+  }
+  return unknown(`the kit reported passed, but ${score}% is below ${threshold}%: inconsistent, not read as a pass`);
+}
+function verdictFromStrength(s) {
+  const score = typeof s["score"] === "number" ? s["score"] : null;
+  const threshold = typeof s["threshold"] === "number" ? s["threshold"] : null;
+  const tool = typeof s["tool"] === "string" ? s["tool"] : null;
+  const status2 = s["status"];
+  if (status2 === "incomplete") {
+    return {
+      verdict: "UNKNOWN",
+      score: null,
+      threshold,
+      tool,
+      reason: `the mutation run was incomplete; no score (${PROXY_NOTE})`
+    };
+  }
+  if (score === null || threshold === null) {
+    return unknown(`the strength evidence has no score or threshold; not read as a result (${PROXY_NOTE})`);
+  }
+  if (status2 === "passed")
+    return passedVerdict(score, threshold, tool);
+  if (status2 === "failed") {
+    return {
+      verdict: "FAIL",
+      score,
+      threshold,
+      tool,
+      reason: `mutation score ${score}% is below ${threshold}% (${PROXY_NOTE})`
+    };
+  }
+  return unknown("unrecognized strength status; not read as a result");
+}
+function parseStrengthVerdict(stdout) {
+  let raw;
+  try {
+    raw = JSON.parse(stdout);
+  } catch {
+    return unknown("kit verify did not print JSON, so no strength was read");
+  }
+  if (!isRecord(raw) || !isRecord(raw["strength"])) {
+    return unknown("this run has no strength evidence (kit verify --strength was not run, or the kit is older)");
+  }
+  return verdictFromStrength(raw["strength"]);
+}
+function evaluateStrengthFreshness(input) {
+  if (input.verdict === null) {
+    return { verdict: "UNKNOWN", reason: "no strength run recorded; run /evidence-strength" };
+  }
+  if (input.verdict.verdict !== "PASS") {
+    return { verdict: input.verdict.verdict, reason: input.verdict.reason };
+  }
+  if (input.currentFingerprint === null) {
+    return {
+      verdict: "UNKNOWN",
+      reason: "repository state unreadable, so the strength run cannot be matched to it"
+    };
+  }
+  if (input.fingerprint !== input.currentFingerprint) {
+    return { verdict: "STALE", reason: "files changed after the strength run" };
+  }
+  if (input.ranAt === null || input.nowMs - input.ranAt > input.maxAgeMs) {
+    return { verdict: "STALE", reason: "the strength run is older than the configured age" };
+  }
+  return { verdict: "PASS", reason: input.verdict.reason };
+}
+
+// node_modules/.pnpm/@agentic-sdlc-kit+contracts@2.7.0/node_modules/@agentic-sdlc-kit/contracts/dist/control-plane/autonomy-vocabulary.js
+var NEVER_DOWNGRADABLE = ["POL-08", "POL-09", "POL-10"];
+
+// node_modules/.pnpm/@agentic-sdlc-kit+core@2.7.0/node_modules/@agentic-sdlc-kit/core/dist/autonomy/decide.js
+var RISK_LADDER = {
+  read: "R0",
+  write: "R1",
+  "http-request": "R0",
+  "mutation-tool": "R1",
+  "plan-advance": "R2",
+  "dependency-change": "R2",
+  "schema-change": "R2",
+  migration: "R2",
+  "broad-refactor": "R2",
+  // Hosts sent commits and pull requests as `push` before spec v1.1.0, so both
+  // keep push's band: splitting the kinds changes the audit record, not who may
+  // act. A lower band for a local commit is a separate decision (REG-015).
+  // All three are POL-06-gated (see below).
+  commit: "R3",
+  push: "R3",
+  "pull-request": "R3",
+  release: "R3",
+  publish: "R3",
+  "shared-service-change": "R3",
+  deploy: "R4",
+  "destructive-data-op": "R4",
+  "security-control-bypass": "R4"
+};
+var RISK_ORDER = {
+  R0: 0,
+  R1: 1,
+  R2: 2,
+  R3: 3,
+  R4: 4
+};
+function classifyOperation(kind) {
+  return RISK_LADDER[kind] ?? null;
+}
+var EVIDENCE_GATED_KINDS = /* @__PURE__ */ new Set([
+  "commit",
+  "push",
+  "pull-request",
+  "release",
+  "publish"
+]);
+function evaluateRules(op, ctx) {
+  const ruleIds = [];
+  let verdict = "ALLOW";
+  const flag = (id, v) => {
+    ruleIds.push(id);
+    if (v === "DENY" || v === "ASK" && verdict !== "DENY")
+      verdict = v;
+  };
+  if (op.forcePushToProtectedBranch === true)
+    flag("POL-01", "DENY");
+  if (op.kind === "write" && op.withinContractPaths !== true)
+    flag("POL-02", "DENY");
+  if (op.payloadContainsSecret === true)
+    flag("POL-03", "DENY");
+  if (op.privilegedMutation === true)
+    flag("POL-04", "ASK");
+  if (op.kind === "http-request" && op.hostAllowlisted !== true)
+    flag("POL-05", "ASK");
+  if (EVIDENCE_GATED_KINDS.has(op.kind) && op.evidenceFresh !== true)
+    flag("POL-06", "DENY");
+  if (op.kind === "mutation-tool" && ctx.readOnlyProfile === true)
+    flag("POL-07", "DENY");
+  if (op.guardFailed === true)
+    flag("POL-08", "DENY");
+  if (op.kind === "plan-advance" && op.approvalRecorded !== true)
+    flag("POL-11", "DENY");
+  if (op.ownershipConflicts === true)
+    flag("POL-12", "DENY");
+  return { verdict, ruleIds };
+}
+function decideOperation(op, ctx) {
+  const risk = classifyOperation(op.kind);
+  const kind = risk === null ? "unknown" : op.kind;
+  if (risk === null) {
+    return audit("DENY", "R0", ["POL-10"], kind, "unknown operation kind");
+  }
+  if (RISK_ORDER[risk] > RISK_ORDER[ctx.ceiling]) {
+    return audit("DENY", risk, ["POL-09"], kind, `risk ${risk} above ceiling ${ctx.ceiling}`);
+  }
+  const { verdict, ruleIds } = evaluateRules(op, ctx);
+  if (ruleIds.includes("POL-08")) {
+    return audit("DENY", risk, ruleIds, kind, "guard handler failed (fail closed)");
+  }
+  let final = verdict;
+  if (ctx.strictness === "advisory" && final === "DENY" && !ruleIds.some((id) => NEVER_DOWNGRADABLE.includes(id))) {
+    final = "ASK";
+  }
+  if (ctx.strictness === "lockdown" && RISK_ORDER[risk] >= RISK_ORDER.R3) {
+    final = "DENY";
+  }
+  return audit(final, risk, ruleIds, kind, `${ctx.strictness} decision`);
+}
+function audit(verdict, risk, ruleIds, kind, reason) {
+  return {
+    verdict,
+    risk,
+    ruleIds,
+    auditLine: `verdict=${verdict} risk=${risk} rules=${ruleIds.join(",") || "none"} kind=${kind} — ${reason}`
+  };
+}
+
+// packages/core/src/kit-policy.ts
+function toStrictness(mode) {
+  return mode === "enforce" ? "enforced" : "advisory";
+}
+var GATE_CEILING = "R3";
+function gateContext(mode) {
+  return { strictness: toStrictness(mode), ceiling: GATE_CEILING };
+}
+var KIT_KIND = {
+  commit: "commit",
+  push: "push",
+  "pr-create": "pull-request"
+};
+function decideGate(action, mode, allChecksPass, blockingDetail) {
+  if (mode === "observe") {
+    return { decision: "allow", message: "", ruleIds: [], auditLine: "" };
+  }
+  const op = {
+    kind: KIT_KIND[action],
+    evidenceFresh: allChecksPass
+  };
+  const result = decideOperation(op, gateContext(mode));
+  const label = action === "pr-create" ? "pull request" : action;
+  const decision = result.verdict === "ALLOW" ? "allow" : result.verdict === "ASK" ? "warn" : "block";
+  const message = decision === "allow" ? `${label}: evidence current` : `${label} needs current evidence: ${blockingDetail} [kit: ${result.auditLine}]`;
+  return { decision, message, ruleIds: result.ruleIds, auditLine: result.auditLine };
+}
+
+// packages/core/src/policy.ts
 function violation(mode, policyId, message, remediation) {
   const decision = mode === "enforce" ? "block" : mode === "warn" ? "warn" : "allow";
   return remediation === void 0 ? { decision, policyId, message } : { decision, policyId, message, remediation };
@@ -18,6 +280,21 @@ function violation(mode, policyId, message, remediation) {
 function describeDecision(decision) {
   const head = `[${decision.policyId}] ${decision.message}`;
   return decision.remediation === void 0 ? head : `${head} ${decision.remediation}`;
+}
+function gateDecision(action, statuses, mode) {
+  const blocking = statuses.filter((status2) => status2.verdict !== "PASS");
+  const detail = blocking.map((status2) => `${status2.check} ${status2.verdict} (${status2.reason})`).join("; ");
+  const result = decideGate(action, mode, blocking.length === 0, detail);
+  if (result.decision === "allow") {
+    const label = action === "pr-create" ? "pull request" : action;
+    return { decision: "allow", policyId: "evidence-gate", message: `${label}: evidence current` };
+  }
+  return {
+    decision: result.decision,
+    policyId: "evidence-gate",
+    message: result.message,
+    remediation: "Run /evidence run to refresh the required checks, then retry."
+  };
 }
 
 // packages/core/src/paths.ts
@@ -622,52 +899,6 @@ async function loadConfig(read2) {
   return parseConfig(parsed);
 }
 
-// packages/core/src/evidence.ts
-function evaluateChecks(required, latest, currentFingerprint, nowMs, maxAgeMs) {
-  return required.map((check) => {
-    const record = latest.get(check) ?? null;
-    if (record === null) {
-      return { check, verdict: "UNKNOWN", reason: "not run", record };
-    }
-    if (record.source !== "run") {
-      return { check, verdict: "UNKNOWN", reason: "observed only; never a pass", record };
-    }
-    if (record.exitCode === null) {
-      return { check, verdict: "UNKNOWN", reason: "exit code unavailable", record };
-    }
-    if (record.exitCode !== 0) {
-      return { check, verdict: "FAIL", reason: `exit ${record.exitCode}`, record };
-    }
-    if (currentFingerprint === null) {
-      return { check, verdict: "UNKNOWN", reason: "repository state unreadable", record };
-    }
-    if (record.fingerprint !== currentFingerprint) {
-      return { check, verdict: "STALE", reason: "files changed after the run", record };
-    }
-    if (nowMs - record.ranAt > maxAgeMs) {
-      return { check, verdict: "STALE", reason: "older than the configured age", record };
-    }
-    return { check, verdict: "PASS", reason: "current", record };
-  });
-}
-function overallVerdict(statuses) {
-  return worstVerdict(statuses.map((status2) => status2.verdict));
-}
-function gateDecision(action, statuses, mode) {
-  const blocking = statuses.filter((status2) => status2.verdict !== "PASS");
-  const label = action === "pr-create" ? "pull request" : action;
-  if (blocking.length === 0) {
-    return { decision: "allow", policyId: "evidence-gate", message: `${label}: evidence current` };
-  }
-  const detail = blocking.map((status2) => `${status2.check} ${status2.verdict} (${status2.reason})`);
-  return violation(
-    mode,
-    "evidence-gate",
-    `${label} needs current evidence: ${detail.join("; ")}`,
-    "Run /evidence run to refresh the required checks, then retry."
-  );
-}
-
 // packages/core/src/git.ts
 function parseStatusZ(output) {
   const records = output.split("\0");
@@ -718,65 +949,6 @@ async function fingerprintFiles(entries) {
     lines.push(`${path}\0${digest}`);
   }
   return sha256Hex(lines.join("\n"));
-}
-
-// packages/core/src/strength-verdict.ts
-var PROXY_NOTE = "a mutation score is a proxy for test strength, not proof of correctness";
-function unknown(reason) {
-  return { verdict: "UNKNOWN", score: null, threshold: null, tool: null, reason };
-}
-function isRecord(value) {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-function parseStrengthVerdict(stdout) {
-  let raw;
-  try {
-    raw = JSON.parse(stdout);
-  } catch {
-    return unknown("kit verify did not print JSON, so no strength was read");
-  }
-  if (!isRecord(raw) || !isRecord(raw["strength"])) {
-    return unknown("this run has no strength evidence (kit verify --strength was not run, or the kit is older)");
-  }
-  const s = raw["strength"];
-  const score = typeof s["score"] === "number" ? s["score"] : null;
-  const threshold = typeof s["threshold"] === "number" ? s["threshold"] : null;
-  const tool = typeof s["tool"] === "string" ? s["tool"] : null;
-  const status2 = s["status"];
-  if (status2 === "incomplete") {
-    return { verdict: "UNKNOWN", score: null, threshold, tool, reason: `the mutation run was incomplete; no score (${PROXY_NOTE})` };
-  }
-  if (score === null || threshold === null) {
-    return unknown(`the strength evidence has no score or threshold; not read as a result (${PROXY_NOTE})`);
-  }
-  if (status2 === "passed") {
-    if (score >= threshold) {
-      return { verdict: "PASS", score, threshold, tool, reason: `mutation score ${score}% meets ${threshold}% (${PROXY_NOTE})` };
-    }
-    return unknown(`the kit reported passed, but ${score}% is below ${threshold}%: inconsistent, not read as a pass`);
-  }
-  if (status2 === "failed") {
-    return { verdict: "FAIL", score, threshold, tool, reason: `mutation score ${score}% is below ${threshold}% (${PROXY_NOTE})` };
-  }
-  return unknown(`unrecognized strength status; not read as a result`);
-}
-function strengthGate(input) {
-  if (input.verdict === null) {
-    return { verdict: "UNKNOWN", reason: "no strength run recorded; run /evidence-strength" };
-  }
-  if (input.verdict.verdict !== "PASS") {
-    return { verdict: input.verdict.verdict, reason: input.verdict.reason };
-  }
-  if (input.currentFingerprint === null) {
-    return { verdict: "UNKNOWN", reason: "repository state unreadable, so the strength run cannot be matched to it" };
-  }
-  if (input.fingerprint !== input.currentFingerprint) {
-    return { verdict: "STALE", reason: "files changed after the strength run" };
-  }
-  if (input.ranAt === null || input.nowMs - input.ranAt > input.maxAgeMs) {
-    return { verdict: "STALE", reason: "the strength run is older than the configured age" };
-  }
-  return { verdict: "PASS", reason: input.verdict.reason };
 }
 
 // packages/core/src/ui.tsx
@@ -893,7 +1065,7 @@ function isStrengthRecord(value) {
 async function strengthNow($, config) {
   const stored = await $.store.get("strengthRun");
   const run = isStrengthRecord(stored) ? stored : null;
-  return strengthGate({
+  return evaluateStrengthFreshness({
     verdict: run?.verdict ?? null,
     ranAt: run?.ranAt ?? null,
     fingerprint: run?.fingerprint ?? null,
@@ -905,17 +1077,17 @@ async function strengthNow($, config) {
 async function snapshotOf($) {
   const config = (await loadConfig((path) => $.fs.read(path))).value;
   const fingerprint = await repoFingerprint($);
-  const statuses = evaluateChecks(
-    config.evidence.required,
-    latestByCheck(await storedRecords($)),
-    fingerprint,
-    await $.clock.now(),
-    config.evidence.maxAgeMinutes * 6e4
-  );
+  const statuses = evaluateEvidenceChecks({
+    required: config.evidence.required,
+    latest: latestByCheck(await storedRecords($)),
+    currentFingerprint: fingerprint,
+    nowMs: await $.clock.now(),
+    maxAgeMs: config.evidence.maxAgeMinutes * 6e4
+  });
   const configured = Object.values(config.evidence.commands).some(
     (list) => Array.isArray(list) && list.length > 0
   );
-  return { config, configured, statuses, overall: overallVerdict(statuses), fingerprint };
+  return { config, configured, statuses, overall: overallEvidenceVerdict(statuses), fingerprint };
 }
 async function publish($, snap) {
   await update($, status, () => ({

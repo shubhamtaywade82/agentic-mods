@@ -5,10 +5,11 @@ Connects agentic-mods to the Agentic SDLC Kit: caches the task-scoped engineerin
 ## Commands
 
 - `/kit-context`
+- `/nemesis`
 
 ## Shared state
 
-Publishes `context` for other mods and the engineering cockpit.
+Publishes `context`, `review` for other mods and the engineering cockpit.
 
 ## Configuration
 

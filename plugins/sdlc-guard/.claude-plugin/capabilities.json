@@ -1,11 +1,24 @@
 {
   "id": "sdlc-guard",
-  "version": "0.8.0",
-  "hooks": ["tool.call", "tool.check"],
-  "apiAccess": ["ui.log", "ui.ask", "state.get"],
-  "filesystemAccess": [],
+  "version": "0.10.0",
+  "hooks": [
+    "tool.call",
+    "tool.check",
+    "session.start"
+  ],
+  "apiAccess": [
+    "ui.log",
+    "ui.ask",
+    "state.get",
+    "state.set",
+    "session.cwd",
+    "process.run"
+  ],
+  "filesystemAccess": [
+    "existence probe only: docs/plans/<featureId>/criteria-lock.json via test -e (exit 0 locked, 1 unlocked, other = locked)"
+  ],
   "networkAccess": false,
-  "processExecution": false,
+  "processExecution": true,
   "modifiesPrompts": false,
   "modifiesToolCalls": true,
   "modifiesModels": false,

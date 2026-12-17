@@ -2,8 +2,6 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
 import {
-  parseStrengthVerdict,
-  strengthGate,
   type AgenticConfig,
   analyzeCommand,
   appendCapped,
@@ -13,13 +11,15 @@ import {
   type CheckStatus,
   currentHead,
   describeDecision,
-  evaluateChecks,
+  evaluateEvidenceChecks,
+  evaluateStrengthFreshness,
+  overallEvidenceVerdict,
+  parseStrengthVerdict,
   type GitRunner,
   fingerprintFiles,
   gateDecision,
   isCheckName,
   loadConfig,
-  overallVerdict,
   type Verdict,
   violation,
   workingTreeChanges,
@@ -112,7 +112,7 @@ function isStrengthRecord(value: unknown): value is StrengthRecord {
 async function strengthNow($: EngineInterface, config: AgenticConfig) {
   const stored: unknown = await $.store.get('strengthRun')
   const run = isStrengthRecord(stored) ? stored : null
-  return strengthGate({
+  return evaluateStrengthFreshness({
     verdict: run?.verdict ?? null,
     ranAt: run?.ranAt ?? null,
     fingerprint: run?.fingerprint ?? null,
@@ -125,17 +125,17 @@ async function strengthNow($: EngineInterface, config: AgenticConfig) {
 async function snapshotOf($: EngineInterface): Promise<Snapshot> {
   const config = (await loadConfig((path) => $.fs.read(path))).value
   const fingerprint = await repoFingerprint($)
-  const statuses = evaluateChecks(
-    config.evidence.required,
-    latestByCheck(await storedRecords($)),
-    fingerprint,
-    await $.clock.now(),
-    config.evidence.maxAgeMinutes * 60_000,
-  )
+  const statuses = evaluateEvidenceChecks({
+    required: config.evidence.required,
+    latest: latestByCheck(await storedRecords($)),
+    currentFingerprint: fingerprint,
+    nowMs: await $.clock.now(),
+    maxAgeMs: config.evidence.maxAgeMinutes * 60_000,
+  })
   const configured = Object.values(config.evidence.commands).some(
     (list) => Array.isArray(list) && list.length > 0,
   )
-  return { config, configured, statuses, overall: overallVerdict(statuses), fingerprint }
+  return { config, configured, statuses, overall: overallEvidenceVerdict(statuses), fingerprint }
 }
 
 async function publish($: EngineInterface, snap: Snapshot): Promise<void> {

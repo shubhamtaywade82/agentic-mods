@@ -3,7 +3,7 @@ export type ConductorState = {
   workflow: string
   task: string
   stage: string
-  status: 'active' | 'completed' | 'cancelled' | 'none'
+  status: 'active' | 'completed' | 'none'
   blockers: string[]
 }
 

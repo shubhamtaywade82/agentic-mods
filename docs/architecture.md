@@ -6,7 +6,6 @@
 packages/core        pure TypeScript, no runtime dependencies; bundled into every mod
 packages/tooling     Node scripts: engine declarations, typecheck, build, validate, deploy, registry
 mods/<name>/         one plugin per mod: manifest, hooks manifest, source, bundled hooks module
-workflows/, gates/   workflow and gate definitions as JSON, bundled into workflow-conductor
 presets/             lists of mods per repository type
 registry/            generated catalogue, unverified third-party list, compatibility record
 ```
@@ -38,7 +37,6 @@ Mods share values in three ways.
 Facts are derived from the published states, so the conductor never trusts a mod's own claim of
 success beyond its published verdict. An approved deferral changes missing facts to `DEFERRED` for
 that gate only. A `FAIL` is never deferred. The engine is in `packages/core/src/workflow.ts`;
-the definitions are `workflows/*.json` and `gates/gates.json`.
 
 ## Decisions that shaped the design
 

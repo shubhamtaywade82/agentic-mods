@@ -35,6 +35,7 @@ type Kit = {
   /** What `kit <mode> FEAT-1 run` answers. */
   run: { exitCode: number; stdout: string; stderr: string }
   files: Record<string, string>
+  writes: Record<string, string>
   launches: string[][]
 }
 
@@ -44,17 +45,22 @@ function kitAnswering(next: Kit['next'], files: Record<string, string>): Kit {
     next,
     run: { exitCode: 0, stdout: 'kit loop finished', stderr: '' },
     files,
+    writes: {},
     launches: [],
   }
 }
 
-function workflowInput(args: string) {
+function commandInput(command: string, args: string) {
   return {
-    command: 'workflow',
+    command,
     args,
     origin: { kind: 'plugin', name: 'workflow-conductor' },
     presentation: { isFullscreen: false, columns: 80 },
   } as const
+}
+
+function workflowInput(args: string) {
+  return commandInput('workflow', args)
 }
 
 /** Every process launch and file read is recorded on `kit`. The kit answers as configured. */
@@ -78,7 +84,11 @@ function stubEngine(on: Stub, kit: Kit): void {
     return key === undefined ? missing() : { value: kit.files[key] }
   })
   on('fs.stat', missing)
-  on('fs.write', () => ({ value: undefined }))
+  on('fs.write', (_$, e) => {
+    const { path, text } = e as { path?: unknown; text?: unknown }
+    kit.writes[String(path)] = String(text)
+    return { value: undefined }
+  })
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.toast', () => ({ value: undefined }))
   on('ui.status', () => ({ value: undefined }))
@@ -105,6 +115,10 @@ function stubEngine(on: Stub, kit: Kit): void {
 
 async function workflow($: Driver, args: string): Promise<string> {
   return (await $.command.run(workflowInput(args))).text
+}
+
+async function command($: Driver, name: string, args: string): Promise<string> {
+  return (await $.command.run(commandInput(name, args))).text
 }
 
 const ready = (): Kit['next'] => ({ exitCode: 0, stdout: JSON.stringify(RED_PAYLOAD), stderr: '' })
@@ -190,6 +204,36 @@ test('a workflow id that only names an Object.prototype member is not a kit work
   stubEngine(on, kit)
   expect(await workflow($, 'start constructor FEAT-1')).toContain('Unknown workflow')
   expect(kit.launches.length).toBe(0)
+})
+
+test('a workflow the kit does not own is refused and nothing starts', async ($, on) => {
+  const kit = kitAnswering(ready(), {})
+  stubEngine(on, kit)
+  const text = await workflow($, 'start regression T-1')
+  expect(text).toContain('Unknown workflow')
+  expect(text).toContain('feature-development, bug-fix')
+  expect(text).not.toContain('regression,')
+  expect(kit.launches.length).toBe(0)
+})
+
+test('/record writes under the active kit run id', async ($, on) => {
+  const kit = kitAnswering(ready(), { 'docs/plans/FEAT-1/plan.json': SAFE_PLAN })
+  stubEngine(on, kit)
+  await workflow($, 'start feature-development FEAT-1')
+  expect(await command($, 'record', 'notes.md hello kit')).toContain('Recorded in notes.md')
+  const written = Object.values(kit.writes).find((value) => value.includes('notes.md')) ?? Object.values(kit.writes)[0] ?? ''
+  expect(written).toContain('hello kit')
+})
+
+test('/decision writes under the active kit run id', async ($, on) => {
+  const kit = kitAnswering(ready(), { 'docs/plans/FEAT-1/plan.json': SAFE_PLAN })
+  stubEngine(on, kit)
+  await workflow($, 'start feature-development FEAT-1')
+  const text = await command($, 'decision', 'ADR-1 | choose kit | simpler')
+  expect(text).toContain('Decision recorded')
+  const written = Object.values(kit.writes).find((value) => value.includes('decision-log.md')) ?? Object.values(kit.writes)[0] ?? ''
+  expect(written).toContain('## ADR-1')
+  expect(written).toContain('- Decision: choose kit')
 })
 
 test('run starts the kit loop with exact argv, after the plan is checked', async ($, on) => {

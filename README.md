@@ -109,8 +109,7 @@ change-contract, test-impact, review-tracker, pr-readiness, architecture-guard, 
 dependency-radar, performance-budget, debug-timeline, learning-ledger, worktree-orchestrator,
 engineering-cockpit.
 
-**Workflows:** workflow-conductor (runs feature, TDD, bug-fix, regression, refactoring, pull-request,
-release, hotfix and incident workflows), tdd-conductor, regression-orchestrator, defect-protocol,
+**Workflows:** workflow-conductor (runs feature and bug-fix workflows via the Agentic SDLC Kit), tdd-conductor, regression-orchestrator, defect-protocol,
 behavior-lock, contract-compatibility-guard, specification-guard, change-planner,
 observability-verifier, release-conductor, ci-triage.
 

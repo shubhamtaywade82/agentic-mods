@@ -21,7 +21,19 @@ const steps = [
     : [['typecheck (strict TypeScript)', ['node', 'packages/tooling/typecheck.mjs']]]),
   ['build (bundles, bare-import check)', ['node', 'packages/tooling/build-mods.mjs']],
   ...(enforceDrift ? [['hook bundles match source', () => noDrift('mods')]] : []),
+  [
+    'installed hooks (Kit pin, no node_modules, Kit decision)',
+    ['node', 'packages/tooling/test-installed-hooks.mjs'],
+  ],
   ['unit tests (packages/core)', ['node', 'packages/tooling/test-core.mjs']],
+  [
+    'vendored plugins (drift check + guard rule conformance)',
+    ['node', 'packages/tooling/test-vendored.mjs'],
+  ],
+  [
+    'evidence-gate hook end to end (Kit decision for commit, push, PR)',
+    ['node', 'packages/tooling/test-evidence-gate-hook.mjs'],
+  ],
   ['lint (JavaScript tooling)', ['./node_modules/.bin/eslint', '.']],
   [
     'validate (engine validator, command checks)',

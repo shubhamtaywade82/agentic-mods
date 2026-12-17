@@ -31,6 +31,21 @@
   executes it. The other seven workflows still run on this mod's stage engine. Two engines remain until
   those workflows are moved or retired.
 
+### Fixed (vendored Kit guards)
+
+- `plugins/`: the four vendored Kit plugins are byte-identical copies of Kit release v2.6.0. The old
+  copy, pinned to a bare commit, was missing 13 safety rules (sdlc-guard control-plane writes and
+  human-only Kit commands; secret-guard fail-closed redaction). `scripts/sync-vendored-plugins.mjs`
+  now pins a release tag and its commit, compares bytes, fails on missing or extra files and on
+  version mismatches, and CI runs the Kit's own plugin tests against the vendored files.
+
+### Changed (behaviour, version bumps)
+
+- `verify` 0.2.0, `mod-firewall` 0.3.0, `workflow-conductor` 0.3.0: their Bash policy comes from the
+  vendored sdlc-guard, so they now ask or deny Kit control-plane writes and human-only Kit commands
+  (for example `accept-changes` and `elicit --exempt`, under any runner such as `npx` or `pnpm`) that
+  they allowed before.
+
 ### Fixed
 
 - `verify`: `/verify-run` runs only the commands declared under `evidence.commands` in
