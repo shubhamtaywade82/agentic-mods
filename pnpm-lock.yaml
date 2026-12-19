@@ -261,19 +261,19 @@ importers:
   packages/core:
     dependencies:
       '@agentic-sdlc-kit/contracts':
-        specifier: 2.7.0
-        version: 2.7.0
+        specifier: 2.8.0
+        version: 2.8.0
       '@agentic-sdlc-kit/core':
-        specifier: 2.7.0
-        version: 2.7.0
+        specifier: 2.8.0
+        version: 2.8.0
 
 packages:
 
-  '@agentic-sdlc-kit/contracts@2.7.0':
-    resolution: {integrity: sha512-2oPB5/EJAwHXj2VWakf11Cuc5ma4RLeKaJ9klCLXsRDIqW7osxfyjJfUesFS86Jx1deqbCRdOLtTNTOW6VghKA==}
+  '@agentic-sdlc-kit/contracts@2.8.0':
+    resolution: {integrity: sha512-+gJOSPVp7TfM8q7njD/Pzg5qFPafdeTgvcW4dwLlgRnVjNw7KpMtFpmNHrB/Y8E5BlG69WQZFUl2NZR52HYDLQ==}
 
-  '@agentic-sdlc-kit/core@2.7.0':
-    resolution: {integrity: sha512-Q5e9sZ53E72/o05PeJcLei6PenoJ8EZSPS5/KXXaJcCggZ/mrnciwUygym4fCTSgK/TTidCwqmflTbCCuLOl4g==}
+  '@agentic-sdlc-kit/core@2.8.0':
+    resolution: {integrity: sha512-OC54EnD+6BHhbM/FsUg+C0OU244f6EUMyoHeCkNPPofrVp68IB2++jgSM9/3sx+h+3QEt4eIc6DLkt8dX2w8+w==}
 
   '@cacheable/memory@2.2.0':
     resolution: {integrity: sha512-CTLKqLItRCEixEAewD3/j9DB3/o96gpTPD4eJ1v+DGOlxZRZncRQkGYqqnAGCscYd6RNeXfGeiuCphsPtqyIfQ==}
@@ -878,13 +878,13 @@ packages:
 
 snapshots:
 
-  '@agentic-sdlc-kit/contracts@2.7.0':
+  '@agentic-sdlc-kit/contracts@2.8.0':
     dependencies:
       zod: 4.6.7
 
-  '@agentic-sdlc-kit/core@2.7.0':
+  '@agentic-sdlc-kit/core@2.8.0':
     dependencies:
-      '@agentic-sdlc-kit/contracts': 2.7.0
+      '@agentic-sdlc-kit/contracts': 2.8.0
       yaml: 2.9.1
 
   '@cacheable/memory@2.2.0':

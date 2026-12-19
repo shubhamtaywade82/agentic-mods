@@ -1,7 +1,7 @@
 // mods/performance-budget/src/register.tsx
 import { atom, update } from "claude-code";
 
-// node_modules/.pnpm/@agentic-sdlc-kit+core@2.7.0/node_modules/@agentic-sdlc-kit/core/dist/evidence/checks.js
+// node_modules/.pnpm/@agentic-sdlc-kit+core@2.8.0/node_modules/@agentic-sdlc-kit/core/dist/evidence/checks.js
 var RANKED = ["PASS", "STALE", "UNKNOWN", "FAIL"];
 var RANK = {
   PASS: 0,
