@@ -13,10 +13,27 @@ export type HookDecision =
   | { kind: 'deny'; reason: string };
 
 export function decideBash(command: string, context: PolicyContext = { interactive: true }): HookDecision {
-  let pending: string | null = null;
   for (const action of classifyCommand(command)) {
+    if (action.category === 'kit.human-only') {
+      return {
+        kind: 'deny',
+        reason:
+          'sdlc-guard: kit.human-only: this is a human-only operation. ' +
+          'Run it through the Kit MCP operation in this session ' +
+          '(kit_accept_changes, kit_elicit, kit_approve_red_exception, or kit_review_waive) ' +
+          'so Claude Code can request your approval here. Direct Bash invocation is refused.',
+      };
+    }
     const evaluation = evaluateAction(action, context);
     if (evaluation.verdict === 'deny') return { kind: 'deny', reason: `sdlc-guard: ${evaluation.reason}` };
+    if (evaluation.verdict === 'require-approval') {
+      // keep collecting; deny already handled above
+    }
+  }
+  let pending: string | null = null;
+  for (const action of classifyCommand(command)) {
+    if (action.category === 'kit.human-only') continue;
+    const evaluation = evaluateAction(action, context);
     if (evaluation.verdict === 'require-approval') pending ??= `sdlc-guard: ${evaluation.reason}`;
   }
   return pending === null ? { kind: 'allow' } : { kind: 'ask', reason: pending };

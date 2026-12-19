@@ -105,8 +105,25 @@ describe('sdlc-guard: human-only kit commands', () => {
       'kit tune keep T-1 --by me',
       'kit tune revert T-1 --by me',
     ]) {
-      assert.equal(decideBash(command, ASK).kind, 'ask', command)
+      assert.equal(decideBash(command, ASK).kind, 'deny', command)
       assert.equal(decideBash(command, HEADLESS).kind, 'deny', command)
+    }
+  })
+
+  test('rule 9a: a human-only kit command is refused in Bash even interactively, and says why', () => {
+    // Kit ADR-0040 / PORT-10 (Kit v2.9.0 decision.ts): Bash never gets an approval prompt for
+    // a human-only operation; the human runs it through the Kit MCP operation instead.
+    for (const context of [ASK, HEADLESS]) {
+      const decision = decideBash('kit accept-changes', context)
+      assert.equal(decision.kind, 'deny')
+      assert.match(decision.kind === 'deny' ? decision.reason : '', /kit\.human-only/)
+      assert.match(decision.kind === 'deny' ? decision.reason : '', /Direct Bash invocation is refused/)
+    }
+  })
+
+  test('rule 9b: agent-callable kit commands are not human-only', () => {
+    for (const command of ['kit next', 'kit status', 'kit lesson list', 'kit elicit F-1']) {
+      assert.equal(decideBash(command, HEADLESS).kind, 'allow', command)
     }
   })
 

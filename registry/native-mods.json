@@ -362,7 +362,7 @@
     },
     {
       "name": "sdlc-guard",
-      "version": "0.10.0",
+      "version": "0.10.2",
       "description": "Runtime governance Mod: destructive-operation protection, approval gates, migration and deployment controls. Uses the M10 policy evaluator and action classification.",
       "types": "./contract.d.ts",
       "path": "plugins/sdlc-guard"
