@@ -7,3 +7,7 @@ registry/
 **/.claude-plugin/types/
 # Vendored Kit plugins are copied byte for byte from a Kit release; restyling them is drift.
 plugins/*/
+
+# Vendored mattpocock/skills folders, copied byte for byte from a pinned upstream
+# commit (see .claude/skills/UPSTREAM.md); restyling them is drift.
+.claude/skills/*/
