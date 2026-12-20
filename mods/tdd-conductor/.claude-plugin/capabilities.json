@@ -2,21 +2,16 @@
   "name": "tdd-conductor",
   "capabilities": {
     "filesystem": {
-      "read": [
-        "mods/tdd-conductor/**"
-      ],
+      "read": ["mods/tdd-conductor/**", ".agentic-mods/**", ".ai-kit/state/feature-runs/**"],
       "write": []
     },
     "process": {
-      "execute": false
+      "execute": true
     },
     "network": {
       "access": false
     },
-    "hooks": [
-      "tool.call",
-      "tool.check"
-    ]
+    "hooks": ["tool.call", "tool.check"]
   },
   "permissions": {
     "approval_required": []

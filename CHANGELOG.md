@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Changed
+
+- `tdd-conductor` 0.3.0 stops refusing docs, config, refactor and spike edits just because no TDD
+  cycle was started. It asks the kit for the write verdict (Kit ADR-0052): with no cycle in progress
+  a production write is advised with a toast, unless a kit feature or fix run is active or
+  `.agentic-mods/tdd.json` sets `strictness: lockdown`. Inside a cycle nothing changes. The verdict
+  is looked up on the kit's `core/tdd-gate` entry, so with Kit 2.9.0 (which lacks it) the previous
+  rule still applies; `/tdd-cycle status` reports the rule in force. Its capability manifest now
+  declares the process execution and reads it already performs.
+
 ### Added
 
 - README install guide for users: add the marketplace, install a mod or a whole preset, update and
