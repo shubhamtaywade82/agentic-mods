@@ -10,7 +10,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@agentic-sdlc-kit/contracts": "2.9.1",
-    "@agentic-sdlc-kit/core": "2.9.1"
+    "@agentic-sdlc-kit/contracts": "2.10.1",
+    "@agentic-sdlc-kit/core": "2.10.1"
   }
 }

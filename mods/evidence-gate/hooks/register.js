@@ -1,7 +1,7 @@
 // mods/evidence-gate/src/register.tsx
 import { atom, read, update } from "claude-code";
 
-// node_modules/.pnpm/@agentic-sdlc-kit+core@2.9.1/node_modules/@agentic-sdlc-kit/core/dist/evidence/checks.js
+// node_modules/.pnpm/@agentic-sdlc-kit+core@2.10.1/node_modules/@agentic-sdlc-kit/core/dist/evidence/checks.js
 var RANKED = ["PASS", "STALE", "UNKNOWN", "FAIL"];
 var RANK = {
   PASS: 0,
@@ -54,7 +54,7 @@ function overallEvidenceVerdict(statuses) {
   return worstEvidenceVerdict(statuses.map((status2) => status2.verdict));
 }
 
-// node_modules/.pnpm/@agentic-sdlc-kit+core@2.9.1/node_modules/@agentic-sdlc-kit/core/dist/evidence/strength.js
+// node_modules/.pnpm/@agentic-sdlc-kit+core@2.10.1/node_modules/@agentic-sdlc-kit/core/dist/evidence/strength.js
 var PROXY_NOTE = "a mutation score is a proxy for test strength, not proof of correctness";
 function unknown(reason) {
   return { verdict: "UNKNOWN", score: null, threshold: null, tool: null, reason };
@@ -138,10 +138,10 @@ function evaluateStrengthFreshness(input) {
   return { verdict: "PASS", reason: input.verdict.reason };
 }
 
-// node_modules/.pnpm/@agentic-sdlc-kit+contracts@2.9.1/node_modules/@agentic-sdlc-kit/contracts/dist/control-plane/autonomy-vocabulary.js
+// node_modules/.pnpm/@agentic-sdlc-kit+contracts@2.10.1/node_modules/@agentic-sdlc-kit/contracts/dist/control-plane/autonomy-vocabulary.js
 var NEVER_DOWNGRADABLE = ["POL-08", "POL-09", "POL-10"];
 
-// node_modules/.pnpm/@agentic-sdlc-kit+core@2.9.1/node_modules/@agentic-sdlc-kit/core/dist/autonomy/decide.js
+// node_modules/.pnpm/@agentic-sdlc-kit+core@2.10.1/node_modules/@agentic-sdlc-kit/core/dist/autonomy/decide.js
 var RISK_LADDER = {
   read: "R0",
   write: "R1",
