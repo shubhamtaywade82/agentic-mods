@@ -109,6 +109,32 @@ function isTestPath(path) {
   return TEST_PATH.test(path.replace(/\\/g, "/"));
 }
 
+// packages/core/src/kit-tdd.ts
+var candidate = void 0;
+var kitTddWriteVerdict = typeof candidate === "function" ? candidate : null;
+function parseTddStrictness(value) {
+  return value === "enforced" || value === "lockdown" ? value : "advisory";
+}
+function featureRunsDirFor(answer) {
+  if (answer === null) return ".ai-kit/state/feature-runs";
+  const root = answer.projectRoot.replace(/\/+$/, "");
+  const state = answer.stateRoot.replace(/\/+$/, "");
+  if (state === root) return "state/feature-runs";
+  if (state.startsWith(`${root}/`)) return `${state.slice(root.length + 1)}/state/feature-runs`;
+  return `${state}/state/feature-runs`;
+}
+function featureRunIsActive(text) {
+  try {
+    const parsed = JSON.parse(text);
+    if (typeof parsed.tasks !== "object" || parsed.tasks === null) return true;
+    return Object.values(parsed.tasks).some(
+      (task) => task?.phase !== "completed"
+    );
+  } catch {
+    return true;
+  }
+}
+
 // packages/core/src/tdd.ts
 var ENVIRONMENT = /Cannot find module|MODULE_NOT_FOUND|ModuleNotFoundError|ImportError|SyntaxError|error TS\d+|Could not resolve|command not found|ENOENT|ECONNREFUSED|compilation failed|cannot find symbol|undefined reference/i;
 var BEHAVIORAL = /AssertionError|AssertionFailed|expect\(|toBe\(|toEqual\(|Expected|Received|assert(ion)?\s|\bFAIL\b|\d+ failed|failures?:\s*[1-9]/i;
@@ -118,6 +144,41 @@ ${stderr}`;
   if (ENVIRONMENT.test(text)) return "environment";
   if (BEHAVIORAL.test(text)) return "behavioral";
   return "unknown";
+}
+
+// packages/core/src/kit-state-root.ts
+function kitStateRootArgv() {
+  return ["kit", "state-root", "--json"];
+}
+function isText(value) {
+  return typeof value === "string" && value.length > 0;
+}
+function isAbsolutePath2(value) {
+  return /^(\/|[A-Za-z]:[\\/])/.test(value);
+}
+function isSource(value) {
+  return value === "env" || value === "global-config" || value === "default";
+}
+function parseKitStateRoot(exitCode, stdout) {
+  if (exitCode !== 0) return { ok: false, error: `kit state-root exited ${exitCode}` };
+  let raw;
+  try {
+    raw = JSON.parse(stdout);
+  } catch {
+    return { ok: false, error: "kit state-root did not print JSON" };
+  }
+  if (typeof raw !== "object" || raw === null) {
+    return { ok: false, error: "kit state-root answer is not an object" };
+  }
+  const { projectRoot, stateRoot, projectId, source } = raw;
+  if (!isText(projectRoot) || !isText(stateRoot) || !isText(projectId)) {
+    return { ok: false, error: "kit state-root answer lacks projectRoot, stateRoot or projectId" };
+  }
+  if (!isAbsolutePath2(projectRoot) || !isAbsolutePath2(stateRoot)) {
+    return { ok: false, error: "kit state-root reported a relative path" };
+  }
+  if (!isSource(source)) return { ok: false, error: "kit state-root reported an unknown source" };
+  return { ok: true, value: { projectRoot, stateRoot, projectId, source } };
 }
 
 // mods/tdd-conductor/src/register.tsx
@@ -155,12 +216,65 @@ async function runTests($, testPath) {
     return `Could not run the test command: ${error instanceof Error ? error.message : "unknown error"}`;
   }
 }
+async function strictnessOf($) {
+  try {
+    const parsed = JSON.parse(await $.fs.read(stateRelativePath("tdd.json")));
+    return parseTddStrictness(parsed.strictness);
+  } catch {
+    return "advisory";
+  }
+}
+var GOVERNED_TTL_MS = 6e4;
+var MAX_RUN_FILES = 20;
+async function governedRunActive($) {
+  const now = await $.clock.now();
+  const cached = await $.store.get("governed");
+  if (cached !== void 0 && now - cached.at < GOVERNED_TTL_MS) return cached.active;
+  let answer = null;
+  try {
+    const res = await $.process.run(kitStateRootArgv(), { timeoutMs: 5e3 });
+    const parsed = parseKitStateRoot(res.exitCode, res.stdout ?? "");
+    if (parsed.ok) answer = parsed.value;
+  } catch {
+  }
+  const dir = featureRunsDirFor(answer);
+  let active = false;
+  try {
+    const files = (await $.fs.list(dir)).filter(
+      (e) => e.kind === "file" && e.name.endsWith(".json")
+    );
+    for (const file of files.slice(0, MAX_RUN_FILES)) {
+      if (featureRunIsActive(await $.fs.read(`${dir}/${file.name}`).catch(() => "?"))) {
+        active = true;
+        break;
+      }
+    }
+  } catch {
+    active = false;
+  }
+  await $.store.set("governed", { at: now, active });
+  return active;
+}
+var WRITE_RULE = kitTddWriteVerdict !== null ? "Write rule: with no cycle in progress, production writes are advised, not refused (Kit ADR-0052), unless a Kit run is active or strictness is lockdown." : "Write rule: production writes need a verified RED or REFACTOR (this Kit has no write verdict yet).";
+var DENIAL = (path, phase) => `tdd-conductor: ${path} is production code, and the cycle is ${phase}. Write a failing test first (/tdd-cycle red <test>), or record an exception with /tdd-cycle exception <reason>.`;
 async function guardProduction($, path) {
   if (isTestPath(path)) return null;
   const phase = await phaseOf($);
-  if (productionWriteAllowed(phase)) return null;
+  if (kitTddWriteVerdict !== null) {
+    const verdict = kitTddWriteVerdict(phase, {
+      strictness: await strictnessOf($),
+      governedRunActive: await governedRunActive($)
+    });
+    if (verdict.verdict === "allow") return null;
+    if (verdict.verdict === "advise") {
+      $.ui.toast(`tdd-conductor: ${verdict.reason}`);
+      return null;
+    }
+  } else if (productionWriteAllowed(phase)) {
+    return null;
+  }
   if (await $.store.get("exception") === true) return null;
-  return `tdd-conductor: ${path} is production code, and the cycle is ${phase}. Write a failing test first (/tdd-cycle red <test>), or record an exception with /tdd-cycle exception <reason>.`;
+  return DENIAL(path, phase);
 }
 function register(on) {
   on("session.start", async ($, e, next) => {
@@ -175,7 +289,10 @@ function register(on) {
     const phase = await phaseOf($);
     if (subcommand === "status") {
       return {
-        text: `TDD phase: ${phase}${await $.store.get("exception") === true ? " (exception recorded)" : ""}`
+        text: [
+          `TDD phase: ${phase}${await $.store.get("exception") === true ? " (exception recorded)" : ""}`,
+          WRITE_RULE
+        ].join("\n")
       };
     }
     if (subcommand === "exception") {

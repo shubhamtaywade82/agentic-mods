@@ -68,9 +68,14 @@ These are real Claude Code function-hook mods built against the same engine decl
 
 What is not yet shared:
 
-- The kit's workflow, TDD and planning engines (`packages/core` in the kit) are not used by this
-  repository. `workflow-conductor` and `tdd-conductor` reimplement the same ideas in the pure core
-  here. Migrating them to the kit's contracts is the next integration step.
+- The kit's workflow and planning engines (`packages/core` in the kit) are not used by this
+  repository; `workflow-conductor` still reimplements workflow ideas here. Migrating it to the kit's
+  contracts is the next integration step (Gate 2, #49).
+- The TDD write gate is the kit's: `tdd-conductor` stores the phase and asks the kit for the
+  transition (Kit ADR-0051) and, with a kit that ships it, for the write verdict (Kit ADR-0052): with
+  no cycle in progress a production write is advised, not refused, unless a kit feature or fix run
+  is active or `.agentic-mods/tdd.json` sets `strictness: lockdown`. With an older kit the previous
+  rule (RED or REFACTOR first) applies. `/tdd-cycle status` says which rule is in force.
 - The kit's `mod-sdk` helper names differ from the planning notes (there is no `defineMod`); any
   bridge must use the names the package actually exports.
 

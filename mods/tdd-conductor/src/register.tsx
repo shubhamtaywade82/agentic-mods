@@ -3,8 +3,15 @@ import type { EngineInterface, On } from 'claude-code'
 
 import {
   classifyFailure,
+  featureRunIsActive,
+  featureRunsDirFor,
   kitIsTestPath,
   kitProductionWriteAllowed,
+  kitStateRootArgv,
+  kitTddWriteVerdict,
+  parseKitStateRoot,
+  parseTddStrictness,
+  type KitTddStrictness,
   nextTddGatePhase,
   stateRelativePath,
   type TddGatePhase,
@@ -72,12 +79,88 @@ async function runTests(
   }
 }
 
+async function strictnessOf($: EngineInterface): Promise<KitTddStrictness> {
+  try {
+    const parsed = JSON.parse(await $.fs.read(stateRelativePath('tdd.json'))) as {
+      strictness?: unknown
+    }
+    return parseTddStrictness(parsed.strictness)
+  } catch {
+    return 'advisory'
+  }
+}
+
+const GOVERNED_TTL_MS = 60_000
+const MAX_RUN_FILES = 20
+
+/**
+ * Whether a Kit feature or fix run has an unfinished task, cached for a minute. The Kit says
+ * where its state lives (`kit state-root`); without a kit the repository-local default is read.
+ * No run directory means no governed run.
+ */
+async function governedRunActive($: EngineInterface): Promise<boolean> {
+  const now = await $.clock.now()
+  const cached = (await $.store.get('governed')) as { at: number; active: boolean } | undefined
+  if (cached !== undefined && now - cached.at < GOVERNED_TTL_MS) return cached.active
+  let answer = null
+  try {
+    const res = await $.process.run(kitStateRootArgv(), { timeoutMs: 5000 })
+    const parsed = parseKitStateRoot(res.exitCode, res.stdout ?? '')
+    if (parsed.ok) answer = parsed.value
+  } catch {
+    // no kit on PATH: read the repository-local default below
+  }
+  const dir = featureRunsDirFor(answer)
+  let active = false
+  try {
+    const files = (await $.fs.list(dir)).filter(
+      (e) => e.kind === 'file' && e.name.endsWith('.json'),
+    )
+    for (const file of files.slice(0, MAX_RUN_FILES)) {
+      if (featureRunIsActive(await $.fs.read(`${dir}/${file.name}`).catch(() => '?'))) {
+        active = true
+        break
+      }
+    }
+  } catch {
+    active = false
+  }
+  await $.store.set('governed', { at: now, active })
+  return active
+}
+
+/** Which write rule this build enforces outside a cycle; `/tdd-cycle status` reports it. */
+const WRITE_RULE =
+  kitTddWriteVerdict !== null
+    ? 'Write rule: with no cycle in progress, production writes are advised, not refused (Kit ADR-0052), unless a Kit run is active or strictness is lockdown.'
+    : 'Write rule: production writes need a verified RED or REFACTOR (this Kit has no write verdict yet).'
+
+const DENIAL = (path: string, phase: string): string =>
+  `tdd-conductor: ${path} is production code, and the cycle is ${phase}. Write a failing test first (/tdd-cycle red <test>), or record an exception with /tdd-cycle exception <reason>.`
+
+/**
+ * Kit ADR-0052: with a Kit that ships tddWriteVerdict, a write with no cycle in progress is advised
+ * (a toast, the write proceeds) unless a governed run is active or strictness is lockdown. With an
+ * older Kit the previous rule applies: production writes only after RED or during REFACTOR.
+ */
 async function guardProduction($: EngineInterface, path: string): Promise<string | null> {
   if (kitIsTestPath(path)) return null
   const phase = await phaseOf($)
-  if (kitProductionWriteAllowed(phase)) return null
+  if (kitTddWriteVerdict !== null) {
+    const verdict = kitTddWriteVerdict(phase, {
+      strictness: await strictnessOf($),
+      governedRunActive: await governedRunActive($),
+    })
+    if (verdict.verdict === 'allow') return null
+    if (verdict.verdict === 'advise') {
+      $.ui.toast(`tdd-conductor: ${verdict.reason}`)
+      return null
+    }
+  } else if (kitProductionWriteAllowed(phase)) {
+    return null
+  }
   if ((await $.store.get('exception')) === true) return null
-  return `tdd-conductor: ${path} is production code, and the cycle is ${phase}. Write a failing test first (/tdd-cycle red <test>), or record an exception with /tdd-cycle exception <reason>.`
+  return DENIAL(path, phase)
 }
 
 export function register(on: On): void {
@@ -99,7 +182,10 @@ export function register(on: On): void {
 
     if (subcommand === 'status') {
       return {
-        text: `TDD phase: ${phase}${(await $.store.get('exception')) === true ? ' (exception recorded)' : ''}`,
+        text: [
+          `TDD phase: ${phase}${(await $.store.get('exception')) === true ? ' (exception recorded)' : ''}`,
+          WRITE_RULE,
+        ].join('\n'),
       }
     }
 
