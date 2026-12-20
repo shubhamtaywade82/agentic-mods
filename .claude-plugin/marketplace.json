@@ -305,7 +305,7 @@
       "name": "sdlc-guard",
       "source": "./plugins/sdlc-guard",
       "description": "Runtime governance Mod: destructive-operation protection, approval gates, migration and deployment controls. Uses the M10 policy evaluator and action classification.",
-      "version": "0.10.0"
+      "version": "0.10.2"
     },
     {
       "name": "secret-guard",

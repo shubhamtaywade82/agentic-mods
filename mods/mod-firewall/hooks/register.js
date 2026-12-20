@@ -382,10 +382,22 @@ function evaluateAction(action2, context) {
 
 // plugins/sdlc-guard/policies/decision.ts
 function decideBash(command, context = { interactive: true }) {
-  let pending = null;
   for (const action2 of classifyCommand(command)) {
+    if (action2.category === "kit.human-only") {
+      return {
+        kind: "deny",
+        reason: "sdlc-guard: kit.human-only: this is a human-only operation. Run it through the Kit MCP operation in this session (kit_accept_changes, kit_elicit, kit_approve_red_exception, or kit_review_waive) so Claude Code can request your approval here. Direct Bash invocation is refused."
+      };
+    }
     const evaluation = evaluateAction(action2, context);
     if (evaluation.verdict === "deny") return { kind: "deny", reason: `sdlc-guard: ${evaluation.reason}` };
+    if (evaluation.verdict === "require-approval") {
+    }
+  }
+  let pending = null;
+  for (const action2 of classifyCommand(command)) {
+    if (action2.category === "kit.human-only") continue;
+    const evaluation = evaluateAction(action2, context);
     if (evaluation.verdict === "require-approval") pending ??= `sdlc-guard: ${evaluation.reason}`;
   }
   return pending === null ? { kind: "allow" } : { kind: "ask", reason: pending };
