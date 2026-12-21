@@ -29,6 +29,51 @@ function isCheckName(value) {
   return typeof value === "string" && CHECKS.includes(value);
 }
 
+// plugins/sdlc-guard/policies/heredoc.ts
+var DATA_CONSUMERS = /* @__PURE__ */ new Set(["cat", "gh"]);
+function operatorLine(input, at) {
+  const start = input.lastIndexOf("\n", at - 1) + 1;
+  const end = input.indexOf("\n", at);
+  return input.slice(start, end === -1 ? input.length : end);
+}
+function feedsDataConsumer(line) {
+  if (/[|>`]|\$\(/.test(line)) return false;
+  return DATA_CONSUMERS.has(line.trim().split(/\s+/)[0] ?? "");
+}
+function openHeredoc(input, at, readQuoted2) {
+  let i = at + 2;
+  const stripTabs = input[i] === "-";
+  if (stripTabs) i += 1;
+  while (input[i] === " " || input[i] === "	") i += 1;
+  if (input[i] === "\\") i += 1;
+  let delimiter;
+  let next;
+  if (input[i] === '"' || input[i] === "'") {
+    [delimiter, next] = readQuoted2(input, i + 1, input[i]);
+  } else {
+    let j = i;
+    while (j < input.length && !/[\s;&|()<>`]/.test(input[j])) j += 1;
+    delimiter = input.slice(i, j);
+    next = j;
+  }
+  if (delimiter === "") return null;
+  return { spec: { delimiter, stripTabs, data: feedsDataConsumer(operatorLine(input, at)) }, next };
+}
+function endHeredocLine(input, start, pending) {
+  const specs = pending.splice(0);
+  if (specs.length === 0 || !specs.every((spec) => spec.data)) return start;
+  let i = start;
+  for (const spec of specs) {
+    while (i < input.length) {
+      const end = input.indexOf("\n", i);
+      const line = input.slice(i, end === -1 ? input.length : end);
+      i = end === -1 ? input.length : end + 1;
+      if ((spec.stripTabs ? line.replace(/^\t+/, "") : line) === spec.delimiter) break;
+    }
+  }
+  return i;
+}
+
 // plugins/sdlc-guard/policies/command-parser.ts
 function isBlank(c) {
   return c === " " || c === "	";
@@ -64,6 +109,7 @@ function tokenize(input) {
   const tokens = [];
   let word = "";
   let inWord = false;
+  const pending = [];
   const flush = () => {
     if (inWord) tokens.push({ kind: "word", value: word });
     word = "";
@@ -85,11 +131,21 @@ function tokenize(input) {
       i += 2;
       continue;
     }
+    if (c === "<" && input[i + 1] === "<" && input[i + 2] !== "<") {
+      const opened = openHeredoc(input, i, readQuoted);
+      if (opened !== null) {
+        flush();
+        pending.push(opened.spec);
+        i = opened.next;
+        continue;
+      }
+    }
     const sep = separatorAt(input, i);
     if (sep) {
       flush();
       tokens.push({ kind: "sep", value: sep.value });
       i += sep.width;
+      if (c === "\n") i = endHeredocLine(input, i, pending);
       continue;
     }
     if (isBlank(c) || c === "\r") {

@@ -1,7 +1,7 @@
 {
   "source": "https://github.com/shubhamtaywade82/agentic-sdlc-kit",
-  "release": "v2.9.0",
-  "commit": "4b605fbe6b272ad7fd15aee0e93aaa94c60e34f9",
+  "release": "v2.11.0",
+  "commit": "8b7f9ccefd64f01df923fcb44550fc3e0ed8a3f1",
   "plugins": [
     "sdlc-guard",
     "secret-guard",
@@ -17,7 +17,7 @@
     "tsconfig.test.json",
     ".claude-plugin/types"
   ],
-  "generatedAt": "2026-12-19T13:16:15Z",
+  "generatedAt": "2026-12-21T05:42:46Z",
   "sourcePluginPaths": {
     "sdlc-guard": "plugins/sdlc-guard",
     "secret-guard": "plugins/secret-guard",
@@ -28,18 +28,19 @@
     "sdlc-guard": {
       "sourcePath": "plugins/sdlc-guard",
       "files": {
-        ".claude-plugin/capabilities.json": "sha256:61a7a9f45d2c744182f18ae854d4e926a6a6799256459b707b2230377132212b",
-        ".claude-plugin/plugin.json": "sha256:78b82a9f434a125bb58cf3d097d9533d738c4b9cfea438dc216c2ff432d4178b",
+        ".claude-plugin/capabilities.json": "sha256:e9a22aa83f2d559b00a0e39643d9956e4ab8e004f54a1f9aa545f21196e3f6aa",
+        ".claude-plugin/plugin.json": "sha256:2ec0828e6d4afc43419640f8c54c860e86157a374ffb33d78ad84d766d31f27e",
         "README.md": "sha256:ddea52a54f573dc1bfbcf888d5c16be966e4219c3cf388b0e8168e75dcf910f8",
         "contract.d.ts": "sha256:f471dcb483928b7f01ab43934ee395196441c443a2f488125394a34a69915519",
         "hooks/hooks.json": "sha256:9a100fb85c00d7bebd8c6beb02d88a8b9cb3fcc208228e713c41dbdf0a1454d9",
-        "hooks/register.ts": "sha256:3f05ba8da3cabb47bffa49dd0ae8892ae1f64ec356ca9835dc6aa4839f694f26",
+        "hooks/register.ts": "sha256:dac80f5b0c72def83d240da07315af6bdbd9674fbaa9215851ced1e30ceaf2e6",
         "opencode/guard.ts": "sha256:3df8c4d572f22bd3d6ad274aa6ea30f6fab68414249adfe8243ea7de61f523ea",
         "policies/bash-control-plane.ts": "sha256:c1f8f83e48aabc35f86b3a7123ce5d33067656e7fc3001f75498993b7d0b94e6",
         "policies/classify.ts": "sha256:e4989b0552bcae1e36ec5f013aa897112f749b77abdcd2def6f010458e0e8634",
-        "policies/command-parser.ts": "sha256:f91394c0fd626e732568539ce3cd26f9f90ca359c8406f55c4f022d956496677",
+        "policies/command-parser.ts": "sha256:4ee7afd0322c60d6fcb00cf7001ea0b2a0f8f20c522d3123f06c97ea26512ab7",
         "policies/decision.ts": "sha256:61772099995114dccee18f96bdd201fe2fedf4a97c2f0a05ef6d0466f5cc492e",
         "policies/evaluator.ts": "sha256:44e8ecc7276e6c10ff5f5f2a86b67fbc525f6c6d86fd8f8d253f1258667c5862",
+        "policies/heredoc.ts": "sha256:baa55e220c9271294cce4b778dc23a5e19e40dc1e3295d2dd586821a8008fa3e",
         "policies/types.ts": "sha256:f8b8941fcddd4cea9730366eb0590b9ed64bd60623d70dd77331c71f20b13bfd",
         "policies/write-guard.ts": "sha256:1ccb79d56dbadf6884726c312ffa05679040f1aac45be29a09b44b1eed65e57d"
       }
@@ -47,13 +48,13 @@
     "secret-guard": {
       "sourcePath": "plugins/secret-guard",
       "files": {
-        ".claude-plugin/capabilities.json": "sha256:10da695f00ca09b9a3d39a02dc3508deca4a80acf64d19d6e85d488dd5eeb7e7",
-        ".claude-plugin/plugin.json": "sha256:1749de07d8cbd5767a2412dfdfadb1b60b84c009cf6a3110c371187236db46c2",
+        ".claude-plugin/capabilities.json": "sha256:b5c6bbba2f52371ee8630ff4252803ba869a25c58db7c38f9e23144fb484ad8a",
+        ".claude-plugin/plugin.json": "sha256:3ec76b71c7cc83a18d71b86ef1c8728db1f1ee6f7d59baee9c0cf310b2836f91",
         "README.md": "sha256:4b7e696d483441360321d888d07b655665b57b4920402fc290e71d0f5922dd51",
         "contract.d.ts": "sha256:27b40c8b6faed03684bad60db7bf66375a622f865b641597d3e7afc319557c58",
         "hooks/hooks.json": "sha256:9ac5701a35a8594340a7fa6a80474497cd8ae2c5825f3cf2c9828bd342d2df45",
         "hooks/register.ts": "sha256:d6453bf456174d11bcf4a99a118cef926dd9246dd52521699b7a3bb179586744",
-        "policies/command-parser.ts": "sha256:3016598113a8af2a3361ddd2f8d90f1b6fa20601d9788a974eb6adeb3da547bb",
+        "policies/command-parser.ts": "sha256:b24291711275bbeb529f84a2d1b637303815231bd63fb2a238f575e4a65d6074",
         "policies/detect.ts": "sha256:7fe6ec8a0aa5d78be1f0509be2f4dd5840acfa63e5ca5ef047d7307b7bd55961",
         "policies/detect/detector.ts": "sha256:14390e3a6bf64e0d01f1e547a27d9cbad8cfa2f59de5a6f7b3d2bb84cf949981",
         "policies/detect/patterns.ts": "sha256:6ad37ccdece4b67a9329e1b1467db81d29b1c329aae2c76997babf6dee7e73f6",
@@ -62,7 +63,8 @@
         "policies/detect/rules.ts": "sha256:91161f741446ac407c07b7d894ac206cbfa9454db2899b0cd1d2606518423a98",
         "policies/detect/scanner.ts": "sha256:b46a35c8bfa3aff43fd132ad565e4f1bb3bb70f98c08ec97b9da420af15dbd69",
         "policies/detect/types.ts": "sha256:e01b448d11bac4b7b49c2f56cc14231dd5d64a7e72cbba3a5772cf86de88fa4a",
-        "policies/git-command.ts": "sha256:21a2cae261140aeb62363f0e2da580461f0bd96e20a05c70e5e1f73e6adcf455"
+        "policies/git-command.ts": "sha256:21a2cae261140aeb62363f0e2da580461f0bd96e20a05c70e5e1f73e6adcf455",
+        "policies/heredoc.ts": "sha256:48c2688ea825e3dc7bd91ac805ada90d6dbaeddc5b71565ccf973a061d975554"
       }
     },
     "model-router": {

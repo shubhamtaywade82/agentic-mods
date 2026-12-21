@@ -10,6 +10,8 @@
 // It does not expand variables, globs or $(...) results. Whatever it cannot
 // see is covered by the host's approval flow, not by this classifier.
 
+import { endHeredocLine, openHeredoc, type HeredocSpec } from './heredoc';
+
 export interface SimpleCommand {
   argv: string[];
   /** True when this command reads from a pipe (`x | this`). */
@@ -56,6 +58,7 @@ export function tokenize(input: string): Token[] {
   const tokens: Token[] = [];
   let word = '';
   let inWord = false;
+  const pending: HeredocSpec[] = [];
   const flush = (): void => {
     if (inWord) tokens.push({ kind: 'word', value: word });
     word = '';
@@ -77,11 +80,21 @@ export function tokenize(input: string): Token[] {
       i += 2;
       continue;
     }
+    if (c === '<' && input[i + 1] === '<' && input[i + 2] !== '<') {
+      const opened = openHeredoc(input, i, readQuoted);
+      if (opened !== null) {
+        flush();
+        pending.push(opened.spec);
+        i = opened.next;
+        continue;
+      }
+    }
     const sep = separatorAt(input, i);
     if (sep) {
       flush();
       tokens.push({ kind: 'sep', value: sep.value });
       i += sep.width;
+      if (c === '\n') i = endHeredocLine(input, i, pending);
       continue;
     }
     if (isBlank(c) || c === '\r') {
