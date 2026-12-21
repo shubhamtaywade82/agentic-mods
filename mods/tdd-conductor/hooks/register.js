@@ -56,7 +56,7 @@ function truncate(text, max) {
   return `${text.slice(0, Math.max(0, max - 1))}…`;
 }
 
-// node_modules/.pnpm/@agentic-sdlc-kit+contracts@2.9.1/node_modules/@agentic-sdlc-kit/contracts/dist/control-plane/tdd-gate-vocabulary.js
+// node_modules/.pnpm/@agentic-sdlc-kit+contracts@2.11.0/node_modules/@agentic-sdlc-kit/contracts/dist/control-plane/tdd-gate-vocabulary.js
 var TDD_GATE_PHASES = ["idle", "red", "green", "refactor", "complete"];
 var TDD_GATE_EVENTS = [
   "red-verified",
@@ -68,7 +68,7 @@ var TDD_GATE_EVENTS = [
   "exception"
 ];
 
-// node_modules/.pnpm/@agentic-sdlc-kit+core@2.9.1/node_modules/@agentic-sdlc-kit/core/dist/tdd/host-gate.js
+// node_modules/.pnpm/@agentic-sdlc-kit+core@2.11.0/node_modules/@agentic-sdlc-kit/core/dist/tdd/host-gate.js
 var PHASES = new Set(TDD_GATE_PHASES);
 var EVENTS = new Set(TDD_GATE_EVENTS);
 var allow = (phase) => ({ ok: true, phase });
@@ -104,13 +104,34 @@ function nextTddGatePhase(current, event) {
 function productionWriteAllowed(phase) {
   return phase === "red" || phase === "refactor";
 }
-var TEST_PATH = /(\.test\.|\.spec\.|(^|\/)__tests__\/|(^|\/)tests?\/|_test\.(go|py)$|(^|\/)test_[^/]*\.py$)/;
+var STRICTNESS = /* @__PURE__ */ new Set(["advisory", "enforced", "lockdown"]);
+var NO_CYCLE = /* @__PURE__ */ new Set(["idle", "complete"]);
+var ADVISE_REASON = "no TDD cycle is active, so this write proceeds. If it changes behaviour, a failing test first (/tdd-cycle red <test>) gives the change evidence.";
+function tddWriteVerdict(phase, context) {
+  if (!PHASES.has(phase))
+    return { verdict: "deny", reason: `unknown TDD gate phase: ${String(phase)}` };
+  if (!STRICTNESS.has(context.strictness))
+    return { verdict: "deny", reason: `unknown strictness: ${String(context.strictness)}` };
+  if (productionWriteAllowed(phase))
+    return { verdict: "allow", reason: `the cycle is ${phase}` };
+  if (!NO_CYCLE.has(phase))
+    return {
+      verdict: "deny",
+      reason: `the cycle is ${phase}: refactor or complete it before more production code`
+    };
+  if (context.governedRunActive)
+    return { verdict: "deny", reason: "a Kit-governed run is active: write a failing test first" };
+  if (context.strictness === "lockdown")
+    return { verdict: "deny", reason: "lockdown strictness: write a failing test first" };
+  return { verdict: "advise", reason: ADVISE_REASON };
+}
+var TEST_PATH = /(\.test\.|\.spec\.|(^|\/)__tests__\/|(^|\/)tests?\/|(^|\/)spec\/|_test\.(go|py)$|_spec\.rb$|(^|\/)test_[^/]*\.py$)/;
 function isTestPath(path) {
   return TEST_PATH.test(path.replace(/\\/g, "/"));
 }
 
 // packages/core/src/kit-tdd.ts
-var candidate = void 0;
+var candidate = tddWriteVerdict;
 var kitTddWriteVerdict = typeof candidate === "function" ? candidate : null;
 function parseTddStrictness(value) {
   return value === "enforced" || value === "lockdown" ? value : "advisory";

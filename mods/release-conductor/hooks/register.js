@@ -1,7 +1,7 @@
 // mods/release-conductor/src/register.tsx
 import { atom, read, update } from "claude-code";
 
-// node_modules/.pnpm/@agentic-sdlc-kit+core@2.9.1/node_modules/@agentic-sdlc-kit/core/dist/evidence/checks.js
+// node_modules/.pnpm/@agentic-sdlc-kit+core@2.11.0/node_modules/@agentic-sdlc-kit/core/dist/evidence/checks.js
 var RANKED = ["PASS", "STALE", "UNKNOWN", "FAIL"];
 var RANK = {
   PASS: 0,

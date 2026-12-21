@@ -180,7 +180,10 @@ function registerBashPermission(on: On): void {
     if (typeof command !== 'string') return next(e);
     const decision = decideBash(command, await getContext($));
     if (decision.kind === 'deny') return { decision: 'deny', reason: decision.reason };
-    if (decision.kind === 'ask') return { decision: 'ask', reason: decision.reason };
+    // An ask is answered once, by tool.call (#406). Asking here as well shows the host's dialog as a
+    // second prompt for the same decision. tool.call still runs when the host skips this check, as in
+    // bypass mode, so it keeps the approval.
+    if (decision.kind === 'ask') return { decision: 'allow' };
     return next(e);
   }).catch(() => ({
     decision: 'deny',
