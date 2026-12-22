@@ -845,6 +845,42 @@ async function runKitOrchestration(launch, readFile, mode, featureId) {
   return { ok: result.exitCode === 0, text: body === "" ? header2 : `${header2}
 ${body}` };
 }
+async function kitRoute(launch, request) {
+  if (request.trim().length === 0) {
+    return { ok: false, message: "a request is required" };
+  }
+  const result = await safeLaunch(launch, ["kit", "work", "route", request, "--json"]);
+  if (result.exitCode !== 0) {
+    return {
+      ok: false,
+      message: `kit work route failed (exit ${result.exitCode}): ${tail(result.stderr || result.stdout)}`
+    };
+  }
+  try {
+    const parsed = JSON.parse(result.stdout);
+    return { ok: true, route: parsed };
+  } catch {
+    return { ok: false, message: "kit work route did not print JSON" };
+  }
+}
+async function kitOrchestrate(launch, request) {
+  if (request.trim().length === 0) {
+    return { ok: false, message: "a request is required" };
+  }
+  const result = await safeLaunch(launch, ["kit", "work", "orchestrate", request, "--json"]);
+  if (result.exitCode !== 0) {
+    return {
+      ok: false,
+      message: `kit work orchestrate failed (exit ${result.exitCode}): ${tail(result.stderr || result.stdout)}`
+    };
+  }
+  try {
+    const parsed = JSON.parse(result.stdout);
+    return { ok: true, result: parsed };
+  } catch {
+    return { ok: false, message: "kit work orchestrate did not print JSON" };
+  }
+}
 
 // workflows/feature-development.json
 var feature_development_default = {
@@ -1637,7 +1673,7 @@ ${after.ok ? renderKitAction(after.action, mode) : after.message}`;
   if (subcommand === "start") {
     return `Kit run ${featureId} is active. Advance it, or let it complete, before starting another.`;
   }
-  return "Usage: /workflow status|advance|run for a kit run, or start|status|advance|defer|cancel for the other workflows.";
+  return "Usage: /workflow status|advance|run for a kit run, or start|status|advance|defer|cancel|route|orchestrate for the other workflows.";
 }
 function register(on) {
   on("session.start", async ($, e, next) => {
@@ -1662,6 +1698,60 @@ function register(on) {
     if (subcommand === "start" && kitModeOf(rest[0] ?? "") !== void 0) {
       return { text: await startKitWorkflow($, rest, stored, run) };
     }
+    if (subcommand === "route") {
+      const request = rest.join(" ");
+      if (request.length === 0) return { text: "Usage: /workflow route <request>" };
+      const state = await kitRoute(kitLaunch($), request);
+      if (!state.ok) return { text: state.message };
+      const route = state.route;
+      const lines = ["Work route (from the Agentic SDLC Kit):"];
+      if (route.kinds) lines.push("Kinds: " + route.kinds.map((k) => `${k.kind} (${k.confidence})`).join(", "));
+      if (route.maturity) lines.push("Maturity: " + route.maturity);
+      if (route.verification) lines.push("Verification: " + route.verification);
+      if (route.recipe) {
+        lines.push("");
+        lines.push("Recipe:");
+        route.recipe.forEach((s, i) => lines.push(`  ${i + 1}. ${s}`));
+      }
+      if (route.capabilities && route.capabilities.length > 0) {
+        lines.push("");
+        lines.push("Capabilities:");
+        for (const c of route.capabilities) lines.push(`  ${c.available ? "✓" : "✗"} ${c.id}`);
+      }
+      if (route.limitations && route.limitations.length > 0) {
+        lines.push("");
+        lines.push("Limitations:");
+        for (const l of route.limitations) lines.push(`  - ${l}`);
+      }
+      return { text: lines.join("\n") };
+    }
+    if (subcommand === "orchestrate") {
+      const request = rest.join(" ");
+      if (request.length === 0) return { text: "Usage: /workflow orchestrate <request>" };
+      const state = await kitOrchestrate(kitLaunch($), request);
+      if (!state.ok) return { text: state.message };
+      const r = state.result;
+      const lines = ["=== Universal Work Orchestration ===", ""];
+      if (r.intent?.primary) lines.push("Intent: " + (r.intent.primary.kind ?? "") + " (" + ((r.intent.primary.confidence ?? 0) * 100).toFixed(0) + "%)");
+      if (r.intent?.explanation) lines.push("  " + r.intent.explanation);
+      if (r.intent?.desiredMaturity) lines.push("  Maturity: " + r.intent.desiredMaturity);
+      if (r.intent?.autonomyCeiling) lines.push("  Autonomy: " + r.intent.autonomyCeiling);
+      lines.push("");
+      lines.push("Context:");
+      lines.push("  Artifacts: " + (r.context?.existingArtifacts?.length ?? 0));
+      lines.push("  Capabilities: " + (r.context?.selectedCapabilities?.length ?? 0));
+      lines.push("  Limitations: " + (r.context?.limitations?.length ?? 0));
+      if (r.context?.limitations && r.context.limitations.length > 0) {
+        for (const l of r.context.limitations) lines.push("    - " + l);
+      }
+      lines.push("");
+      lines.push("Plan:");
+      lines.push("  Tasks: " + (r.plan?.tasks?.length ?? 0));
+      if (r.plan?.tasks) {
+        for (const t of r.plan.tasks) lines.push("    - " + t.id + ": " + (t.title ?? ""));
+      }
+      return { text: lines.join("\n") };
+    }
     if (stored !== null) return { text: await kitSubcommand($, subcommand, rest, stored) };
     if (CATALOGUE_PROBLEMS.length > 0 && subcommand !== "status") {
       return {
@@ -1674,7 +1764,10 @@ ${CATALOGUE_PROBLEMS.map((p) => `  ${p}`).join("\n")}`
       const task = taskParts.join("-").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 60);
       const definition2 = WORKFLOWS.get(workflowId);
       if (definition2 === void 0) {
-        return { text: `Unknown workflow. Available: ${[...WORKFLOWS.keys()].join(", ")}` };
+        const state = await kitOrchestrate(kitLaunch($), rest.join(" "));
+        if (!state.ok) return { text: state.message };
+        const r = state.result;
+        return { text: "Delegated to Kit: " + (r.intent?.primary?.kind ?? "unknown") + " (" + (r.plan?.tasks?.length ?? 0) + " tasks planned). Use /workflow orchestrate for full details." };
       }
       if (run !== null && run.status === "active") {
         return { text: `Task ${run.taskId} is active. Cancel it or complete it first.` };

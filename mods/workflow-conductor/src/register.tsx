@@ -27,6 +27,8 @@ import {
   kitAvailable,
   kitModeOf,
   kitNext,
+  kitRoute,
+  kitOrchestrate,
   runKitOrchestration,
   runKitPhase,
   startKitRun,
@@ -488,7 +490,7 @@ async function kitSubcommand(
   if (subcommand === 'start') {
     return `Kit run ${featureId} is active. Advance it, or let it complete, before starting another.`
   }
-  return 'Usage: /workflow status|advance|run for a kit run, or start|status|advance|defer|cancel for the other workflows.'
+  return 'Usage: /workflow status|advance|run for a kit run, or start|status|advance|defer|cancel|route|orchestrate for the other workflows.'
 }
 
 export function register(on: On): void {
@@ -520,6 +522,56 @@ export function register(on: On): void {
     if (subcommand === 'start' && kitModeOf(rest[0] ?? '') !== undefined) {
       return { text: await startKitWorkflow($, rest, stored, run) }
     }
+    if (subcommand === 'route') {
+      const request = rest.join(' ')
+      if (request.length === 0) return { text: 'Usage: /workflow route <request>' }
+      const state = await kitRoute(kitLaunch($), request)
+      if (!state.ok) return { text: state.message }
+      const route = state.route as { kinds?: { kind: string; confidence: number }[]; maturity?: string; verification?: string; recipe?: string[]; capabilities?: { id: string; available: boolean }[]; limitations?: string[] }
+      const lines = ['Work route (from the Agentic SDLC Kit):']
+      if (route.kinds) lines.push('Kinds: ' + route.kinds.map((k) => `${k.kind} (${k.confidence})`).join(', '))
+      if (route.maturity) lines.push('Maturity: ' + route.maturity)
+      if (route.verification) lines.push('Verification: ' + route.verification)
+      if (route.recipe) { lines.push(''); lines.push('Recipe:'); route.recipe.forEach((s, i) => lines.push(`  ${i + 1}. ${s}`)) }
+      if (route.capabilities && route.capabilities.length > 0) {
+        lines.push('')
+        lines.push('Capabilities:')
+        for (const c of route.capabilities) lines.push(`  ${c.available ? '✓' : '✗'} ${c.id}`)
+      }
+      if (route.limitations && route.limitations.length > 0) {
+        lines.push('')
+        lines.push('Limitations:')
+        for (const l of route.limitations) lines.push(`  - ${l}`)
+      }
+      return { text: lines.join('\n') }
+    }
+    if (subcommand === 'orchestrate') {
+      const request = rest.join(' ')
+      if (request.length === 0) return { text: 'Usage: /workflow orchestrate <request>' }
+      const state = await kitOrchestrate(kitLaunch($), request)
+      if (!state.ok) return { text: state.message }
+      const r = state.result as { intent?: { primary?: { kind?: string; confidence?: number }; explanation?: string; desiredMaturity?: string; autonomyCeiling?: string }; context?: { existingArtifacts?: unknown[]; selectedCapabilities?: unknown[]; limitations?: string[] }; plan?: { tasks?: { id: string; title?: string }[] } }
+      const lines = ['=== Universal Work Orchestration ===', '']
+      if (r.intent?.primary) lines.push('Intent: ' + (r.intent.primary.kind ?? '') + ' (' + ((r.intent.primary.confidence ?? 0) * 100).toFixed(0) + '%)')
+      if (r.intent?.explanation) lines.push('  ' + r.intent.explanation)
+      if (r.intent?.desiredMaturity) lines.push('  Maturity: ' + r.intent.desiredMaturity)
+      if (r.intent?.autonomyCeiling) lines.push('  Autonomy: ' + r.intent.autonomyCeiling)
+      lines.push('')
+      lines.push('Context:')
+      lines.push('  Artifacts: ' + (r.context?.existingArtifacts?.length ?? 0))
+      lines.push('  Capabilities: ' + (r.context?.selectedCapabilities?.length ?? 0))
+      lines.push('  Limitations: ' + (r.context?.limitations?.length ?? 0))
+      if (r.context?.limitations && r.context.limitations.length > 0) {
+        for (const l of r.context.limitations) lines.push('    - ' + l)
+      }
+      lines.push('')
+      lines.push('Plan:')
+      lines.push('  Tasks: ' + (r.plan?.tasks?.length ?? 0))
+      if (r.plan?.tasks) {
+        for (const t of r.plan.tasks) lines.push('    - ' + t.id + ': ' + (t.title ?? ''))
+      }
+      return { text: lines.join('\n') }
+    }
     if (stored !== null) return { text: await kitSubcommand($, subcommand, rest, stored) }
 
     // A catalogue that does not validate has no trustworthy gates. Starting, advancing and deferring
@@ -538,7 +590,10 @@ export function register(on: On): void {
         .slice(0, 60)
       const definition = WORKFLOWS.get(workflowId)
       if (definition === undefined) {
-        return { text: `Unknown workflow. Available: ${[...WORKFLOWS.keys()].join(', ')}` }
+        const state = await kitOrchestrate(kitLaunch($), rest.join(' '))
+        if (!state.ok) return { text: state.message }
+        const r = state.result as { intent?: { primary?: { kind?: string } }; plan?: { tasks?: { id: string }[] } }
+        return { text: 'Delegated to Kit: ' + (r.intent?.primary?.kind ?? 'unknown') + ' (' + (r.plan?.tasks?.length ?? 0) + ' tasks planned). Use /workflow orchestrate for full details.' }
       }
       if (run !== null && run.status === 'active') {
         return { text: `Task ${run.taskId} is active. Cancel it or complete it first.` }
