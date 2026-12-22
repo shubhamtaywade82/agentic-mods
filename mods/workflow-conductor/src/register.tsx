@@ -15,6 +15,8 @@ import {
   kitAvailable,
   kitModeOf,
   kitNext,
+  kitRoute,
+  kitOrchestrate,
   runKitOrchestration,
   runKitPhase,
   startKitRun,
@@ -187,7 +189,7 @@ async function kitSubcommand(
   if (subcommand === 'start') {
     return `Kit run ${stored.featureId} is active. Advance it, or let it complete, before starting another.`
   }
-  return 'Usage: /workflow status|advance|run for a kit run, or start <workflow> <id>.'
+  return 'Usage: /workflow status|advance|run for a kit run, or start <workflow> <id>, route <request>, orchestrate <request>.'
 }
 
 async function appendArtifact(
@@ -207,7 +209,81 @@ async function appendArtifact(
 }
 
 function unknownWorkflowText(): string {
-  return `Unknown workflow. Available: ${Object.keys(KIT_BACKED_WORKFLOWS).join(', ')}`
+  return `Unknown workflow. Available: ${Object.keys(KIT_BACKED_WORKFLOWS).join(', ')}, or /workflow route <request> for any other work kind.`
+}
+
+async function routeText($: EngineInterface, rest: readonly string[]): Promise<string> {
+  const request = rest.join(' ').trim()
+  if (request === '') return 'Usage: /workflow route <request>'
+  const state = await kitRoute(kitLaunch($), request)
+  if (!state.ok) return state.message
+  const route = state.route as {
+    kinds?: { kind: string; confidence: number }[]
+    maturity?: string
+    verification?: string
+    governedRun?: string | null
+    recipe?: string[]
+    capabilities?: { id: string; available: boolean }[]
+    limitations?: string[]
+  }
+  const lines = ['Work route (from the Agentic SDLC Kit):']
+  if (route.kinds) {
+    lines.push('Kinds: ' + route.kinds.map((k) => `${k.kind} (${k.confidence})`).join(', '))
+  }
+  if (route.maturity) lines.push('Maturity: ' + route.maturity)
+  if (route.verification) lines.push('Verification: ' + route.verification)
+  if (route.governedRun) lines.push('Governed run: ' + route.governedRun)
+  if (route.recipe && route.recipe.length > 0) {
+    lines.push('', 'Recipe:')
+    route.recipe.forEach((step, index) => lines.push(`  ${index + 1}. ${step}`))
+  }
+  if (route.capabilities && route.capabilities.length > 0) {
+    lines.push('', 'Capabilities:')
+    for (const capability of route.capabilities) {
+      lines.push(`  ${capability.available ? '✓' : '✗'} ${capability.id}`)
+    }
+  }
+  if (route.limitations && route.limitations.length > 0) {
+    lines.push('', 'Limitations:')
+    for (const limitation of route.limitations) lines.push(`  - ${limitation}`)
+  }
+  return lines.join('\n')
+}
+
+async function orchestrateText($: EngineInterface, rest: readonly string[]): Promise<string> {
+  const request = rest.join(' ').trim()
+  if (request === '') return 'Usage: /workflow orchestrate <request>'
+  const state = await kitOrchestrate(kitLaunch($), request)
+  if (!state.ok) return state.message
+  const result = state.result as {
+    intent?: {
+      primary?: { kind?: string; confidence?: number }
+      desiredMaturity?: string
+      autonomyCeiling?: string
+      riskCeiling?: string
+    }
+    context?: { existingArtifacts?: unknown[]; selectedCapabilities?: unknown[]; limitations?: string[] }
+    plan?: { tasks?: { id: string; title?: string }[] }
+  }
+  const lines = ['=== Universal Work Orchestration ===', '']
+  const primary = result.intent?.primary
+  if (primary) {
+    lines.push(`Intent: ${primary.kind ?? ''} (${((primary.confidence ?? 0) * 100).toFixed(0)}%)`)
+  }
+  if (result.intent?.desiredMaturity) lines.push('Maturity: ' + result.intent.desiredMaturity)
+  if (result.intent?.autonomyCeiling) lines.push('Autonomy ceiling: ' + result.intent.autonomyCeiling)
+  if (result.intent?.riskCeiling) lines.push('Risk ceiling: ' + result.intent.riskCeiling)
+  lines.push('', 'Context:')
+  lines.push('  Artifacts: ' + (result.context?.existingArtifacts?.length ?? 0))
+  lines.push('  Capabilities: ' + (result.context?.selectedCapabilities?.length ?? 0))
+  const limitations = result.context?.limitations ?? []
+  lines.push('  Limitations: ' + limitations.length)
+  for (const limitation of limitations) lines.push('    - ' + limitation)
+  lines.push('', 'Plan:')
+  const tasks = result.plan?.tasks ?? []
+  lines.push('  Tasks: ' + tasks.length)
+  for (const task of tasks) lines.push(`    - ${task.id}: ${task.title ?? ''}`)
+  return lines.join('\n')
 }
 
 export function register(on: On): void {
@@ -236,6 +312,12 @@ export function register(on: On): void {
     if (subcommand === 'start') {
       if (kitModeOf(rest[0] ?? '') === undefined) return { text: unknownWorkflowText() }
       return { text: await startKitWorkflow($, rest, stored) }
+    }
+    if (subcommand === 'route') {
+      return { text: await routeText($, rest) }
+    }
+    if (subcommand === 'orchestrate') {
+      return { text: await orchestrateText($, rest) }
     }
     if (stored === null) {
       return { text: 'No workflow is running. Use /workflow start <workflow> <id>.' }
