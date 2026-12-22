@@ -33,10 +33,9 @@ Mods share values in three ways.
 
 ## Workflow model
 
-`workflow-conductor` owns a run. A stage advances only if its gate's facts are all `PASS`.
-Facts are derived from the published states, so the conductor never trusts a mod's own claim of
-success beyond its published verdict. An approved deferral changes missing facts to `DEFERRED` for
-that gate only. A `FAIL` is never deferred. The engine is in `packages/core/src/workflow.ts`;
+The kit owns each run, its phases and its evidence. `workflow-conductor` asks the kit for the next
+action and runs the phase command the kit names. A phase passes only when the kit's evidence gate
+says so. A kit run has no deferrals.
 
 ## Decisions that shaped the design
 
@@ -68,9 +67,11 @@ These are real Claude Code function-hook mods built against the same engine decl
 
 What is not yet shared:
 
-- The kit's workflow and planning engines (`packages/core` in the kit) are not used by this
-  repository; `workflow-conductor` still reimplements workflow ideas here. Migrating it to the kit's
-  contracts is the next integration step (Gate 2, #49).
+- The repository does not import the kit's workflow and planning engines. `workflow-conductor`
+  drives them through the kit CLI instead. It handles only `feature-development` and `bug-fix`: the
+  kit decides what is next, the mod keeps only the run pointer, and it refuses without a kit or for
+  any other workflow. Gate 2 (#49) is still open for the governance that has not moved to kit
+  contracts yet.
 - The TDD write gate is the kit's: `tdd-conductor` stores the phase and asks the kit for the
   transition (Kit ADR-0051) and, with a kit that ships it, for the write verdict (Kit ADR-0052): with
   no cycle in progress a production write is advised, not refused, unless a kit feature or fix run
