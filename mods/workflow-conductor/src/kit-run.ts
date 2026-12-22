@@ -205,3 +205,49 @@ export async function runKitOrchestration(
   const body = tail(result.stdout || result.stderr)
   return { ok: result.exitCode === 0, text: body === '' ? header : `${header}\n${body}` }
 }
+
+// --- Universal work route and orchestration: delegate any request to the Kit ---
+
+export type KitRouteState = { ok: true; route: unknown } | { ok: false; message: string }
+
+/** Asks the kit to classify a request and return its work route. */
+export async function kitRoute(launch: Launch, request: string): Promise<KitRouteState> {
+  if (request.trim().length === 0) {
+    return { ok: false, message: 'a request is required' }
+  }
+  const result = await safeLaunch(launch, ['kit', 'work', 'route', request, '--json'])
+  if (result.exitCode !== 0) {
+    return {
+      ok: false,
+      message: `kit work route failed (exit ${result.exitCode}): ${tail(result.stderr || result.stdout)}`,
+    }
+  }
+  try {
+    const parsed = JSON.parse(result.stdout)
+    return { ok: true, route: parsed }
+  } catch {
+    return { ok: false, message: 'kit work route did not print JSON' }
+  }
+}
+
+export type KitOrchestrationState = { ok: true; result: unknown } | { ok: false; message: string }
+
+/** Runs the Kit's universal work orchestration for a request. */
+export async function kitOrchestrate(launch: Launch, request: string): Promise<KitOrchestrationState> {
+  if (request.trim().length === 0) {
+    return { ok: false, message: 'a request is required' }
+  }
+  const result = await safeLaunch(launch, ['kit', 'work', 'orchestrate', request, '--json'])
+  if (result.exitCode !== 0) {
+    return {
+      ok: false,
+      message: `kit work orchestrate failed (exit ${result.exitCode}): ${tail(result.stderr || result.stdout)}`,
+    }
+  }
+  try {
+    const parsed = JSON.parse(result.stdout)
+    return { ok: true, result: parsed }
+  } catch {
+    return { ok: false, message: 'kit work orchestrate did not print JSON' }
+  }
+}
