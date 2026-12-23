@@ -114,10 +114,10 @@ async function resolveGate($: EngineInterface): Promise<Gate> {
 /** The gate answer, cached for a minute; a failure is cached too so a broken Kit is not re-run per write. */
 export async function gateOf($: EngineInterface): Promise<Gate> {
   const now = await $.clock.now()
-  const cached = (await $.store.get('gate')) as { at: number; gate: Gate } | undefined
+  const cached = (await $.store.get('kitGate')) as { at: number; gate: Gate } | undefined
   if (cached !== undefined && now - cached.at < GATE_TTL_MS) return cached.gate
   const gate = await resolveGate($)
-  await $.store.set('gate', { at: now, gate })
+  await $.store.set('kitGate', { at: now, gate })
   return gate
 }
 

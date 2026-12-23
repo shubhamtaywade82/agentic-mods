@@ -353,10 +353,10 @@ async function resolveGate($) {
 }
 async function gateOf($) {
   const now = await $.clock.now();
-  const cached = await $.store.get("gate");
+  const cached = await $.store.get("kitGate");
   if (cached !== void 0 && now - cached.at < GATE_TTL_MS) return cached.gate;
   const gate2 = await resolveGate($);
-  await $.store.set("gate", { at: now, gate: gate2 });
+  await $.store.set("kitGate", { at: now, gate: gate2 });
   return gate2;
 }
 function blockedMessage(reason) {
