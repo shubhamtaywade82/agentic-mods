@@ -50,6 +50,43 @@ var CONFIG_PATH = `${STATE_DIR}/config.json`;
 // packages/core/src/hash.ts
 var encoder = new TextEncoder();
 
+// packages/core/src/kit-bridge.ts
+function parseKitVersion(output) {
+  const match = /(\d+\.\d+\.\d+)/.exec(output);
+  return match?.[1] ?? null;
+}
+
+// packages/core/src/rfe-live.ts
+var KIT_CODE_MIN_VERSION = "1.14.0";
+function kitVersionArgv() {
+  return ["kit", "--version"];
+}
+function compareVersions(a, b) {
+  const x = a.split(".").map(Number);
+  const y = b.split(".").map(Number);
+  for (let i = 0; i < 3; i++) {
+    const diff = (x[i] ?? 0) - (y[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+function checkKitVersion(exitCode, stdout, minVersion = KIT_CODE_MIN_VERSION, feature = "kit code") {
+  const version = exitCode === 0 ? parseKitVersion(stdout) : null;
+  if (version === null) {
+    return {
+      status: "unavailable",
+      message: "the Agentic SDLC Kit is not installed or not on PATH. Install it with: npm install -g @agentic-sdlc-kit/cli"
+    };
+  }
+  if (compareVersions(version, minVersion) < 0) {
+    return {
+      status: "unsupported",
+      message: `the installed Agentic SDLC Kit is ${version}; ${minVersion} or later is needed for ${feature}. Update with: npm install -g @agentic-sdlc-kit/cli`
+    };
+  }
+  return { status: "ok", version };
+}
+
 // packages/core/src/log.ts
 function truncate(text, max) {
   if (text.length <= max) return text;
@@ -133,8 +170,48 @@ function isTestPath(path) {
 // packages/core/src/kit-tdd.ts
 var candidate = tddWriteVerdict;
 var kitTddWriteVerdict = typeof candidate === "function" ? candidate : null;
-function parseTddStrictness(value) {
-  return value === "enforced" || value === "lockdown" ? value : "advisory";
+var STRICTNESS_MODES = ["advisory", "enforced", "lockdown"];
+function isStrictness(value) {
+  return STRICTNESS_MODES.includes(value);
+}
+function hostStrictnessOf(value) {
+  return isStrictness(value) ? value : void 0;
+}
+function legacyStrictness(value) {
+  return value === "lockdown" ? "lockdown" : "enforced";
+}
+var KIT_TDD_GATE_MIN_VERSION = "2.15.0";
+function kitTddGateArgv(hostStrictness) {
+  const host = hostStrictness === void 0 ? [] : ["--host-strictness", hostStrictness];
+  return ["kit", "tdd-gate", "status", "--json", ...host];
+}
+var asObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
+function parseGateStatus(exitCode, stdout) {
+  let parsed;
+  try {
+    parsed = JSON.parse(stdout.trim());
+  } catch {
+    return { ok: false, reason: `exit ${exitCode} with no JSON on stdout` };
+  }
+  const body = asObject(parsed);
+  if (body === null || body["schemaVersion"] !== 1) {
+    return { ok: false, reason: "the answer is not schemaVersion-1 JSON" };
+  }
+  const error = asObject(body["error"]);
+  if (error !== null) return { ok: false, reason: String(error["message"] ?? "unspecified Kit error") };
+  const strictness = asObject(body["strictness"]);
+  const mode = strictness?.["mode"];
+  if (exitCode !== 0 || !isStrictness(mode) || typeof body["governedRunActive"] !== "boolean") {
+    return { ok: false, reason: `exit ${exitCode} with an incomplete or unknown answer` };
+  }
+  const ignored = Array.isArray(strictness?.["ignored"]) ? strictness["ignored"] : [];
+  return {
+    ok: true,
+    mode,
+    source: String(strictness?.["source"] ?? "unknown"),
+    ignored: ignored.map((item) => typeof item === "string" ? item : JSON.stringify(item)),
+    governedRunActive: body["governedRunActive"]
+  };
 }
 function featureRunsDirFor(answer) {
   if (answer === null) return ".ai-kit/state/feature-runs";
@@ -202,6 +279,100 @@ function parseKitStateRoot(exitCode, stdout) {
   return { ok: true, value: { projectRoot, stateRoot, projectId, source } };
 }
 
+// mods/tdd-conductor/src/kit-gate.ts
+var GATE_TTL_MS = 6e4;
+var MAX_RUN_FILES = 20;
+async function tddJsonStrictness($) {
+  try {
+    return JSON.parse(await $.fs.read(stateRelativePath("tdd.json"))).strictness;
+  } catch {
+    return void 0;
+  }
+}
+async function legacyGovernedRunActive($) {
+  let answer = null;
+  try {
+    const res = await $.process.run(kitStateRootArgv(), { timeoutMs: 5e3 });
+    const parsed = parseKitStateRoot(res.exitCode, res.stdout ?? "");
+    if (parsed.ok) answer = parsed.value;
+  } catch {
+  }
+  const dir = featureRunsDirFor(answer);
+  try {
+    const files = (await $.fs.list(dir)).filter(
+      (e) => e.kind === "file" && e.name.endsWith(".json")
+    );
+    for (const file of files.slice(0, MAX_RUN_FILES)) {
+      if (featureRunIsActive(await $.fs.read(`${dir}/${file.name}`).catch(() => "?"))) return true;
+    }
+  } catch {
+  }
+  return false;
+}
+async function kitHasGateStatus($) {
+  try {
+    const res = await $.process.run(kitVersionArgv(), { timeoutMs: 5e3 });
+    const check = checkKitVersion(
+      res.exitCode,
+      res.stdout ?? "",
+      KIT_TDD_GATE_MIN_VERSION,
+      "kit tdd-gate"
+    );
+    return check.status === "ok";
+  } catch {
+    return false;
+  }
+}
+async function resolveGate($) {
+  const configured = await tddJsonStrictness($);
+  if (!await kitHasGateStatus($)) {
+    return {
+      kind: "legacy",
+      strictness: legacyStrictness(configured),
+      governedRunActive: await legacyGovernedRunActive($),
+      source: configured === "lockdown" ? "tdd.json" : "default",
+      ignored: []
+    };
+  }
+  try {
+    const argv = kitTddGateArgv(hostStrictnessOf(configured));
+    const res = await $.process.run(argv, { timeoutMs: 1e4 });
+    const status = parseGateStatus(res.exitCode, res.stdout ?? "");
+    if (!status.ok) return { kind: "failing", reason: status.reason };
+    return {
+      kind: "kit",
+      strictness: status.mode,
+      governedRunActive: status.governedRunActive,
+      source: status.source,
+      ignored: status.ignored
+    };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "unknown error";
+    return { kind: "failing", reason: `could not run kit tdd-gate status: ${detail}` };
+  }
+}
+async function gateOf($) {
+  const now = await $.clock.now();
+  const cached = await $.store.get("gate");
+  if (cached !== void 0 && now - cached.at < GATE_TTL_MS) return cached.gate;
+  const gate2 = await resolveGate($);
+  await $.store.set("gate", { at: now, gate: gate2 });
+  return gate2;
+}
+function blockedMessage(reason) {
+  return `tdd-conductor: production writes are blocked because \`kit tdd-gate status\` failed: ${reason}. Run \`kit tdd-gate status\` to see why, and fix the Kit setup.`;
+}
+function gateLines(gate2) {
+  const deprecated = ".agentic-mods/tdd.json strictness is deprecated: the Kit decides, and tdd.json may only tighten it. It is removed after one release.";
+  if (gate2.kind === "failing") {
+    return [`Gate: BLOCKED, kit tdd-gate status failed: ${gate2.reason}`, deprecated];
+  }
+  const path = gate2.kind === "kit" ? "Kit gate (kit tdd-gate status)" : `legacy (no Kit ${KIT_TDD_GATE_MIN_VERSION} or later found)`;
+  const lines = [`Gate: ${path}`, `Strictness: ${gate2.strictness} (source: ${gate2.source})`];
+  if (gate2.ignored.length > 0) lines.push(`Ignored requests: ${gate2.ignored.join("; ")}`);
+  return [...lines, deprecated];
+}
+
 // mods/tdd-conductor/src/register.tsx
 var IDLE = { verdict: "UNKNOWN", phase: "idle", reason: "no TDD cycle started" };
 var gate = atom({ plugin: "tdd-conductor", key: "gate" }, IDLE, { shape: "gate-1" });
@@ -237,54 +408,17 @@ async function runTests($, testPath) {
     return `Could not run the test command: ${error instanceof Error ? error.message : "unknown error"}`;
   }
 }
-async function strictnessOf($) {
-  try {
-    const parsed = JSON.parse(await $.fs.read(stateRelativePath("tdd.json")));
-    return parseTddStrictness(parsed.strictness);
-  } catch {
-    return "advisory";
-  }
-}
-var GOVERNED_TTL_MS = 6e4;
-var MAX_RUN_FILES = 20;
-async function governedRunActive($) {
-  const now = await $.clock.now();
-  const cached = await $.store.get("governed");
-  if (cached !== void 0 && now - cached.at < GOVERNED_TTL_MS) return cached.active;
-  let answer = null;
-  try {
-    const res = await $.process.run(kitStateRootArgv(), { timeoutMs: 5e3 });
-    const parsed = parseKitStateRoot(res.exitCode, res.stdout ?? "");
-    if (parsed.ok) answer = parsed.value;
-  } catch {
-  }
-  const dir = featureRunsDirFor(answer);
-  let active = false;
-  try {
-    const files = (await $.fs.list(dir)).filter(
-      (e) => e.kind === "file" && e.name.endsWith(".json")
-    );
-    for (const file of files.slice(0, MAX_RUN_FILES)) {
-      if (featureRunIsActive(await $.fs.read(`${dir}/${file.name}`).catch(() => "?"))) {
-        active = true;
-        break;
-      }
-    }
-  } catch {
-    active = false;
-  }
-  await $.store.set("governed", { at: now, active });
-  return active;
-}
 var WRITE_RULE = kitTddWriteVerdict !== null ? "Write rule: with no cycle in progress, production writes are advised, not refused (Kit ADR-0052), unless a Kit run is active or strictness is lockdown." : "Write rule: production writes need a verified RED or REFACTOR (this Kit has no write verdict yet).";
 var DENIAL = (path, phase) => `tdd-conductor: ${path} is production code, and the cycle is ${phase}. Write a failing test first (/tdd-cycle red <test>), or record an exception with /tdd-cycle exception <reason>.`;
 async function guardProduction($, path) {
   if (isTestPath(path)) return null;
   const phase = await phaseOf($);
+  const gate2 = await gateOf($);
+  if (gate2.kind === "failing") return blockedMessage(gate2.reason);
   if (kitTddWriteVerdict !== null) {
     const verdict = kitTddWriteVerdict(phase, {
-      strictness: await strictnessOf($),
-      governedRunActive: await governedRunActive($)
+      strictness: gate2.strictness,
+      governedRunActive: gate2.governedRunActive
     });
     if (verdict.verdict === "allow") return null;
     if (verdict.verdict === "advise") {
@@ -312,7 +446,8 @@ function register(on) {
       return {
         text: [
           `TDD phase: ${phase}${await $.store.get("exception") === true ? " (exception recorded)" : ""}`,
-          WRITE_RULE
+          WRITE_RULE,
+          ...gateLines(await gateOf($))
         ].join("\n")
       };
     }

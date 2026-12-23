@@ -113,3 +113,102 @@ test('lockdown strictness refuses an idle production write with any Kit', async 
     .catch((r: unknown) => r)) as { deny?: string }
   expect(res.deny ?? '').toContain('production code')
 })
+
+// UEO-G2: strictness and the active-run answer come from `kit tdd-gate status` (Kit 2.15.0 or
+// later). A repository file may only tighten it, and a capable Kit that fails to answer blocks
+// production writes instead of falling back to a looser source.
+function stubKit(
+  on: Parameters<Parameters<typeof test>[1]>[1],
+  kit: { version: string; status: { stdout: string; exitCode: number }; tddJson?: string },
+) {
+  const launches: string[][] = []
+  on('fs.read', () => {
+    if (kit.tddJson === undefined) throw new Error('ENOENT')
+    return { value: kit.tddJson }
+  })
+  on('fs.list', () => {
+    throw new Error('ENOENT')
+  })
+  on('clock.now', () => ({ value: 1_700_000_000_000 }))
+  on('process.run', (_$, e) => {
+    const argv = [...((e as { argv?: string[] }).argv ?? [])]
+    launches.push(argv)
+    if (argv.join(' ') === 'kit --version') {
+      return { value: { stdout: `${kit.version}\n`, stderr: '', exitCode: 0 } }
+    }
+    if (argv[1] === 'tdd-gate') return { value: { stderr: '', ...kit.status } }
+    return { value: { stdout: '', stderr: 'not found', exitCode: 127 } }
+  })
+  return launches
+}
+
+const gateAnswer = (mode: string, governedRunActive: boolean) =>
+  JSON.stringify({
+    schemaVersion: 1,
+    projectRoot: '/repo',
+    strictness: { mode, source: 'task', ignored: [] },
+    governedRunActive,
+    activeRuns: [],
+    unreadableRuns: [],
+  })
+
+async function writeProduction($: Parameters<Parameters<typeof test>[1]>[0]) {
+  return (await $.tool
+    .call({ tool: 'Write', file_path: '/repo/src/app.ts', content: 'x' })
+    .catch((r: unknown) => r)) as { deny?: string }
+}
+
+test('the Kit answer denies an idle production write when it reports a governed run', async ($, on) => {
+  stubStore(on, 'idle')
+  stubKit(on, {
+    version: '2.15.0',
+    status: { stdout: gateAnswer('enforced', true), exitCode: 0 },
+  })
+  on('ui.toast', () => ({ value: undefined }))
+  on('tool.call', () => ({ result: 'ok' }))
+  const status = await $.command.run(tddInput('status'))
+  expect(status.text).toContain('Kit gate (kit tdd-gate status)')
+  if ((status.text ?? '').includes('advised, not refused')) {
+    expect((await writeProduction($)).deny ?? '').toContain('production code')
+  }
+})
+
+test('tdd.json strictness is sent to the Kit as a tighten-only request', async ($, on) => {
+  stubStore(on, 'idle')
+  const launches = stubKit(on, {
+    version: '2.15.0',
+    status: { stdout: gateAnswer('lockdown', false), exitCode: 0 },
+    tddJson: '{"strictness": "lockdown"}',
+  })
+  on('ui.toast', () => ({ value: undefined }))
+  on('tool.call', () => ({ result: 'ok' }))
+  await $.command.run(tddInput('status'))
+  const asked = launches.find((argv) => argv[1] === 'tdd-gate') ?? []
+  expect(asked.join(' ')).toBe('kit tdd-gate status --json --host-strictness lockdown')
+})
+
+test('a capable Kit that cannot answer blocks production writes and says why', async ($, on) => {
+  stubStore(on, 'idle')
+  stubKit(on, { version: '2.15.0', status: { stdout: 'boom', exitCode: 1 } })
+  on('ui.toast', () => ({ value: undefined }))
+  on('tool.call', () => ({ result: 'ok' }))
+  const status = await $.command.run(tddInput('status'))
+  expect(status.text).toContain('BLOCKED')
+  const res = await writeProduction($)
+  expect(res.deny ?? '').toContain('kit tdd-gate status')
+})
+
+test('a Kit older than 2.15.0 keeps the local reading and never asks tdd-gate', async ($, on) => {
+  stubStore(on, 'idle')
+  const launches = stubKit(on, {
+    version: '2.14.1',
+    status: { stdout: '', exitCode: 1 },
+    tddJson: '{"strictness": "lockdown"}',
+  })
+  on('ui.toast', () => ({ value: undefined }))
+  on('tool.call', () => ({ result: 'ok' }))
+  const status = await $.command.run(tddInput('status'))
+  expect(status.text).toContain('legacy')
+  expect((await writeProduction($)).deny ?? '').toContain('production code')
+  expect(launches.some((argv) => argv[1] === 'tdd-gate')).toBe(false)
+})
