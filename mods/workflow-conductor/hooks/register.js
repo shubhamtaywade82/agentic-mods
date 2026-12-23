@@ -683,6 +683,38 @@ function renderKitAction(action2, mode) {
   return lines.join("\n");
 }
 
+// packages/core/src/rfe-live.ts
+var KIT_CODE_MIN_VERSION = "1.14.0";
+var KIT_ORCHESTRATE_MIN_VERSION = "2.14.0";
+function kitVersionArgv() {
+  return ["kit", "--version"];
+}
+function compareVersions(a, b) {
+  const x = a.split(".").map(Number);
+  const y = b.split(".").map(Number);
+  for (let i = 0; i < 3; i++) {
+    const diff = (x[i] ?? 0) - (y[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+function checkKitVersion(exitCode, stdout, minVersion = KIT_CODE_MIN_VERSION, feature = "kit code") {
+  const version = exitCode === 0 ? parseKitVersion(stdout) : null;
+  if (version === null) {
+    return {
+      status: "unavailable",
+      message: "the Agentic SDLC Kit is not installed or not on PATH. Install it with: npm install -g @agentic-sdlc-kit/cli"
+    };
+  }
+  if (compareVersions(version, minVersion) < 0) {
+    return {
+      status: "unsupported",
+      message: `the installed Agentic SDLC Kit is ${version}; ${minVersion} or later is needed for ${feature}. Update with: npm install -g @agentic-sdlc-kit/cli`
+    };
+  }
+  return { status: "ok", version };
+}
+
 // packages/core/src/log.ts
 function truncate(text, max) {
   if (text.length <= max) return text;
@@ -836,6 +868,14 @@ async function kitOrchestrate(launch, request) {
   if (request.trim().length === 0) {
     return { ok: false, message: "a request is required" };
   }
+  const version = await safeLaunch(launch, kitVersionArgv());
+  const check = checkKitVersion(
+    version.exitCode,
+    version.stdout,
+    KIT_ORCHESTRATE_MIN_VERSION,
+    "kit work orchestrate"
+  );
+  if (check.status !== "ok") return { ok: false, message: check.message };
   const result = await safeLaunch(launch, ["kit", "work", "orchestrate", request, "--json"]);
   if (result.exitCode !== 0) {
     return {

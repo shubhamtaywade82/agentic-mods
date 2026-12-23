@@ -46,7 +46,7 @@ function compareVersions(a, b) {
   }
   return 0;
 }
-function checkKitVersion(exitCode, stdout) {
+function checkKitVersion(exitCode, stdout, minVersion = KIT_CODE_MIN_VERSION, feature = "kit code") {
   const version = exitCode === 0 ? parseKitVersion(stdout) : null;
   if (version === null) {
     return {
@@ -54,10 +54,10 @@ function checkKitVersion(exitCode, stdout) {
       message: "the Agentic SDLC Kit is not installed or not on PATH. Install it with: npm install -g @agentic-sdlc-kit/cli"
     };
   }
-  if (compareVersions(version, KIT_CODE_MIN_VERSION) < 0) {
+  if (compareVersions(version, minVersion) < 0) {
     return {
       status: "unsupported",
-      message: `the installed Agentic SDLC Kit is ${version}; ${KIT_CODE_MIN_VERSION} or later is needed for kit code. Update with: npm install -g @agentic-sdlc-kit/cli`
+      message: `the installed Agentic SDLC Kit is ${version}; ${minVersion} or later is needed for ${feature}. Update with: npm install -g @agentic-sdlc-kit/cli`
     };
   }
   return { status: "ok", version };

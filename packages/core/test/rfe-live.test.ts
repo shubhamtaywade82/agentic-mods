@@ -5,7 +5,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { checkKitVersion, kitCodeSearchArgv, kitVersionArgv, parseKitCodeSearch } from '../src/rfe-live'
+import {
+  checkKitVersion,
+  KIT_ORCHESTRATE_MIN_VERSION,
+  kitCodeSearchArgv,
+  kitVersionArgv,
+  parseKitCodeSearch,
+} from '../src/rfe-live'
 
 const REAL_SEARCH_STDOUT =
   '{"ok":true,"tool":"search","result":{"status":"ok","result":{"provenance":{"repository":"5176031539f6",' +
@@ -197,4 +203,17 @@ test('a kit that does not run, or prints no version, is unavailable with the ins
     assert.equal(check.status, 'unavailable')
     if (check.status === 'unavailable') assert.match(check.message, /npm install -g @agentic-sdlc-kit\/cli/)
   }
+})
+
+test('should report unsupported for kit work orchestrate when the kit is 2.13.0', () => {
+  const check = checkKitVersion(0, '2.13.0\n', KIT_ORCHESTRATE_MIN_VERSION, 'kit work orchestrate')
+  assert.equal(check.status, 'unsupported')
+  if (check.status === 'unsupported') {
+    assert.match(check.message, /is 2\.13\.0; 2\.14\.0 or later is needed for kit work orchestrate/)
+  }
+})
+
+test('should accept kit 2.14.0 for kit work orchestrate', () => {
+  const check = checkKitVersion(0, '2.14.0\n', KIT_ORCHESTRATE_MIN_VERSION, 'kit work orchestrate')
+  assert.deepEqual(check, { status: 'ok', version: '2.14.0' })
 })
