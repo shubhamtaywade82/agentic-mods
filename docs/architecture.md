@@ -77,8 +77,10 @@ What is not yet shared:
 - The TDD write gate is the kit's: `tdd-conductor` stores the phase and asks the kit for the
   transition (Kit ADR-0051) and, with a kit that ships it, for the write verdict (Kit ADR-0052): with
   no cycle in progress a production write is advised, not refused, unless a kit feature or fix run
-  is active or `.agentic-mods/tdd.json` sets `strictness: lockdown`. With an older kit the previous
-  rule (RED or REFACTOR first) applies. `/tdd-cycle status` says which rule is in force.
+  is active or strictness is `lockdown`. Strictness and the active-run answer come from
+  `kit tdd-gate status` (Kit 2.15.0 or later); `.agentic-mods/tdd.json` strictness is deprecated and
+  can only tighten it. A capable kit that fails to answer blocks production writes. With an older kit
+  the previous rule (RED or REFACTOR first) applies. `/tdd-cycle status` says which rule is in force.
 - The kit's `mod-sdk` helper names differ from the planning notes (there is no `defineMod`); any
   bridge must use the names the package actually exports.
 
