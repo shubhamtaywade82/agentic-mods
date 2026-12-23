@@ -1,6 +1,6 @@
 {
   "id": "secret-guard",
-  "version": "0.10.1",
+  "version": "0.10.2",
   "hooks": [
     "tool.call"
   ],
