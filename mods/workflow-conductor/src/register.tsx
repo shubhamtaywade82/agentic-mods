@@ -290,7 +290,7 @@ export function register(on: On): void {
   on('session.start', async ($, e, next) => {
     await registerCommand($, {
       name: 'workflow',
-      description: 'Delivery workflow: /workflow start|status|advance|run',
+      description: 'Delivery workflow: /workflow start|status|advance|run|route|orchestrate',
     })
     await registerCommand($, {
       name: 'record',

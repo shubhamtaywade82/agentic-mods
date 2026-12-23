@@ -7,6 +7,9 @@ import { parseKitVersion, type ParseResult } from './kit-bridge'
 /** The first kit release that ships `kit code`. The pane checks the installed version before it searches. */
 export const KIT_CODE_MIN_VERSION = '1.14.0'
 
+/** The first kit release that ships `kit work orchestrate`. */
+export const KIT_ORCHESTRATE_MIN_VERSION = '2.14.0'
+
 export type KitVersionCheck =
   | { status: 'ok'; version: string }
   | { status: 'unsupported' | 'unavailable'; message: string }
@@ -27,7 +30,12 @@ function compareVersions(a: string, b: string): number {
 }
 
 /** Reads `kit --version`. A kit that does not answer is unavailable; a kit below the minimum is unsupported. */
-export function checkKitVersion(exitCode: number, stdout: string): KitVersionCheck {
+export function checkKitVersion(
+  exitCode: number,
+  stdout: string,
+  minVersion = KIT_CODE_MIN_VERSION,
+  feature = 'kit code',
+): KitVersionCheck {
   const version = exitCode === 0 ? parseKitVersion(stdout) : null
   if (version === null) {
     return {
@@ -36,10 +44,10 @@ export function checkKitVersion(exitCode: number, stdout: string): KitVersionChe
         'the Agentic SDLC Kit is not installed or not on PATH. Install it with: npm install -g @agentic-sdlc-kit/cli',
     }
   }
-  if (compareVersions(version, KIT_CODE_MIN_VERSION) < 0) {
+  if (compareVersions(version, minVersion) < 0) {
     return {
       status: 'unsupported',
-      message: `the installed Agentic SDLC Kit is ${version}; ${KIT_CODE_MIN_VERSION} or later is needed for kit code. Update with: npm install -g @agentic-sdlc-kit/cli`,
+      message: `the installed Agentic SDLC Kit is ${version}; ${minVersion} or later is needed for ${feature}. Update with: npm install -g @agentic-sdlc-kit/cli`,
     }
   }
   return { status: 'ok', version }
