@@ -55,6 +55,7 @@ function isCheckName(value) {
 
 // plugins/sdlc-guard/policies/heredoc.ts
 var DATA_CONSUMERS = /* @__PURE__ */ new Set(["cat", "gh"]);
+var SQL_CLIENTS = /* @__PURE__ */ new Set(["psql", "mysql", "sqlite3"]);
 function operatorLine(input, at) {
   const start = input.lastIndexOf("\n", at - 1) + 1;
   const end = input.indexOf("\n", at);
@@ -63,6 +64,13 @@ function operatorLine(input, at) {
 function feedsDataConsumer(line) {
   if (/[|>`]|\$\(/.test(line)) return false;
   return DATA_CONSUMERS.has(line.trim().split(/\s+/)[0] ?? "");
+}
+function sqlClientOn(line) {
+  for (const word of line.split(/[\s;&|()<>]+/)) {
+    const name = word.replace(/["']/g, "").split("/").pop() ?? "";
+    if (SQL_CLIENTS.has(name)) return name;
+  }
+  return null;
 }
 function openHeredoc(input, at, readQuoted2) {
   let i = at + 2;
@@ -81,21 +89,34 @@ function openHeredoc(input, at, readQuoted2) {
     next = j;
   }
   if (delimiter === "") return null;
-  return { spec: { delimiter, stripTabs, data: feedsDataConsumer(operatorLine(input, at)) }, next };
+  const line = operatorLine(input, at);
+  const data = feedsDataConsumer(line);
+  return { spec: { delimiter, stripTabs, data, sqlClient: data ? null : sqlClientOn(line) }, next };
+}
+function scanBody(input, from, spec) {
+  let i = from;
+  while (i < input.length) {
+    const lineStart = i;
+    const end = input.indexOf("\n", i);
+    const line = input.slice(i, end === -1 ? input.length : end);
+    i = end === -1 ? input.length : end + 1;
+    if ((spec.stripTabs ? line.replace(/^\t+/, "") : line) === spec.delimiter) {
+      return { text: input.slice(from, lineStart), next: i };
+    }
+  }
+  return { text: input.slice(from), next: input.length };
 }
 function endHeredocLine(input, start, pending) {
   const specs = pending.splice(0);
-  if (specs.length === 0 || !specs.every((spec) => spec.data)) return start;
+  const sql = [];
   let i = start;
   for (const spec of specs) {
-    while (i < input.length) {
-      const end = input.indexOf("\n", i);
-      const line = input.slice(i, end === -1 ? input.length : end);
-      i = end === -1 ? input.length : end + 1;
-      if ((spec.stripTabs ? line.replace(/^\t+/, "") : line) === spec.delimiter) break;
-    }
+    const body = scanBody(input, i, spec);
+    i = body.next;
+    if (spec.sqlClient !== null) sql.push({ client: spec.sqlClient, text: body.text });
   }
-  return i;
+  const skipped = specs.length > 0 && specs.every((spec) => spec.data);
+  return { next: skipped ? i : start, sql };
 }
 
 // plugins/sdlc-guard/policies/command-parser.ts
@@ -128,6 +149,11 @@ function separatorAt(input, i) {
     return { value: "seq", width: 1 };
   }
   return null;
+}
+function pushHeredocEnd(tokens, input, start, pending) {
+  const end = endHeredocLine(input, start, pending);
+  for (const body of end.sql) tokens.push({ kind: "sql", client: body.client, text: body.text });
+  return end.next;
 }
 function tokenize(input) {
   const tokens = [];
@@ -169,7 +195,7 @@ function tokenize(input) {
       flush();
       tokens.push({ kind: "sep", value: sep.value });
       i += sep.width;
-      if (c === "\n") i = endHeredocLine(input, i, pending);
+      if (c === "\n") i = pushHeredocEnd(tokens, input, i, pending);
       continue;
     }
     if (isBlank(c) || c === "\r") {
@@ -194,6 +220,10 @@ function parseCommand(input) {
   for (const token of tokenize(input)) {
     if (token.kind === "word") {
       argv.push(token.value);
+      continue;
+    }
+    if (token.kind === "sql") {
+      commands.push({ argv: [token.client, token.text], piped: false });
       continue;
     }
     endCommand();
@@ -346,11 +376,20 @@ function classifyRm(args) {
   if (!recursive) return [];
   return [action("file.delete", "local", args.filter((a) => !a.startsWith("-")))];
 }
+var SHELL_ESCAPE = /\\!|(^|[;\n])\s*(system\s|\.shell\b|\.system\b)/i;
 function classifySql(args, production) {
   const text = args.join(" ");
-  if (!/\b(DROP\s+(TABLE|DATABASE|SCHEMA)|TRUNCATE)\b/i.test(text)) return [];
+  if (SHELL_ESCAPE.test(text)) return [action("shell.unparsed", "local")];
+  if (!destructiveSql(text)) return [];
   const prodTarget = production || /prod/i.test(text);
   return [action(prodTarget ? "db.mutate-production" : "db.mutate-dev", prodTarget ? "production" : "local")];
+}
+function destructiveSql(text) {
+  if (/\b(DROP\s+(TABLE|DATABASE|SCHEMA)|TRUNCATE)\b/i.test(text)) return true;
+  return text.split(";").some((statement) => /\bDELETE\s+FROM\b/i.test(statement) && !/\bWHERE\b/i.test(stripComments(statement)));
+}
+function stripComments(statement) {
+  return statement.replace(/--[^\n]*/g, " ").replace(/\/\*[\s\S]*?\*\//g, " ");
 }
 function classifyDbTask(args, production) {
   const task = args.find((a) => a.startsWith("db:"));
@@ -450,13 +489,17 @@ function decideBash(command, context = { interactive: true }) {
     if (evaluation.verdict === "require-approval") {
     }
   }
-  let pending = null;
+  let reason = null;
+  const detail = { categories: [], paths: [] };
   for (const action2 of classifyCommand(command)) {
     if (action2.category === "kit.human-only") continue;
     const evaluation = evaluateAction(action2, context);
-    if (evaluation.verdict === "require-approval") pending ??= `sdlc-guard: ${evaluation.reason}`;
+    if (evaluation.verdict !== "require-approval") continue;
+    reason ??= `sdlc-guard: ${evaluation.reason}`;
+    if (!detail.categories.includes(action2.category)) detail.categories.push(action2.category);
+    for (const path of action2.scope.paths) if (!detail.paths.includes(path)) detail.paths.push(path);
   }
-  return pending === null ? { kind: "allow" } : { kind: "ask", reason: pending };
+  return reason === null ? { kind: "allow" } : { kind: "ask", reason, detail };
 }
 
 // packages/core/src/command-policy.ts

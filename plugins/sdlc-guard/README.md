@@ -14,13 +14,29 @@ evaluator to destructive Bash commands:
 - Production database mutations → `db.mutate-production` → deny (fail-closed).
 - `npm publish` / `kubectl apply` / `terraform apply` → `release.*` → require-approval.
 
-Approval is REAL: the hook awaits `$.ui.ask('…', ['Run it', 'Refuse'])`
-before letting a require-approval command through. An unanswered or
-dismissed question — including a headless run with nobody to ask —
-REFUSES the command. On `tool.check` the same verdicts surface as
-`{ decision: 'ask' | 'deny', reason }`. Both registrations chain
-`.catch` so a hook error or timeout refuses the action (fail closed);
-the host would otherwise skip a failed hook and let the command run.
+Approval is REAL: the hook awaits `$.ui.ask('…', ['Allow once', 'Deny'])`
+in `tool.call` before letting a require-approval command through. An
+unanswered or dismissed question — including a headless run with nobody to
+ask, or free text typed into the host's "Something else" — REFUSES the
+command. `tool.check` only surfaces `{ decision: 'deny', reason }`; it
+answers `allow` for an approval case so the user is asked once, not twice
+(#406). Both registrations chain `.catch` so a hook error or timeout
+refuses the action (fail closed); the host would otherwise skip a failed
+hook and let the command run.
+
+The dialog is plain text (the host does not style it), laid out as labelled
+lines, with the labels the host's own permission dialog uses:
+
+```text
+Approve destructive command? (sdlc-guard)
+Why: Deletes files (file.delete)
+Target: /tmp/build-cache
+Command:
+    rm -rf /tmp/build-cache
+```
+
+A command longer than 450 characters is cut in the middle, so its start and
+its end are both visible; the full text is in the transcript.
 
 ## Control-plane writes
 
