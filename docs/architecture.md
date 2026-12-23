@@ -68,9 +68,11 @@ These are real Claude Code function-hook mods built against the same engine decl
 What is not yet shared:
 
 - The repository does not import the kit's workflow and planning engines. `workflow-conductor`
-  drives them through the kit CLI instead. It handles only `feature-development` and `bug-fix`: the
-  kit decides what is next, the mod keeps only the run pointer, and it refuses without a kit or for
-  any other workflow. Gate 2 (#49) is still open for the governance that has not moved to kit
+  drives them through the kit CLI instead. It runs `feature-development` and `bug-fix` as kit runs:
+  the kit decides what is next, the mod keeps only the run pointer, and it refuses without a kit. For
+  any other work kind, `/workflow route` and `/workflow orchestrate` hand the request to the kit's
+  universal work route and orchestration (`kit work route`, `kit work orchestrate`, Kit 2.14.0 or
+  later). Gate 2 (#49) is still open for the governance that has not moved to kit
   contracts yet.
 - The TDD write gate is the kit's: `tdd-conductor` stores the phase and asks the kit for the
   transition (Kit ADR-0051) and, with a kit that ships it, for the write verdict (Kit ADR-0052): with
