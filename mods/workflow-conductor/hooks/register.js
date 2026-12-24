@@ -1008,7 +1008,8 @@ var IDLE = {
   task: "",
   stage: "",
   status: "none",
-  blockers: []
+  blockers: [],
+  source: "kit"
 };
 var conductor = atom({ plugin: "workflow-conductor", key: "conductor" }, IDLE, {
   shape: "conductor-1"
@@ -1045,7 +1046,8 @@ async function publishKit($, workflow, featureId, state) {
         task: featureId,
         stage: "",
         status: "active",
-        blockers: [state.message]
+        blockers: [state.message],
+        source: "kit"
       };
     }
     const action2 = state.action;
@@ -1056,7 +1058,8 @@ async function publishKit($, workflow, featureId, state) {
       task: featureId,
       stage: action2.taskId !== void 0 ? `${action2.taskId} ${action2.phase ?? ""}`.trim() : action2.requiredAction,
       status: completed ? "completed" : "active",
-      blockers: [...action2.blockingQuestions]
+      blockers: [...action2.blockingQuestions],
+      source: "kit"
     };
   });
 }
@@ -1089,7 +1092,8 @@ async function kitAdvance($, stored, rest) {
   if (rest.length > 0) return "A kit run advances by itself. Run /workflow advance with no target.";
   const state = await currentKit($, stored.featureId);
   if (!state.ok) return state.message;
-  if (state.action.requiredAction === "run.completed") return `Kit run ${stored.featureId} is complete.`;
+  if (state.action.requiredAction === "run.completed")
+    return `Kit run ${stored.featureId} is complete.`;
   const mode = kitModeOf(stored.workflow) ?? "feature";
   const outcome = await runKitPhase(kitLaunch($), kitReadFile($), mode, state.action);
   const after = await currentKit($, stored.featureId);
@@ -1101,7 +1105,8 @@ ${after.ok ? renderKitAction(after.action, mode) : after.message}`;
 async function kitRunLoop($, stored) {
   const state = await currentKit($, stored.featureId);
   if (!state.ok) return state.message;
-  if (state.action.requiredAction === "run.completed") return `Kit run ${stored.featureId} is complete.`;
+  if (state.action.requiredAction === "run.completed")
+    return `Kit run ${stored.featureId} is complete.`;
   const mode = kitModeOf(stored.workflow) ?? "feature";
   const outcome = await runKitOrchestration(kitLaunch($), kitReadFile($), mode, stored.featureId);
   const after = await currentKit($, stored.featureId);
@@ -1183,7 +1188,8 @@ async function orchestrateText($, rest) {
     lines.push(`Intent: ${primary.kind ?? ""} (${((primary.confidence ?? 0) * 100).toFixed(0)}%)`);
   }
   if (result.intent?.desiredMaturity) lines.push("Maturity: " + result.intent.desiredMaturity);
-  if (result.intent?.autonomyCeiling) lines.push("Autonomy ceiling: " + result.intent.autonomyCeiling);
+  if (result.intent?.autonomyCeiling)
+    lines.push("Autonomy ceiling: " + result.intent.autonomyCeiling);
   if (result.intent?.riskCeiling) lines.push("Risk ceiling: " + result.intent.riskCeiling);
   lines.push("", "Context:");
   lines.push("  Artifacts: " + (result.context?.existingArtifacts?.length ?? 0));

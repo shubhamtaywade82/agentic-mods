@@ -16,7 +16,12 @@ import {
 import type { GateState } from '../types'
 import { blockedMessage, gateLines, gateOf } from './kit-gate'
 
-const IDLE: GateState = { verdict: 'UNKNOWN', phase: 'idle', reason: 'no TDD cycle started' }
+const IDLE: GateState = {
+  verdict: 'UNKNOWN',
+  phase: 'idle',
+  reason: 'no TDD cycle started',
+  source: 'kit',
+}
 const gate = atom({ plugin: 'tdd-conductor', key: 'gate' } as const, IDLE, { shape: 'gate-1' })
 
 async function commandOf($: EngineInterface): Promise<string[] | null> {
@@ -51,7 +56,7 @@ async function publish(
   reason: string,
 ): Promise<void> {
   await $.store.set('phase', phase)
-  await update($, gate, () => ({ verdict, phase, reason: truncate(reason, 200) }))
+  await update($, gate, () => ({ verdict, phase, reason: truncate(reason, 200), source: 'kit' }))
 }
 
 /** Runs the configured test command for one file. Output is returned for classification. */
