@@ -1008,7 +1008,8 @@ var IDLE = {
   task: "",
   stage: "",
   status: "none",
-  blockers: []
+  blockers: [],
+  source: "kit"
 };
 var conductor = atom({ plugin: "workflow-conductor", key: "conductor" }, IDLE, {
   shape: "conductor-1"
@@ -1045,7 +1046,8 @@ async function publishKit($, workflow, featureId, state) {
         task: featureId,
         stage: "",
         status: "active",
-        blockers: [state.message]
+        blockers: [state.message],
+        source: "kit"
       };
     }
     const action2 = state.action;
@@ -1056,7 +1058,8 @@ async function publishKit($, workflow, featureId, state) {
       task: featureId,
       stage: action2.taskId !== void 0 ? `${action2.taskId} ${action2.phase ?? ""}`.trim() : action2.requiredAction,
       status: completed ? "completed" : "active",
-      blockers: [...action2.blockingQuestions]
+      blockers: [...action2.blockingQuestions],
+      source: "kit"
     };
   });
 }
