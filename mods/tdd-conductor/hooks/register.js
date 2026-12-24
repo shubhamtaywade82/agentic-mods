@@ -374,7 +374,12 @@ function gateLines(gate2) {
 }
 
 // mods/tdd-conductor/src/register.tsx
-var IDLE = { verdict: "UNKNOWN", phase: "idle", reason: "no TDD cycle started" };
+var IDLE = {
+  verdict: "UNKNOWN",
+  phase: "idle",
+  reason: "no TDD cycle started",
+  source: "kit"
+};
 var gate = atom({ plugin: "tdd-conductor", key: "gate" }, IDLE, { shape: "gate-1" });
 async function commandOf($) {
   try {
@@ -392,7 +397,7 @@ async function phaseOf($) {
 }
 async function publish($, phase, verdict, reason) {
   await $.store.set("phase", phase);
-  await update($, gate, () => ({ verdict, phase, reason: truncate(reason, 200) }));
+  await update($, gate, () => ({ verdict, phase, reason: truncate(reason, 200), source: "kit" }));
 }
 async function runTests($, testPath) {
   const command = await commandOf($);
