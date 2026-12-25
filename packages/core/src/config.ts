@@ -199,6 +199,12 @@ export function parseConfig(input: unknown): ConfigParse {
     asPositive,
     value.evidence.maxAgeMinutes,
   )
+  // A repository may ask for fresher evidence than the default, never for older.
+  const oldestAllowed = defaultConfig().evidence.maxAgeMinutes
+  if (value.evidence.maxAgeMinutes > oldestAllowed) {
+    errors.push(`evidence.maxAgeMinutes may only lower the default; ${oldestAllowed} is in use`)
+    value.evidence.maxAgeMinutes = oldestAllowed
+  }
   value.evidence.gateMode = read(evidence, 'evidence', 'gateMode', asMode, value.evidence.gateMode)
   value.evidence.runTimeoutMs = read(
     evidence,

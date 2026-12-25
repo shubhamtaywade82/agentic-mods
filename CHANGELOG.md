@@ -9,6 +9,11 @@
 - `mod-firewall` refuses a mod's write to the files that configure mods (`config.json`, `tdd.json`
   and the other operator files under `.agentic-mods/`), and refuses mods it does not know any write
   under that folder. These two hold in every firewall mode.
+- `evidence-gate` cannot be loosened from `.agentic-mods/config.json`. `evidence.gateMode` `warn` and
+  `observe` are ignored, `evidence.maxAgeMinutes` may only lower the 30 minute default, and a
+  repository with no evidence commands (or a config that is not JSON) is refused instead of warned.
+  Breaking for repositories that relied on those: declare `evidence.commands`, and run
+  `/evidence run` before commit, push or pull request.
 - `incident-timeline` 0.3.0 enforces the strict command profile it announces: while an incident is
   open, a destructive command runs only after its code is typed, and an always-block one is refused.
   Until now only `command-guard` did this, and no preset installs it. `command-guard` 0.3.0 leaves

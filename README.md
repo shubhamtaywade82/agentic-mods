@@ -174,7 +174,7 @@ and their defaults used.
 }
 ```
 
-With `evidence.strength.required` set to `true`, a git commit, push or pull request is gated on the latest `/evidence-strength` run: it must be PASS, measured on the repository state it is checked against, and no older than `maxAgeMinutes`. A run that is incomplete, stale, or from a changed tree is refused with its reason. The mutation threshold belongs to the kit (`verification.strength` in the project profile). `gateMode` applies as it does to the checks: `warn` shows the reason and never refuses.
+With `evidence.strength.required` set to `true`, a git commit, push or pull request is gated on the latest `/evidence-strength` run: it must be PASS, measured on the repository state it is checked against, and no older than `maxAgeMinutes`. A run that is incomplete, stale, or from a changed tree is refused with its reason. The mutation threshold belongs to the kit (`verification.strength` in the project profile). The gate always enforces: `gateMode` `warn` or `observe` in a repository is ignored, because a repository may tighten the gate and never loosen it. `maxAgeMinutes` may only lower the 30 minute default.
 
 Commands are argv arrays and run without a shell. Other state files live under `.agentic-mods/`
 (see `docs/architecture.md`).
@@ -183,8 +183,9 @@ Commands are argv arrays and run without a shell. Other state files live under `
 
 - Evidence is only PASS after a configured command exits 0 under `/evidence run`. Observed tool
   output is never treated as a pass, because the engine's Bash result carries no exit code.
-- With no evidence commands configured, git gates warn instead of blocking. Configure `evidence.commands`
-  and the gate enforces `gateMode`.
+- With no evidence commands configured, git gates refuse. Configure `evidence.commands`.
+- The commands that count as checks come from the repository's config, so a command that always
+  succeeds passes. Trusted check commands have to come from the Kit, which has no setting for them yet.
 - Completion of a turn cannot be blocked. Gates attach to git commit, push and PR creation instead.
 - Architecture and migration checks read the text of an edit. For an Edit that is only the new text,
   a violation that spans the edit boundary can be missed.

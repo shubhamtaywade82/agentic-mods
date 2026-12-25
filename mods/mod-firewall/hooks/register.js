@@ -648,6 +648,11 @@ function parseConfig(input) {
     asPositive,
     value.evidence.maxAgeMinutes
   );
+  const oldestAllowed = defaultConfig().evidence.maxAgeMinutes;
+  if (value.evidence.maxAgeMinutes > oldestAllowed) {
+    errors.push(`evidence.maxAgeMinutes may only lower the default; ${oldestAllowed} is in use`);
+    value.evidence.maxAgeMinutes = oldestAllowed;
+  }
   value.evidence.gateMode = read(evidence, "evidence", "gateMode", asMode, value.evidence.gateMode);
   value.evidence.runTimeoutMs = read(
     evidence,

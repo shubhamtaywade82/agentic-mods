@@ -18,6 +18,7 @@ import {
   parseStrengthVerdict,
   type GitRunner,
   fingerprintFiles,
+  GATE_MODE,
   gateDecision,
   isCheckName,
   loadConfig,
@@ -233,9 +234,18 @@ async function runCheck(
 
 function summaryOf(snap: Snapshot): string {
   const lines = snap.statuses.map((item) => `${item.check}: ${item.verdict} (${item.reason})`)
-  const notice = snap.configured
-    ? []
-    : ['No evidence commands are configured in .agentic-mods/config.json, so git gates only warn.']
+  const notice: string[] = []
+  if (!snap.configured) {
+    notice.push(
+      'No evidence commands are configured in .agentic-mods/config.json, so git gates refuse.',
+    )
+  }
+  const requested = snap.config.evidence.gateMode
+  if (requested !== GATE_MODE) {
+    notice.push(
+      `gateMode "${requested}" is ignored: a repository cannot loosen the evidence gate.`,
+    )
+  }
   return [`evidence: ${snap.overall}`, ...lines, ...notice].join('\n')
 }
 
@@ -356,23 +366,27 @@ export function register(on: On): void {
         reason: 'no checks are required, so nothing was verified',
       })
     }
+    // No check can pass without commands. A missing setting refuses; it does not loosen the gate.
+    if (!snap.configured && snap.statuses.length > 0) {
+      findings.push({
+        check: 'config',
+        verdict: 'UNKNOWN',
+        reason: 'no evidence commands are declared in .agentic-mods/config.json',
+      })
+    }
     const statuses = [...snap.statuses, ...findings]
     for (const action of actions) {
-      // Without configured commands no check can ever pass, so enforcing would refuse every commit.
-      const mode = snap.configured ? snap.config.evidence.gateMode : 'warn'
-      const decision = gateDecision(action, statuses, mode)
-      if (decision.decision === 'block') return { deny: describeDecision(decision) }
-      if (decision.decision === 'warn') $.ui.toast(describeDecision(decision))
+      const decision = gateDecision(action, statuses, GATE_MODE)
+      if (decision.decision !== 'allow') return { deny: describeDecision(decision) }
       if (strengthCheck !== null && strengthCheck.verdict !== 'PASS') {
         const label = action === 'pr-create' ? 'pull request' : action
         const strengthDecision = violation(
-          mode,
+          GATE_MODE,
           'evidence-gate',
           `${label} needs a current test strength run: ${strengthCheck.verdict} (${strengthCheck.reason})`,
           'Run /evidence-strength to measure it, then retry.',
         )
-        if (strengthDecision.decision === 'block') return { deny: describeDecision(strengthDecision) }
-        if (strengthDecision.decision === 'warn') $.ui.toast(describeDecision(strengthDecision))
+        if (strengthDecision.decision !== 'allow') return { deny: describeDecision(strengthDecision) }
       }
     }
     return next(e)
