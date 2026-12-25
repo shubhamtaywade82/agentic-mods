@@ -122,7 +122,9 @@ function tokenize(segment) {
 }
 var WRAPPERS = /* @__PURE__ */ new Set(["env", "time", "sudo", "nohup", "command", "exec", "nice"]);
 function argvOf(segment) {
-  const tokens = tokenize(segment);
+  return programOf(tokenize(segment));
+}
+function programOf(tokens) {
   let index = 0;
   while (index < tokens.length) {
     const token = tokens[index] ?? "";
@@ -252,15 +254,13 @@ function checkOf(argv) {
       return rubyCheckOf(base, argv, positional);
   }
 }
-function gitActionOf(argv) {
-  if (argv[0] === "gh") {
-    return argv[1] === "pr" && argv[2] === "create" ? "pr-create" : null;
-  }
-  if (argv[0] !== "git") return null;
+function gitInvocation(argv) {
+  const directories = [];
   let index = 1;
   while (index < argv.length) {
     const token = argv[index] ?? "";
     if (token === "-C" || token === "-c" || token === "--git-dir" || token === "--work-tree") {
+      if (token === "-C") directories.push(argv[index + 1] ?? "");
       index += 2;
       continue;
     }
@@ -270,7 +270,14 @@ function gitActionOf(argv) {
     }
     break;
   }
-  const subcommand = argv[index];
+  return { globals: argv.slice(1, index), directories, subcommand: argv[index] };
+}
+function gitActionOf(argv) {
+  if (argv[0] === "gh") {
+    return argv[1] === "pr" && argv[2] === "create" ? "pr-create" : null;
+  }
+  if (argv[0] !== "git") return null;
+  const { subcommand } = gitInvocation(argv);
   if (subcommand === "commit") return "commit";
   if (subcommand === "push") return "push";
   return null;

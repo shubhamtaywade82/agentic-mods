@@ -68,7 +68,11 @@ const WRAPPERS = new Set(['env', 'time', 'sudo', 'nohup', 'command', 'exec', 'ni
 
 /** The argv of a simple command after wrappers and `VAR=value` prefixes. */
 export function argvOf(segment: string): string[] {
-  const tokens = tokenize(segment)
+  return programOf(tokenize(segment))
+}
+
+/** `argvOf` for words that are already tokenized. */
+export function programOf(tokens: readonly string[]): string[] {
   let index = 0
   while (index < tokens.length) {
     const token = tokens[index] ?? ''
@@ -207,16 +211,18 @@ function checkOf(argv: readonly string[]): CheckName | null {
   }
 }
 
-/** The git or gh action a simple command performs, if it is one of the gated actions. */
-export function gitActionOf(argv: readonly string[]): GitAction | null {
-  if (argv[0] === 'gh') {
-    return argv[1] === 'pr' && argv[2] === 'create' ? 'pr-create' : null
-  }
-  if (argv[0] !== 'git') return null
+/** A `git ...` argv split into its global options, its `-C` directories and its subcommand. */
+export function gitInvocation(argv: readonly string[]): {
+  globals: string[]
+  directories: string[]
+  subcommand: string | undefined
+} {
+  const directories: string[] = []
   let index = 1
   while (index < argv.length) {
     const token = argv[index] ?? ''
     if (token === '-C' || token === '-c' || token === '--git-dir' || token === '--work-tree') {
+      if (token === '-C') directories.push(argv[index + 1] ?? '')
       index += 2
       continue
     }
@@ -226,7 +232,16 @@ export function gitActionOf(argv: readonly string[]): GitAction | null {
     }
     break
   }
-  const subcommand = argv[index]
+  return { globals: argv.slice(1, index), directories, subcommand: argv[index] }
+}
+
+/** The git or gh action a simple command performs, if it is one of the gated actions. */
+export function gitActionOf(argv: readonly string[]): GitAction | null {
+  if (argv[0] === 'gh') {
+    return argv[1] === 'pr' && argv[2] === 'create' ? 'pr-create' : null
+  }
+  if (argv[0] !== 'git') return null
+  const { subcommand } = gitInvocation(argv)
   if (subcommand === 'commit') return 'commit'
   if (subcommand === 'push') return 'push'
   return null

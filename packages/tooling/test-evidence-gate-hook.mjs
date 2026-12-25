@@ -10,6 +10,11 @@
  * evidence goes through, and warn mode warns instead of refusing. The refusal names the Kit
  * decision for the action's own kind (kind=commit, kind=push, kind=pull-request).
  *
+ * Integrity: evidence counts only for the tree it was measured on. An edit made while a check ran,
+ * a line that changes the tree before the git action, a git action aimed at another repository, a
+ * session started in a subdirectory, an unreadable file and an empty list of required checks are all
+ * refused. /verify-run honours evidence.runTimeoutMs.
+ *
  *   node packages/tooling/test-evidence-gate-hook.mjs
  */
 import { build } from 'esbuild'
@@ -31,22 +36,73 @@ export async function read($, a) { return $.atoms.has(a) ? $.atoms.get(a) : a.in
 export async function update($, a, fn) { $.atoms.set(a, fn(await read($, a))) }
 `
 
-/** A fake engine: config, store, clock, git and check processes, UI sinks. */
-function engine(gateMode) {
+/** Splits `git -C a -C b <args>` into the directories and the remaining arguments. */
+function gitParts(argv) {
+  const directories = []
+  let index = 1
+  while (argv[index] === '-C') {
+    directories.push(argv[index + 1])
+    index += 2
+  }
+  return { directories, args: argv.slice(index) }
+}
+
+/**
+ * A fake engine: config, store, clock, git and check processes, UI sinks. The repository root is
+ * /repo; a directory whose name contains `other` belongs to a second repository.
+ */
+function engine(gateMode, required = ['build']) {
   const config = {
-    evidence: { required: ['build'], commands: { build: [['npm', 'run', 'build']] }, gateMode },
+    evidence: { required, commands: { build: [['npm', 'run', 'build']] }, gateMode },
   }
   const store = new Map()
-  const state = { head: 'a'.repeat(40), checkExit: 0, now: 1_700_000_000_000, toasts: [] }
+  const state = {
+    head: 'a'.repeat(40),
+    checkExit: 0,
+    now: 1_700_000_000_000,
+    toasts: [],
+    status: '',
+    files: {},
+    subdirectory: false,
+    unhashable: false,
+    onCheck: () => {},
+    timeouts: [],
+  }
+  // What $.fs sees: an absolute path under the root, or a path relative to the session directory.
+  const fileAt = (path) => {
+    if (path.startsWith('/repo/')) return state.files[path.slice('/repo/'.length)]
+    return state.subdirectory ? undefined : state.files[path]
+  }
+  const done = (stdout, exitCode = 0) => ({ exitCode, stdout, stderr: '' })
+  const git = (argv) => {
+    const { directories, args } = gitParts(argv)
+    if (args[0] === 'rev-parse' && args[1] === '--show-toplevel') {
+      const last = directories.at(-1) ?? ''
+      return done(last.includes('other') ? '/other\n' : '/repo\n')
+    }
+    if (args[0] === 'rev-parse') return done(`${state.head}\n`)
+    if (args[0] === 'status') return done(state.status)
+    if (args[0] === 'hash-object') {
+      if (state.unhashable) return done('', 128)
+      const paths = args.slice(args.indexOf('--') + 1)
+      return done(
+        paths.map((path) => `blob-${Buffer.from(state.files[path] ?? '').toString('hex')}\n`).join(''),
+      )
+    }
+    return done('')
+  }
   const $ = {
     atoms: new Map(),
     fs: {
       read: async (path) => {
         if (path.endsWith('config.json')) return JSON.stringify(config)
-        throw new Error('ENOENT: no such file')
+        const content = fileAt(path)
+        if (content === undefined) throw new Error('ENOENT: no such file')
+        return content
       },
-      stat: async () => {
-        throw new Error('ENOENT: no such file')
+      stat: async (path) => {
+        if (fileAt(path) === undefined) throw new Error('ENOENT: no such file')
+        return { kind: 'file' }
       },
       write: async () => undefined,
     },
@@ -57,12 +113,11 @@ function engine(gateMode) {
     },
     clock: { now: async () => state.now },
     process: {
-      run: async (argv) => {
-        if (argv[0] === 'git' && argv[1] === 'rev-parse')
-          return { exitCode: 0, stdout: `${state.head}\n`, stderr: '' }
-        if (argv[0] === 'git' && argv[1] === 'status')
-          return { exitCode: 0, stdout: '', stderr: '' }
-        return { exitCode: state.checkExit, stdout: '', stderr: '' }
+      run: async (argv, init) => {
+        if (argv[0] === 'git') return git(argv)
+        state.timeouts.push(init?.timeoutMs)
+        state.onCheck()
+        return done('', state.checkExit)
       },
     },
     command: { register: async () => undefined },
@@ -216,6 +271,109 @@ try {
       }
     }
   }
+
+  // Integrity. Each case records passing evidence first, then does what must not be trusted.
+  const dirty = (state, path = 'f.txt') => {
+    state.status = ` M ${path}\u0000`
+    state.files[path] = 'one'
+  }
+  const commit = 'git commit -m "change"'
+  const integrity = [
+    {
+      label: 'a file edited while the check ran',
+      setup: (state) => {
+        dirty(state)
+        state.onCheck = () => void (state.files['f.txt'] = 'two')
+      },
+      command: commit,
+      refused: /build STALE/,
+    },
+    {
+      label: 'a session in a subdirectory, a changed file edited again',
+      setup: (state) => {
+        dirty(state, 'sub/f.txt')
+        state.subdirectory = true
+      },
+      after: (state) => void (state.files['sub/f.txt'] = 'two'),
+      command: commit,
+      refused: /build STALE/,
+    },
+    {
+      label: 'a changed file that cannot be read',
+      setup: (state) => {
+        state.status = ' M big.bin\u0000'
+        state.unhashable = true
+      },
+      command: commit,
+      refused: /build UNKNOWN/,
+    },
+    { label: 'no required checks', required: [], command: commit, refused: /required UNKNOWN/ },
+    ...[
+      'echo x >> f.txt && git commit -am y',
+      'sed -i s/one/two/ f.txt; git commit -am y',
+      'npm run codegen && git commit -am y',
+      'echo "$(rm f.txt)" && git commit -am y',
+      'git commit -m a && git push origin HEAD',
+      'git -C ../other push',
+      'cd ../other && git commit -m x',
+      'cd "$TARGET" && git commit -m x',
+      'GIT_DIR=/other/.git git push',
+      'git --git-dir=/other/.git commit -m x',
+    ].map((command) => ({ label: `\`${command}\``, command, refused: /line UNKNOWN/ })),
+    ...[
+      'git add -A && git commit -m "feat(x): y"',
+      'git status && git commit -m x',
+      'cd /repo && git commit -m "feat(x): y"',
+      'git -C /repo push',
+      'git push origin HEAD && gh pr create --fill',
+    ].map((command) => ({ label: `\`${command}\``, command, refused: null })),
+    {
+      label: 'a deleted file',
+      setup: (state) => void (state.status = ' D gone.txt\u0000'),
+      command: commit,
+      refused: null,
+    },
+  ]
+  for (const scenario of integrity) {
+    const { $, state } = engine('enforce', scenario.required)
+    const call = mount(register)
+    scenario.setup?.(state)
+    await call('command.run', { command: 'evidence' }, $, { args: 'run build' })
+    state.onCheck = () => {}
+    scenario.after?.(state)
+    const result = await call('tool.call', { tool: 'Bash' }, $, {
+      tool: 'Bash',
+      command: scenario.command,
+    })
+    const deny = typeof result?.deny === 'string' ? result.deny : ''
+    const ok = scenario.refused === null ? result?.passed === true : scenario.refused.test(deny)
+    expect(
+      `evidence-gate integrity: ${scenario.label} -> ${scenario.refused ? 'refused' : 'allowed'}`,
+      ok,
+      `got ${JSON.stringify(result)}`,
+    )
+  }
+
+  // /verify-run runs the same declared commands, so it must give them the same time.
+  const verifyFile = join(dir, 'verify.mjs')
+  await build({
+    entryPoints: [join(ROOT, 'mods', 'verify', 'src', 'register.tsx')],
+    outfile: verifyFile,
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    target: 'node22',
+    alias: { '@agentic-mods/core': CORE_ENTRY, 'claude-code': hostFile },
+    logLevel: 'silent',
+  })
+  const verify = await import(pathToFileURL(verifyFile).href)
+  const { $, state } = engine('enforce')
+  await mount(verify.register)('command.run', { command: 'verify-run' }, $, { args: 'build' })
+  expect(
+    'verify-run passes evidence.runTimeoutMs to the engine',
+    state.timeouts[0] === 300_000,
+    `timeoutMs ${state.timeouts[0]}`,
+  )
 } catch (error) {
   failures++
   run(`evidence-gate hook harness: ${error instanceof Error ? error.message : String(error)}`, {

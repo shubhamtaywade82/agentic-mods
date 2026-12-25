@@ -820,6 +820,7 @@ function renderCheckRuns(runs2) {
 }
 
 // mods/verify/src/register.tsx
+var MAX_TIMEOUT_MS = 6e5;
 var runs = [];
 function strField(e, key) {
   if (typeof e !== "object" || e === null) return void 0;
@@ -850,8 +851,9 @@ function register(on) {
     }
     const selection = selectCheck(config, requested);
     if (!selection.ok) return { text: `verify: ${selection.reason}` };
+    const timeoutMs = Math.min(config.evidence.runTimeoutMs, MAX_TIMEOUT_MS);
     const run = await runSelectedCheck(selection, async (argv) => {
-      const res = await $.process.run([...argv]);
+      const res = await $.process.run([...argv], { timeoutMs });
       return { exitCode: res.exitCode ?? 1, output: `${res.stdout ?? ""}${res.stderr ?? ""}` };
     });
     runs.push(run);
