@@ -7,7 +7,9 @@
 
 import { splitSimple } from '../../../plugins/sdlc-guard/policies/bash-control-plane'
 import { parseCommand } from '../../../plugins/sdlc-guard/policies/command-parser'
-import { gitActionOf, gitInvocation, programOf } from './classify'
+import { gitActionOf, readGitActions } from './git-actions'
+import { baseName, gitInvocation, unwrap } from './shell-commands'
+import { joinContinuedLines, shellView } from './shell-text'
 
 export type GitLine = {
   /** Why the recorded evidence cannot cover this line, or null. */
@@ -17,11 +19,31 @@ export type GitLine = {
 }
 
 const LEAVES_TREE_ALONE = new Set([
-  ':', '[', 'cat', 'echo', 'false', 'grep', 'head', 'ls', 'printf', 'pwd', 'set', 'tail', 'test',
-  'true', 'wc',
+  ':',
+  '[',
+  'cat',
+  'echo',
+  'false',
+  'grep',
+  'head',
+  'ls',
+  'printf',
+  'pwd',
+  'set',
+  'tail',
+  'test',
+  'true',
+  'wc',
 ])
 const GIT_LEAVES_TREE_ALONE = new Set([
-  'add', 'diff', 'fetch', 'log', 'push', 'rev-parse', 'show', 'status',
+  'add',
+  'diff',
+  'fetch',
+  'log',
+  'push',
+  'rev-parse',
+  'show',
+  'status',
 ])
 const RELOCATION = /^GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|NAMESPACE)=/
 const OTHER_WORK_TREE = /^(--git-dir|--work-tree)(=|$)|^core\.worktree=/i
@@ -29,68 +51,9 @@ const UNRESOLVABLE = /^-|^$|[$`*?[{~]/
 
 // `"$(cat <<'EOF' ... EOF)"` is how a multi-line commit message is usually passed. The quoted
 // delimiter means the body is never expanded, so the whole substitution is plain text.
-const HEREDOC_MESSAGE =
-  /\$\(cat <<[ \t]*(['"])([A-Za-z_]\w*)\1\n(?:(?!\2\n)[^\n]*\n)*\2\n[ \t]*\)/g
+const HEREDOC_MESSAGE = /\$\(cat <<[ \t]*(['"])([A-Za-z_]\w*)\1\n(?:(?!\2\n)[^\n]*\n)*\2\n[ \t]*\)/g
 const READ_ONLY_SUBSTITUTION =
   /\$\((?:cat|date|pwd|git rev-parse|git branch --show-current)(?=[ \t)])[^;&|<>`$()\n]*\)/g
-const QUOTED_HEREDOC = /^<<-?[ \t]*(['"])([A-Za-z_]\w*)\1/
-
-type ShellView = {
-  /** The line without its comments. */
-  code: string
-  /** Text outside every quote: where parentheses open a subshell. */
-  bare: string
-  /** Text outside single quotes and quoted heredocs: where substitutions run. */
-  expandable: string
-  unterminated: boolean
-}
-
-function shellView(line: string): ShellView {
-  let code = ''
-  let bare = ''
-  let expandable = ''
-  let quote: '"' | "'" | null = null
-  let delimiter: string | null = null
-  for (let index = 0; index < line.length; index++) {
-    const char = line[index] ?? ''
-    if (char === '\\' && quote !== "'") {
-      code += char + (line[index + 1] ?? '')
-      index++
-      continue
-    }
-    if (quote !== null) {
-      code += char
-      if (char === quote) quote = null
-      else if (quote === '"') expandable += char
-      continue
-    }
-    if (char === '#' && (index === 0 || /[\s;&|()]/.test(line[index - 1] ?? ''))) {
-      const end = line.indexOf('\n', index)
-      index = (end === -1 ? line.length : end) - 1
-      continue
-    }
-    code += char
-    if (char === '"' || char === "'") {
-      quote = char
-      continue
-    }
-    if (char === '<' && line[index - 1] !== '<') {
-      delimiter ??= QUOTED_HEREDOC.exec(line.slice(index))?.[2] ?? null
-    }
-    bare += char
-    expandable += char
-    if (char === '\n' && delimiter !== null) {
-      const rest = line.slice(index + 1)
-      const end = new RegExp(`^\\t*${delimiter}$`, 'm').exec(rest)
-      const length = end === null ? rest.length : end.index + end[0].length
-      code += rest.slice(0, length)
-      index += length
-      delimiter = null
-    }
-  }
-  return { code, bare, expandable, unterminated: quote !== null }
-}
-
 function leavesTreeAlone(program: readonly string[]): boolean {
   const name = program[0]
   if (name === undefined) return true
@@ -105,9 +68,15 @@ function leavesTreeAlone(program: readonly string[]): boolean {
 /** Reads a line that `analyzeCommand` reports as holding a git action. Fails closed. */
 export function analyzeGitLine(command: string): GitLine {
   const view = shellView(
-    command.replace(HEREDOC_MESSAGE, 'message').replace(READ_ONLY_SUBSTITUTION, 'value'),
+    joinContinuedLines(command)
+      .replace(HEREDOC_MESSAGE, 'message')
+      .replace(READ_ONLY_SUBSTITUTION, 'value'),
   )
   let problem: string | null = view.unterminated ? 'the line has an unclosed quote' : null
+  const read = readGitActions(command)
+  problem ??= read.unreadable[0] ?? null
+  // An action run by another command is not on the tree this walk follows.
+  if (read.indirect) problem ??= 'a git action runs inside another command'
   // What earlier commands in the line did to the tree; it matters once a git action follows.
   let earlier: string | null = null
   let actions = 0
@@ -119,10 +88,12 @@ export function analyzeGitLine(command: string): GitLine {
       problem ??= 'a GIT_ variable points git at another repository'
     }
     const write = splitSimple(argv)
-    const program = programOf(write.words)
+    const program = unwrap(write.words).program
     // A redirection is opened before its command runs, the git action's own included.
     if (write.targets.length > 0) earlier ??= 'the line writes a file before a git action'
-    const action = gitActionOf(program)
+    const [head, ...args] = program
+    const plain = head === undefined ? [] : [baseName(head), ...args]
+    const action = gitActionOf(plain)
     if (action !== null) {
       actions++
       problem ??= earlier
@@ -131,7 +102,7 @@ export function analyzeGitLine(command: string): GitLine {
       if (wrapper.some((word) => word.startsWith('-'))) {
         problem ??= 'a wrapper option can move the git action elsewhere'
       }
-      const git = program[0] === 'git' ? gitInvocation(program) : null
+      const git = plain[0] === 'git' ? gitInvocation(plain) : null
       if (git?.globals.some((option) => OTHER_WORK_TREE.test(option))) {
         problem ??= 'the git action is aimed at another work tree'
       }
@@ -150,7 +121,7 @@ export function analyzeGitLine(command: string): GitLine {
       earlier ??= `the line runs ${program[0]} before a git action`
     }
   }
-  if (actions === 0) problem ??= 'the git action cannot be located in the line'
+  if (actions === 0) problem ??= 'the git action is hidden inside another command or an alias'
   // `<(...)` and `>(...)` run a command too, before the program that reads them.
   if (/\$\(|`/.test(view.expandable) || /[<>]\(/.test(view.bare)) {
     problem ??= 'the line runs a command substitution'

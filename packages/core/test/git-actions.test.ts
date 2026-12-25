@@ -70,7 +70,7 @@ const NOT_AN_ACTION: readonly string[] = [
   'echo "git push"',
   "printf '%s' 'bash -c git push'",
   'command -v git',
-  "cat <<'EOF' > notes.md\ngit push\nEOF",
+  "cat <<'EOF'\ngit push\nEOF",
   '# git push',
   'gh pr view 12',
   'gh api repos/o/r/pulls',
@@ -83,6 +83,10 @@ const NOT_AN_ACTION: readonly string[] = [
   "bash -c 'npm test'",
   'find . -name "*.ts" -exec wc -l {} +',
 ]
+
+test('a here-document written to a file stays in view, as the Kit parser reads it', () => {
+  assert.deepEqual(analyzeCommand("cat <<'EOF' > run.sh\ngit push\nEOF").gitActions, ['push'])
+})
 
 test('a gated git action is found however the line spells it', () => {
   for (const [line, action] of HIDDEN) {
