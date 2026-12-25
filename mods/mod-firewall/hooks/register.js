@@ -895,6 +895,35 @@ function isTrustedMod(name) {
   return isNativeMod(name) || VENDORED_PLUGINS.includes(name);
 }
 
+// packages/core/src/state-policy.ts
+var OPERATOR_FILES = /* @__PURE__ */ new Set([
+  "budgets.json",
+  "compat.json",
+  "config.json",
+  "observability.json",
+  "regression.json",
+  "release.json",
+  "tdd.json"
+]);
+function insideStateDir(path) {
+  const segments = [];
+  for (const segment of path.replace(/\\/g, "/").toLowerCase().split("/")) {
+    if (segment === "..") segments.pop();
+    else if (segment !== "" && segment !== ".") segments.push(segment);
+  }
+  const at = segments.lastIndexOf(STATE_DIR);
+  return at === -1 ? null : segments.slice(at + 1).join("/");
+}
+function stateWriteDenial(origin, path) {
+  if (origin === "engine") return null;
+  const file = insideStateDir(path);
+  if (file === null) return null;
+  if (OPERATOR_FILES.has(file)) {
+    return `${origin} may not write ${STATE_DIR}/${file}: it configures the mods. Edit it yourself.`;
+  }
+  return isTrustedMod(origin) ? null : `${origin} may not write under ${STATE_DIR}/, which holds other mods' state.`;
+}
+
 // mods/mod-firewall/src/register.tsx
 var PLUGIN = "mod-firewall";
 var AUDIT_CAP = 500;
@@ -931,6 +960,30 @@ async function decide($, kind, origin, target, allowed2) {
   }
   return message;
 }
+async function judgeLaunch($, origin, argv) {
+  if (origin !== "engine") {
+    const policy = decideProcess(argv);
+    if (policy.kind !== "allow") {
+      await audit($, {
+        plugin: PLUGIN,
+        kind: "process",
+        origin,
+        target: executableOf(argv),
+        allowed: false,
+        mode: "policy",
+        reason: policy.reason
+      });
+      return `mod-firewall: ${policy.reason}`;
+    }
+  }
+  return decide(
+    $,
+    "process",
+    origin,
+    executableOf(argv),
+    (await loadConfig((path) => $.fs.read(path))).value.firewall.allowProcesses
+  );
+}
 function register(on) {
   on("session.start", async ($, e, next) => {
     await registerCommand($, {
@@ -961,31 +1014,31 @@ function register(on) {
     (_$, e, next) => next.called ? next(e) : { deny: "mod-firewall failed closed on an outbound request." }
   );
   on("process.run", async ($, e, next) => {
-    if (next.origin.plugin !== "engine") {
-      const policy = decideProcess(e.argv);
-      if (policy.kind !== "allow") {
-        await audit($, {
-          plugin: PLUGIN,
-          kind: "process",
-          origin: next.origin.plugin,
-          target: executableOf(e.argv),
-          allowed: false,
-          mode: "policy",
-          reason: policy.reason
-        });
-        return { deny: `mod-firewall: ${policy.reason}` };
-      }
-    }
-    const denial = await decide(
-      $,
-      "process",
-      next.origin.plugin,
-      executableOf(e.argv),
-      (await loadConfig((path) => $.fs.read(path))).value.firewall.allowProcesses
-    );
+    const denial = await judgeLaunch($, next.origin.plugin, e.argv);
     return denial === null ? next(e) : { deny: denial };
   }).catch(
     (_$, e, next) => next.called ? next(e) : { deny: "mod-firewall failed closed on a process launch." }
+  );
+  on("process.spawn", async function* ($, e, next) {
+    const denial = await judgeLaunch($, next.origin.plugin, e.argv);
+    if (denial !== null) return { deny: denial };
+    return yield* next(e);
+  }).catch(async function* (_$, e, next) {
+    if (next.called) return yield* next(e);
+    return { deny: "mod-firewall failed closed on a process launch." };
+  });
+  on("fs.write", async ($, e, next) => {
+    const origin = next.origin.plugin;
+    const denial = stateWriteDenial(origin, e.path);
+    if (denial === null) return next(e);
+    try {
+      await audit($, { plugin: PLUGIN, kind: "write", origin, target: e.path, allowed: false });
+    } catch {
+      $.ui.toast("mod-firewall: a refused write could not be recorded.");
+    }
+    return { deny: `mod-firewall: ${denial}` };
+  }).catch(
+    (_$, e, next) => next.called ? next(e) : { deny: "mod-firewall failed closed on a file write." }
   );
 }
 export {
