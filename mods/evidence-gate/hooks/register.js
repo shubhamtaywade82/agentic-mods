@@ -362,7 +362,9 @@ function tokenize(segment) {
 }
 var WRAPPERS = /* @__PURE__ */ new Set(["env", "time", "sudo", "nohup", "command", "exec", "nice"]);
 function argvOf(segment) {
-  const tokens = tokenize(segment);
+  return programOf(tokenize(segment));
+}
+function programOf(tokens) {
   let index = 0;
   while (index < tokens.length) {
     const token = tokens[index] ?? "";
@@ -492,15 +494,13 @@ function checkOf(argv) {
       return rubyCheckOf(base, argv, positional);
   }
 }
-function gitActionOf(argv) {
-  if (argv[0] === "gh") {
-    return argv[1] === "pr" && argv[2] === "create" ? "pr-create" : null;
-  }
-  if (argv[0] !== "git") return null;
+function gitInvocation(argv) {
+  const directories = [];
   let index = 1;
   while (index < argv.length) {
     const token = argv[index] ?? "";
     if (token === "-C" || token === "-c" || token === "--git-dir" || token === "--work-tree") {
+      if (token === "-C") directories.push(argv[index + 1] ?? "");
       index += 2;
       continue;
     }
@@ -510,7 +510,14 @@ function gitActionOf(argv) {
     }
     break;
   }
-  const subcommand = argv[index];
+  return { globals: argv.slice(1, index), directories, subcommand: argv[index] };
+}
+function gitActionOf(argv) {
+  if (argv[0] === "gh") {
+    return argv[1] === "pr" && argv[2] === "create" ? "pr-create" : null;
+  }
+  if (argv[0] !== "git") return null;
+  const { subcommand } = gitInvocation(argv);
   if (subcommand === "commit") return "commit";
   if (subcommand === "push") return "push";
   return null;
@@ -631,6 +638,186 @@ function analyzeCommand(command) {
     }
   }
   return { checks, gitActions, dangers };
+}
+
+// plugins/sdlc-guard/policies/heredoc.ts
+var DATA_CONSUMERS = /* @__PURE__ */ new Set(["cat", "gh"]);
+var SQL_CLIENTS = /* @__PURE__ */ new Set(["psql", "mysql", "sqlite3"]);
+function operatorLine(input, at) {
+  const start = input.lastIndexOf("\n", at - 1) + 1;
+  const end = input.indexOf("\n", at);
+  return input.slice(start, end === -1 ? input.length : end);
+}
+function feedsDataConsumer(line) {
+  if (/[|>`]|\$\(/.test(line)) return false;
+  return DATA_CONSUMERS.has(line.trim().split(/\s+/)[0] ?? "");
+}
+function sqlClientOn(line) {
+  for (const word of line.split(/[\s;&|()<>]+/)) {
+    const name = word.replace(/["']/g, "").split("/").pop() ?? "";
+    if (SQL_CLIENTS.has(name)) return name;
+  }
+  return null;
+}
+function openHeredoc(input, at, readQuoted2) {
+  let i = at + 2;
+  const stripTabs = input[i] === "-";
+  if (stripTabs) i += 1;
+  while (input[i] === " " || input[i] === "	") i += 1;
+  if (input[i] === "\\") i += 1;
+  let delimiter;
+  let next;
+  if (input[i] === '"' || input[i] === "'") {
+    [delimiter, next] = readQuoted2(input, i + 1, input[i]);
+  } else {
+    let j = i;
+    while (j < input.length && !/[\s;&|()<>`]/.test(input[j])) j += 1;
+    delimiter = input.slice(i, j);
+    next = j;
+  }
+  if (delimiter === "") return null;
+  const line = operatorLine(input, at);
+  const data = feedsDataConsumer(line);
+  return { spec: { delimiter, stripTabs, data, sqlClient: data ? null : sqlClientOn(line) }, next };
+}
+function scanBody(input, from, spec) {
+  let i = from;
+  while (i < input.length) {
+    const lineStart = i;
+    const end = input.indexOf("\n", i);
+    const line = input.slice(i, end === -1 ? input.length : end);
+    i = end === -1 ? input.length : end + 1;
+    if ((spec.stripTabs ? line.replace(/^\t+/, "") : line) === spec.delimiter) {
+      return { text: input.slice(from, lineStart), next: i };
+    }
+  }
+  return { text: input.slice(from), next: input.length };
+}
+function endHeredocLine(input, start, pending) {
+  const specs = pending.splice(0);
+  const sql = [];
+  let i = start;
+  for (const spec of specs) {
+    const body = scanBody(input, i, spec);
+    i = body.next;
+    if (spec.sqlClient !== null) sql.push({ client: spec.sqlClient, text: body.text });
+  }
+  const skipped = specs.length > 0 && specs.every((spec) => spec.data);
+  return { next: skipped ? i : start, sql };
+}
+
+// plugins/sdlc-guard/policies/command-parser.ts
+function isBlank(c) {
+  return c === " " || c === "	";
+}
+function readQuoted(input, start, quote) {
+  let out = "";
+  let i = start;
+  while (i < input.length && input[i] !== quote) {
+    if (quote === '"' && input[i] === "\\" && i + 1 < input.length) {
+      out += input[i + 1];
+      i += 2;
+      continue;
+    }
+    out += input[i];
+    i += 1;
+  }
+  return [out, i + 1];
+}
+function separatorAt(input, i) {
+  const c = input[i];
+  if (c === "|") {
+    if (input[i + 1] === "|") return { value: "seq", width: 2 };
+    if (input[i + 1] === "&") return { value: "pipe", width: 2 };
+    return { value: "pipe", width: 1 };
+  }
+  if (c === "&") return { value: "seq", width: input[i + 1] === "&" ? 2 : 1 };
+  if (c === ";" || c === "(" || c === ")" || c === "`" || c === "\n") {
+    return { value: "seq", width: 1 };
+  }
+  return null;
+}
+function pushHeredocEnd(tokens, input, start, pending) {
+  const end = endHeredocLine(input, start, pending);
+  for (const body of end.sql) tokens.push({ kind: "sql", client: body.client, text: body.text });
+  return end.next;
+}
+function tokenize2(input) {
+  const tokens = [];
+  let word = "";
+  let inWord = false;
+  const pending = [];
+  const flush = () => {
+    if (inWord) tokens.push({ kind: "word", value: word });
+    word = "";
+    inWord = false;
+  };
+  let i = 0;
+  while (i < input.length) {
+    const c = input[i];
+    if (c === '"' || c === "'") {
+      const [text, next] = readQuoted(input, i + 1, c);
+      word += text;
+      inWord = true;
+      i = next;
+      continue;
+    }
+    if (c === "\\" && i + 1 < input.length) {
+      word += input[i + 1];
+      inWord = true;
+      i += 2;
+      continue;
+    }
+    if (c === "<" && input[i + 1] === "<" && input[i + 2] !== "<") {
+      const opened = openHeredoc(input, i, readQuoted);
+      if (opened !== null) {
+        flush();
+        pending.push(opened.spec);
+        i = opened.next;
+        continue;
+      }
+    }
+    const sep = separatorAt(input, i);
+    if (sep) {
+      flush();
+      tokens.push({ kind: "sep", value: sep.value });
+      i += sep.width;
+      if (c === "\n") i = pushHeredocEnd(tokens, input, i, pending);
+      continue;
+    }
+    if (isBlank(c) || c === "\r") {
+      flush();
+    } else {
+      word += c;
+      inWord = true;
+    }
+    i += 1;
+  }
+  flush();
+  return tokens;
+}
+function parseCommand(input) {
+  const commands = [];
+  let argv = [];
+  let piped = false;
+  const endCommand = () => {
+    if (argv.length > 0) commands.push({ argv, piped });
+    argv = [];
+  };
+  for (const token of tokenize2(input)) {
+    if (token.kind === "word") {
+      argv.push(token.value);
+      continue;
+    }
+    if (token.kind === "sql") {
+      commands.push({ argv: [token.client, token.text], piped: false });
+      continue;
+    }
+    endCommand();
+    piped = token.value === "pipe";
+  }
+  endCommand();
+  return commands;
 }
 
 // packages/core/src/util.ts
@@ -931,6 +1118,194 @@ async function workingTreeChanges(run) {
   return parseStatusZ(result.stdout);
 }
 
+// plugins/sdlc-guard/policies/bash-control-plane.ts
+var KEYWORDS = /* @__PURE__ */ new Set(["do", "then", "else", "elif", "if", "while", "until", "done", "fi", "esac", "!", "{", "}", "time"]);
+var NO_PROGRAM = /* @__PURE__ */ new Set(["for", "case", "select"]);
+var ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+var FD_PREFIX = /^(\d*|&)$/;
+var DEV_PATH = /^\/dev\//;
+function redirectOf(word) {
+  const at = word.indexOf(">");
+  if (at === -1) return void 0;
+  let rest = word.slice(at + 1);
+  if (rest.startsWith(">") || rest.startsWith("|")) rest = rest.slice(1);
+  const prefix = word.slice(0, at);
+  if (!rest.startsWith("&")) return { prefix, dup: false, target: rest };
+  const dup = rest.slice(1);
+  return { prefix, dup: /^(\d+|-)$/.test(dup), target: dup };
+}
+function splitRedirects(argv) {
+  const words = [];
+  const targets = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    const word = argv[i];
+    const redirect = redirectOf(word);
+    if (redirect === void 0) {
+      words.push(word);
+      continue;
+    }
+    if (!FD_PREFIX.test(redirect.prefix)) words.push(redirect.prefix);
+    if (redirect.dup) continue;
+    let target = redirect.target;
+    if (target === "") {
+      target = argv[i + 1] ?? "";
+      i += 1;
+    }
+    if (!DEV_PATH.test(target)) targets.push(target);
+  }
+  return { words, targets };
+}
+function programWords(words) {
+  let i = 0;
+  while (i < words.length && (KEYWORDS.has(words[i]) || ASSIGNMENT.test(words[i]))) i += 1;
+  return words.slice(i);
+}
+function baseName(program) {
+  return program.split("/").pop() ?? program;
+}
+function splitSimple(argv) {
+  const { words, targets } = splitRedirects(argv);
+  const body = programWords(words);
+  const first = body[0];
+  const head = first === void 0 || NO_PROGRAM.has(first) ? void 0 : baseName(first);
+  return { head, words: body, targets };
+}
+
+// packages/core/src/git-line.ts
+var LEAVES_TREE_ALONE = /* @__PURE__ */ new Set([
+  ":",
+  "[",
+  "cat",
+  "echo",
+  "false",
+  "grep",
+  "head",
+  "ls",
+  "printf",
+  "pwd",
+  "set",
+  "tail",
+  "test",
+  "true",
+  "wc"
+]);
+var GIT_LEAVES_TREE_ALONE = /* @__PURE__ */ new Set([
+  "add",
+  "diff",
+  "fetch",
+  "log",
+  "push",
+  "rev-parse",
+  "show",
+  "status"
+]);
+var RELOCATION = /^GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|NAMESPACE)=/;
+var OTHER_WORK_TREE = /^(--git-dir|--work-tree)(=|$)|^core\.worktree=/i;
+var UNRESOLVABLE = /^-|^$|[$`*?[{~]/;
+var HEREDOC_MESSAGE = /\$\(cat <<[ \t]*(['"])([A-Za-z_]\w*)\1\n(?:(?!\2\n)[^\n]*\n)*\2\n[ \t]*\)/g;
+var READ_ONLY_SUBSTITUTION = /\$\((?:cat|date|pwd|git rev-parse|git branch --show-current)(?=[ \t)])[^;&|<>`$()\n]*\)/g;
+var QUOTED_HEREDOC = /^<<-?[ \t]*(['"])([A-Za-z_]\w*)\1/;
+function shellView(line) {
+  let code = "";
+  let bare = "";
+  let expandable = "";
+  let quote = null;
+  let delimiter = null;
+  for (let index = 0; index < line.length; index++) {
+    const char = line[index] ?? "";
+    if (char === "\\" && quote !== "'") {
+      code += char + (line[index + 1] ?? "");
+      index++;
+      continue;
+    }
+    if (quote !== null) {
+      code += char;
+      if (char === quote) quote = null;
+      else if (quote === '"') expandable += char;
+      continue;
+    }
+    if (char === "#" && (index === 0 || /[\s;&|()]/.test(line[index - 1] ?? ""))) {
+      const end = line.indexOf("\n", index);
+      index = (end === -1 ? line.length : end) - 1;
+      continue;
+    }
+    code += char;
+    if (char === '"' || char === "'") {
+      quote = char;
+      continue;
+    }
+    if (char === "<" && line[index - 1] !== "<") {
+      delimiter ??= QUOTED_HEREDOC.exec(line.slice(index))?.[2] ?? null;
+    }
+    bare += char;
+    expandable += char;
+    if (char === "\n" && delimiter !== null) {
+      const rest = line.slice(index + 1);
+      const end = new RegExp(`^\\t*${delimiter}$`, "m").exec(rest);
+      const length = end === null ? rest.length : end.index + end[0].length;
+      code += rest.slice(0, length);
+      index += length;
+      delimiter = null;
+    }
+  }
+  return { code, bare, expandable, unterminated: quote !== null };
+}
+function leavesTreeAlone(program) {
+  const name = program[0];
+  if (name === void 0) return true;
+  if (name !== "git") return LEAVES_TREE_ALONE.has(name);
+  const { subcommand } = gitInvocation(program);
+  return GIT_LEAVES_TREE_ALONE.has(subcommand ?? "") && !program.some((word) => word.startsWith("--output"));
+}
+function analyzeGitLine(command) {
+  const view = shellView(
+    command.replace(HEREDOC_MESSAGE, "message").replace(READ_ONLY_SUBSTITUTION, "value")
+  );
+  let problem = view.unterminated ? "the line has an unclosed quote" : null;
+  let earlier = null;
+  let actions = 0;
+  const directories = [];
+  const changedInto = [];
+  for (const { argv } of parseCommand(view.code.replace(/\d*>&(\d+|-)/g, " "))) {
+    if (argv.some((word) => RELOCATION.test(word))) {
+      problem ??= "a GIT_ variable points git at another repository";
+    }
+    const write = splitSimple(argv);
+    const program = programOf(write.words);
+    if (write.targets.length > 0) earlier ??= "the line writes a file before a git action";
+    const action = gitActionOf(program);
+    if (action !== null) {
+      actions++;
+      problem ??= earlier;
+      const git = program[0] === "git" ? gitInvocation(program) : null;
+      if (git?.globals.some((option) => OTHER_WORK_TREE.test(option))) {
+        problem ??= "the git action is aimed at another work tree";
+      }
+      const path = [...changedInto, ...git?.directories ?? []];
+      if (path.some((directory) => UNRESOLVABLE.test(directory))) {
+        problem ??= "the directory of the git action cannot be resolved";
+      } else if (path.length > 0) {
+        directories.push(path);
+      }
+      if (action === "commit") earlier ??= "a commit earlier in the line moves HEAD";
+    } else if (program[0] === "cd" || program[0] === "pushd") {
+      changedInto.push(program.length === 2 ? program[1] ?? "" : "");
+    } else if (program[0] === "popd") {
+      changedInto.push("");
+    } else if (!leavesTreeAlone(program)) {
+      earlier ??= `the line runs ${program[0]} before a git action`;
+    }
+  }
+  if (actions === 0) problem ??= "the git action cannot be located in the line";
+  if (/\$\(|`/.test(view.expandable) || /[<>]\(/.test(view.bare)) {
+    problem ??= "the line runs a command substitution";
+  }
+  if (changedInto.length > 0 && /[()]/.test(view.bare)) {
+    problem ??= "a subshell hides where the git action runs";
+  }
+  return { problem, directories };
+}
+
 // packages/core/src/hash.ts
 var encoder = new TextEncoder();
 async function sha256Hex(text) {
@@ -1010,6 +1385,7 @@ function empty(kit, text, hint) {
 var PANE = "evidence-gate";
 var MAX_RECORDS = 50;
 var MAX_TIMEOUT_MS = 6e5;
+var HASH_BATCH = 200;
 var IDLE = { overall: "UNKNOWN", checks: [], fingerprint: null };
 var STRENGTH_IDLE = {
   verdict: "UNKNOWN",
@@ -1030,22 +1406,48 @@ function runnerOf($) {
     return { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr };
   };
 }
-async function readOrNull($, path) {
+async function repoRoot($, directories = []) {
+  const entered = directories.flatMap((directory) => ["-C", directory]);
+  const result = await runnerOf($)(["git", ...entered, "rev-parse", "--show-toplevel"]);
+  const root = result.stdout.replace(/\r?\n$/, "");
+  return result.exitCode === 0 && root.length > 0 ? root : null;
+}
+async function kindOf($, path) {
   try {
-    return await $.fs.read(path);
+    return (await $.fs.stat(path)).kind;
   } catch {
     return null;
   }
 }
+async function contentIds($, root, paths) {
+  const ids = [];
+  for (let start = 0; start < paths.length; start += HASH_BATCH) {
+    const batch = paths.slice(start, start + HASH_BATCH);
+    const result = await runnerOf($)(["git", "-C", root, "hash-object", "--", ...batch]);
+    const lines = result.stdout.split("\n").filter((line) => line.length > 0);
+    if (result.exitCode !== 0 || lines.length !== batch.length) return null;
+    ids.push(...lines);
+  }
+  return ids;
+}
 async function repoFingerprint($) {
   const run = runnerOf($);
+  const root = await repoRoot($);
   const head = await currentHead(run);
   const changes = await workingTreeChanges(run);
-  if (changes === null) return null;
+  if (root === null || changes === null) return null;
   const entries = [["HEAD", head]];
+  const files = [];
   for (const change of changes) {
-    entries.push([change.path, await readOrNull($, change.path)]);
+    const kind = await kindOf($, `${root}/${change.path}`);
+    if (kind === "dir") entries.push([change.path, "<dir>"]);
+    else if (kind === null && (change.index === "D" || change.worktree === "D")) {
+      entries.push([change.path, null]);
+    } else files.push(change.path);
   }
+  const ids = await contentIds($, root, files);
+  if (ids === null) return null;
+  files.forEach((path, index) => entries.push([path, ids[index] ?? null]));
   return fingerprintFiles(entries);
 }
 async function storedRecords($) {
@@ -1104,6 +1506,7 @@ async function publish($, snap) {
 async function runCheck($, config, check) {
   const commands = config.evidence.commands[check] ?? [];
   const startedAt = await $.clock.now();
+  const before = await repoFingerprint($);
   const timeoutMs = Math.min(config.evidence.runTimeoutMs, MAX_TIMEOUT_MS);
   let exitCode = commands.length === 0 ? null : 0;
   for (const argv of commands) {
@@ -1119,11 +1522,12 @@ async function runCheck($, config, check) {
     }
   }
   const endedAt = await $.clock.now();
+  const after = await repoFingerprint($);
   return {
     check,
     argv: commands[0] ?? [],
     exitCode,
-    fingerprint: await repoFingerprint($),
+    fingerprint: before === after ? after : null,
     ranAt: endedAt,
     durationMs: endedAt - startedAt,
     source: "run"
@@ -1152,6 +1556,20 @@ async function runStrength($) {
   await $.store.set("strengthRun", { verdict: result, ranAt, fingerprint });
   await update($, strength, () => result);
   return result;
+}
+async function lineFindings($, command) {
+  const line = analyzeGitLine(command);
+  let problem = line.problem;
+  if (problem === null && line.directories.length > 0) {
+    const root = await repoRoot($);
+    for (const directories of line.directories) {
+      if (root === null || await repoRoot($, directories) !== root) {
+        problem = "the git action targets another repository";
+      }
+    }
+  }
+  if (problem === null) return [];
+  return [{ check: "line", verdict: "UNKNOWN", reason: `${problem}; run the git command on its own` }];
 }
 function register(on) {
   on("session.start", async ($, e, next) => {
@@ -1205,9 +1623,18 @@ function register(on) {
     const snap = await snapshotOf($);
     await publish($, snap);
     const strengthCheck = snap.config.evidence.strength.required ? await strengthNow($, snap.config) : null;
+    const findings = await lineFindings($, e.command);
+    if (snap.statuses.length === 0 && strengthCheck === null) {
+      findings.push({
+        check: "required",
+        verdict: "UNKNOWN",
+        reason: "no checks are required, so nothing was verified"
+      });
+    }
+    const statuses = [...snap.statuses, ...findings];
     for (const action of actions) {
       const mode = snap.configured ? snap.config.evidence.gateMode : "warn";
-      const decision = gateDecision(action, snap.statuses, mode);
+      const decision = gateDecision(action, statuses, mode);
       if (decision.decision === "block") return { deny: describeDecision(decision) };
       if (decision.decision === "warn") $.ui.toast(describeDecision(decision));
       if (strengthCheck !== null && strengthCheck.verdict !== "PASS") {

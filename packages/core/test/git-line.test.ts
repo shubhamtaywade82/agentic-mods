@@ -15,7 +15,7 @@ const COVERED: readonly string[] = [
   'git push &>/dev/null',
   'git push origin HEAD && gh pr create --fill',
   "git commit -m 'use `foo` and $(bar) literally'",
-  'git commit -m "$(cat <<\'EOF\'\nfix: say \"hi\" (twice) && $(rm f)\n\nbody\nEOF\n)"',
+  'git commit -m "$(cat <<\'EOF\'\nfix: say "hi" (twice) && $(rm f)\n\nbody\nEOF\n)"',
   'gh pr create --title t --body "$(cat body.md)"',
   "# don't forget the message\ngit commit -m x",
   "git commit -F - <<'EOF'\nfix: handle `x`\nEOF",
