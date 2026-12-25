@@ -38,6 +38,10 @@ const steps = [
     'mod-firewall hook end to end (spawned programs, config writes)',
     ['node', 'packages/tooling/test-firewall-hook.mjs'],
   ],
+  [
+    'incident-timeline hook end to end (strict command profile)',
+    ['node', 'packages/tooling/test-incident-hook.mjs'],
+  ],
   ['lint (JavaScript tooling)', ['./node_modules/.bin/eslint', '.']],
   [
     'validate (engine validator, command checks)',

@@ -14,6 +14,11 @@
   repository with no evidence commands (or a config that is not JSON) is refused instead of warned.
   Breaking for repositories that relied on those: declare `evidence.commands`, and run
   `/evidence run` before commit, push or pull request.
+- `incident-timeline` 0.3.0 enforces the strict command profile it announces: while an incident is
+  open, a destructive command runs only after its code is typed, and an always-block one is refused.
+  Until now only `command-guard` did this, and no preset installs it. `command-guard` 0.3.0 leaves
+  the incident hold to `incident-timeline`, so with its default `button` tier a destructive command
+  during an incident asks in the permission dialog and then for the code.
 
 ### Fixed
 

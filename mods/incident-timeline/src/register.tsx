@@ -4,7 +4,9 @@ import type { EngineInterface, On } from 'claude-code'
 import {
   appendJsonLine,
   auditLine,
+  incidentHold,
   redact,
+  shortCode,
   stateRelativePath,
   truncate,
   registerCommand,
@@ -46,7 +48,7 @@ async function openIncident($: EngineInterface, parts: readonly string[]): Promi
   await update($, incident, () => ({ isOpen: true, profile: 'strict' as const, id }))
   await writeLine($, id, 'opened', truncate(titleWords.join(' ') || 'untitled', 200))
   $.ui.toast(`Incident ${id} open: strict command profile on`)
-  return `Incident ${id} opened. Command guard now uses the strict profile.`
+  return `Incident ${id} opened. Destructive commands now need a typed code.`
 }
 
 async function appendRow($: EngineInterface, kind: Kind, body: string): Promise<string> {
@@ -108,6 +110,24 @@ async function writePostmortem($: EngineInterface): Promise<string> {
   return `Postmortem written to ${path}.`
 }
 
+/** The strict command profile: a destructive command runs only after the person types its code. */
+async function holdDenial($: EngineInterface, command: string): Promise<string | null> {
+  const state = await read($, incident)
+  if (!state.isOpen) return null
+  const hold = incidentHold(command)
+  if (hold.kind === 'allow') return null
+  if (hold.kind === 'deny') {
+    return `incident-timeline: refused during incident ${state.id}, ${hold.reason}. The command was not run.`
+  }
+  const code = await shortCode(command, 6)
+  const answer = await $.ui.ask(
+    `Incident ${state.id} is open. ${hold.reason}.\nTo run it, type ${code}. Command: ${command}`,
+  )
+  return answer.trim().toUpperCase() === code
+    ? null
+    : 'incident-timeline: the confirmation code did not match; nothing ran.'
+}
+
 export function register(on: On): void {
   on('session.start', async ($, e, next) => {
     await registerCommand($, {
@@ -116,6 +136,15 @@ export function register(on: On): void {
     })
     return next(e)
   })
+
+  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+    const denial = await holdDenial($, e.command)
+    return denial === null ? next(e) : { deny: denial }
+  }).catch((_$, e, next) =>
+    next.called
+      ? next(e)
+      : { deny: 'incident-timeline failed closed: the command was not judged.' },
+  )
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const state = await read($, incident)
