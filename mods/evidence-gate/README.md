@@ -7,19 +7,6 @@ Runs the configured build, test, lint, type-check and security commands, records
 - `/evidence`
 - `/evidence-strength`
 
-## What the gate refuses
-
-Evidence counts only for the tree it was measured on. Besides a failed, stale or missing check, the gate treats these as not verified. As with any other verdict, `evidence.gateMode` decides whether that blocks or warns.
-
-- a tree that changed while the check was running (the run is recorded as stale)
-- a changed file that cannot be hashed
-- an empty `evidence.required`, unless `evidence.strength.required` is on
-- anything in the same line before the git action that is not known to leave the tree alone, such as `npm test && git commit`, `echo x >> f && git commit` or `git commit && git push`. Run the git command on its own.
-- a git action aimed at another repository through `cd`, `git -C`, `--git-dir` or `GIT_DIR`
-- a command substitution other than `cat`, `date`, `pwd` or `git rev-parse`
-
-It is not a sandbox: a git command it does not recognise (`/usr/bin/git`, `bash -c`, a script) is not gated, ignored files are not fingerprinted, submodule contents are not tracked, and pushing a ref other than the checked-out one is not detected.
-
 ## Shared state
 
 Publishes `status`, `strength` for other mods and the engineering cockpit.
