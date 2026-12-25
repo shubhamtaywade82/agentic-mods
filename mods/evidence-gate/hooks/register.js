@@ -248,6 +248,7 @@ function audit(verdict, risk, ruleIds, kind, reason) {
 function toStrictness(mode) {
   return mode === "enforce" ? "enforced" : "advisory";
 }
+var GATE_MODE = "enforce";
 var GATE_CEILING = "R3";
 function gateContext(mode) {
   return { strictness: toStrictness(mode), ceiling: GATE_CEILING };
@@ -956,6 +957,11 @@ function parseConfig(input) {
     asPositive,
     value.evidence.maxAgeMinutes
   );
+  const oldestAllowed = defaultConfig().evidence.maxAgeMinutes;
+  if (value.evidence.maxAgeMinutes > oldestAllowed) {
+    errors.push(`evidence.maxAgeMinutes may only lower the default; ${oldestAllowed} is in use`);
+    value.evidence.maxAgeMinutes = oldestAllowed;
+  }
   value.evidence.gateMode = read2(evidence, "evidence", "gateMode", asMode, value.evidence.gateMode);
   value.evidence.runTimeoutMs = read2(
     evidence,
@@ -1539,7 +1545,18 @@ async function runCheck($, config, check) {
 }
 function summaryOf(snap) {
   const lines = snap.statuses.map((item) => `${item.check}: ${item.verdict} (${item.reason})`);
-  const notice = snap.configured ? [] : ["No evidence commands are configured in .agentic-mods/config.json, so git gates only warn."];
+  const notice = [];
+  if (!snap.configured) {
+    notice.push(
+      "No evidence commands are configured in .agentic-mods/config.json, so git gates refuse."
+    );
+  }
+  const requested = snap.config.evidence.gateMode;
+  if (requested !== GATE_MODE) {
+    notice.push(
+      `gateMode "${requested}" is ignored: a repository cannot loosen the evidence gate.`
+    );
+  }
   return [`evidence: ${snap.overall}`, ...lines, ...notice].join("\n");
 }
 async function runStrength($) {
@@ -1635,22 +1652,26 @@ function register(on) {
         reason: "no checks are required, so nothing was verified"
       });
     }
+    if (!snap.configured && snap.statuses.length > 0) {
+      findings.push({
+        check: "config",
+        verdict: "UNKNOWN",
+        reason: "no evidence commands are declared in .agentic-mods/config.json"
+      });
+    }
     const statuses = [...snap.statuses, ...findings];
     for (const action of actions) {
-      const mode = snap.configured ? snap.config.evidence.gateMode : "warn";
-      const decision = gateDecision(action, statuses, mode);
-      if (decision.decision === "block") return { deny: describeDecision(decision) };
-      if (decision.decision === "warn") $.ui.toast(describeDecision(decision));
+      const decision = gateDecision(action, statuses, GATE_MODE);
+      if (decision.decision !== "allow") return { deny: describeDecision(decision) };
       if (strengthCheck !== null && strengthCheck.verdict !== "PASS") {
         const label = action === "pr-create" ? "pull request" : action;
         const strengthDecision = violation(
-          mode,
+          GATE_MODE,
           "evidence-gate",
           `${label} needs a current test strength run: ${strengthCheck.verdict} (${strengthCheck.reason})`,
           "Run /evidence-strength to measure it, then retry."
         );
-        if (strengthDecision.decision === "block") return { deny: describeDecision(strengthDecision) };
-        if (strengthDecision.decision === "warn") $.ui.toast(describeDecision(strengthDecision));
+        if (strengthDecision.decision !== "allow") return { deny: describeDecision(strengthDecision) };
       }
     }
     return next(e);
