@@ -10,6 +10,16 @@
   and the other operator files under `.agentic-mods/`), and refuses mods it does not know any write
   under that folder. These two hold in every firewall mode.
 
+### Fixed
+
+- `evidence-gate` no longer approves a commit, push or pull request on a tree no check measured: an
+  edit made while a check ran, a command earlier in the line that changes the tree, a git action
+  aimed at another repository, a session started in a subdirectory, a changed file that cannot be
+  read, and an empty `evidence.required` are now refused (or warned, per `evidence.gateMode`).
+  Behaviour change: a line such as `npm test && git commit` is refused; run the git command on its
+  own. A check that writes files git does not ignore is recorded as stale.
+- `verify` applies `evidence.runTimeoutMs` to `/verify-run` commands, capped at 10 minutes.
+
 ### Changed
 
 - `tdd-conductor` 0.4.0 takes strictness and "a governed run is active" from `kit tdd-gate status`

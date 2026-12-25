@@ -39,7 +39,7 @@ Each argv runs without a shell, in declaration order. Check names are `build`, `
 ## Limits
 
 - The process policy does not inspect code run inside an interpreter (`python -c`, `node -e`). That is why only declared commands run.
-- `evidence.runTimeoutMs` is not applied by this mod: the engine's `process.run` call is made without a timeout option.
+- Each command runs with `evidence.runTimeoutMs` (default 5 minutes), capped at the engine's 10 minutes.
 
 ## Architecture
 
