@@ -1277,6 +1277,10 @@ function analyzeGitLine(command) {
     if (action !== null) {
       actions++;
       problem ??= earlier;
+      const wrapper = write.words.slice(0, write.words.length - program.length);
+      if (wrapper.some((word) => word.startsWith("-"))) {
+        problem ??= "a wrapper option can move the git action elsewhere";
+      }
       const git = program[0] === "git" ? gitInvocation(program) : null;
       if (git?.globals.some((option) => OTHER_WORK_TREE.test(option))) {
         problem ??= "the git action is aimed at another work tree";
