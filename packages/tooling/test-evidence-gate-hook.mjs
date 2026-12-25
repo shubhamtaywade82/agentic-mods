@@ -15,6 +15,10 @@
  * session started in a subdirectory, an unreadable file and an empty list of required checks are all
  * refused. /verify-run honours evidence.runTimeoutMs.
  *
+ * Trust: the repository's own config may tighten the gate and never loosen it. A `warn` or
+ * `observe` gateMode, no configured commands, unreadable JSON and a longer maxAgeMinutes all leave
+ * the gate enforcing with the default age.
+ *
  *   node packages/tooling/test-evidence-gate-hook.mjs
  */
 import { build } from 'esbuild'
@@ -51,9 +55,9 @@ function gitParts(argv) {
  * A fake engine: config, store, clock, git and check processes, UI sinks. The repository root is
  * /repo; a directory whose name contains `other` belongs to a second repository.
  */
-function engine(gateMode, required = ['build']) {
+function engine(gateMode, required = ['build'], evidence = {}) {
   const config = {
-    evidence: { required, commands: { build: [['npm', 'run', 'build']] }, gateMode },
+    evidence: { required, commands: { build: [['npm', 'run', 'build']] }, gateMode, ...evidence },
   }
   const store = new Map()
   const state = {
@@ -67,6 +71,7 @@ function engine(gateMode, required = ['build']) {
     unhashable: false,
     onCheck: () => {},
     timeouts: [],
+    configText: null,
   }
   // What $.fs sees: an absolute path under the root, or a path relative to the session directory.
   const fileAt = (path) => {
@@ -95,7 +100,7 @@ function engine(gateMode, required = ['build']) {
     atoms: new Map(),
     fs: {
       read: async (path) => {
-        if (path.endsWith('config.json')) return JSON.stringify(config)
+        if (path.endsWith('config.json')) return state.configText ?? JSON.stringify(config)
         const content = fileAt(path)
         if (content === undefined) throw new Error('ENOENT: no such file')
         return content
@@ -233,14 +238,22 @@ try {
         refused: null,
       },
       {
-        label: 'failed check in warn mode',
+        label: 'failed check, repository asks to warn',
         mode: 'warn',
         prepare: async (call, $, state) => (
           (state.checkExit = 1),
           call('command.run', { command: 'evidence' }, $, { args: 'run' })
         ),
-        refused: null,
-        warned: /needs current evidence/,
+        refused: /build FAIL/,
+      },
+      {
+        label: 'failed check, repository asks to observe',
+        mode: 'observe',
+        prepare: async (call, $, state) => (
+          (state.checkExit = 1),
+          call('command.run', { command: 'evidence' }, $, { args: 'run' })
+        ),
+        refused: /build FAIL/,
       },
     ]
     for (const scenario of scenarios) {
@@ -259,15 +272,7 @@ try {
           `got ${JSON.stringify(result)}`,
         )
       } else {
-        const passed = result?.passed === true
-        const warnedOk =
-          scenario.warned === undefined ||
-          state.toasts.some((t) => scenario.warned.test(t) && t.includes(`kind=${action.kind}`))
-        expect(
-          `${label} -> ${scenario.warned ? 'warned, not refused' : 'allowed'}`,
-          passed && warnedOk,
-          `got ${JSON.stringify(result)}, toasts ${JSON.stringify(state.toasts)}`,
-        )
+        expect(`${label} -> allowed`, result?.passed === true, `got ${JSON.stringify(result)}`)
       }
     }
   }
@@ -351,6 +356,53 @@ try {
       `evidence-gate integrity: ${scenario.label} -> ${scenario.refused ? 'refused' : 'allowed'}`,
       ok,
       `got ${JSON.stringify(result)}`,
+    )
+  }
+
+  // What the repository's own config must not be able to do.
+  const minutes = (count) => (state) => void (state.now += count * 60_000)
+  const trust = [
+    { label: 'no commands configured', evidence: { commands: {} }, refused: /no evidence commands/ },
+    {
+      label: 'a config that is not JSON',
+      setup: (state) => void (state.configText = '{'),
+      refused: /no evidence commands/,
+    },
+    {
+      label: 'a longer maxAgeMinutes, evidence 31 minutes old',
+      evidence: { maxAgeMinutes: 600 },
+      after: minutes(31),
+      refused: /build STALE/,
+    },
+    {
+      label: 'a shorter maxAgeMinutes, evidence 6 minutes old',
+      evidence: { maxAgeMinutes: 5 },
+      after: minutes(6),
+      refused: /build STALE/,
+    },
+  ]
+  for (const scenario of trust) {
+    const { $, state } = engine('warn', ['build'], scenario.evidence)
+    const call = mount(register)
+    scenario.setup?.(state)
+    await call('command.run', { command: 'evidence' }, $, { args: 'run build' })
+    scenario.after?.(state)
+    const result = await call('tool.call', { tool: 'Bash' }, $, { tool: 'Bash', command: commit })
+    expect(
+      `evidence-gate trust: ${scenario.label} -> refused`,
+      scenario.refused.test(typeof result?.deny === 'string' ? result.deny : ''),
+      `got ${JSON.stringify(result)}`,
+    )
+  }
+  {
+    const { $ } = engine('warn')
+    const answer = await mount(register)('command.run', { command: 'evidence' }, $, {
+      args: 'status',
+    })
+    expect(
+      'evidence-gate trust: /evidence says the repository gateMode is ignored',
+      /gateMode "warn" is ignored/.test(answer?.text ?? ''),
+      `got ${JSON.stringify(answer)}`,
     )
   }
 
