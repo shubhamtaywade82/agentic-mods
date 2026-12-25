@@ -9,6 +9,7 @@ import {
   stateRelativePath,
   truncate,
   registerCommand,
+  stateWriteDenial,
 } from '@agentic-mods/core'
 
 const PLUGIN = 'mod-firewall'
@@ -58,6 +59,40 @@ async function decide(
   return message
 }
 
+/**
+ * A program a mod wants to start, through `process.run` or `process.spawn`. The process policy
+ * judges every launch except the engine's own. Trusting a mod exempts it from the allowlist, never
+ * from the destructive-operation rules.
+ */
+async function judgeLaunch(
+  $: EngineInterface,
+  origin: string,
+  argv: readonly string[],
+): Promise<string | null> {
+  if (origin !== 'engine') {
+    const policy = decideProcess(argv)
+    if (policy.kind !== 'allow') {
+      await audit($, {
+        plugin: PLUGIN,
+        kind: 'process',
+        origin,
+        target: executableOf(argv),
+        allowed: false,
+        mode: 'policy',
+        reason: policy.reason,
+      })
+      return `mod-firewall: ${policy.reason}`
+    }
+  }
+  return decide(
+    $,
+    'process',
+    origin,
+    executableOf(argv),
+    (await loadConfig((path) => $.fs.read(path))).value.firewall.allowProcesses,
+  )
+}
+
 export function register(on: On): void {
   on('session.start', async ($, e, next) => {
     await registerCommand($, {
@@ -91,32 +126,36 @@ export function register(on: On): void {
   )
 
   on('process.run', async ($, e, next) => {
-    // The process policy judges every launch except the engine's own. Trusting a mod exempts it
-    // from the allowlist below, never from the destructive-operation rules.
-    if (next.origin.plugin !== 'engine') {
-      const policy = decideProcess(e.argv)
-      if (policy.kind !== 'allow') {
-        await audit($, {
-          plugin: PLUGIN,
-          kind: 'process',
-          origin: next.origin.plugin,
-          target: executableOf(e.argv),
-          allowed: false,
-          mode: 'policy',
-          reason: policy.reason,
-        })
-        return { deny: `mod-firewall: ${policy.reason}` }
-      }
-    }
-    const denial = await decide(
-      $,
-      'process',
-      next.origin.plugin,
-      executableOf(e.argv),
-      (await loadConfig((path) => $.fs.read(path))).value.firewall.allowProcesses,
-    )
+    const denial = await judgeLaunch($, next.origin.plugin, e.argv)
     return denial === null ? next(e) : { deny: denial }
   }).catch((_$, e, next) =>
     next.called ? next(e) : { deny: 'mod-firewall failed closed on a process launch.' },
+  )
+
+  // `$.process.open` and `$.process.send` are raised here too.
+  on('process.spawn', async function* ($, e, next) {
+    const denial = await judgeLaunch($, next.origin.plugin, e.argv)
+    if (denial !== null) return { deny: denial }
+    return yield* next(e)
+  }).catch(async function* (_$, e, next) {
+    if (next.called) return yield* next(e)
+    return { deny: 'mod-firewall failed closed on a process launch.' }
+  })
+
+  // Every path `$.fs.remove`, `rename` and `copy` change is raised here as well. No configuration is
+  // read: a write rule that the written file could switch off would protect nothing.
+  on('fs.write', async ($, e, next) => {
+    const origin = next.origin.plugin
+    const denial = stateWriteDenial(origin, e.path)
+    if (denial === null) return next(e)
+    // The refusal stands whether or not it can be recorded.
+    try {
+      await audit($, { plugin: PLUGIN, kind: 'write', origin, target: e.path, allowed: false })
+    } catch {
+      $.ui.toast('mod-firewall: a refused write could not be recorded.')
+    }
+    return { deny: `mod-firewall: ${denial}` }
+  }).catch((_$, e, next) =>
+    next.called ? next(e) : { deny: 'mod-firewall failed closed on a file write.' },
   )
 }

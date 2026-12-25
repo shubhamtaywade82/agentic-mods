@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Security
+
+- `mod-firewall` judges programs a mod starts through `$.process.spawn` (also `open` and `send`)
+  by the same rules as `$.process.run`.
+- `mod-firewall` refuses a mod's write to the files that configure mods (`config.json`, `tdd.json`
+  and the other operator files under `.agentic-mods/`), and refuses mods it does not know any write
+  under that folder. These two hold in every firewall mode.
+
 ### Fixed
 
 - `evidence-gate` no longer approves a commit, push or pull request on a tree no check measured: an

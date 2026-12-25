@@ -34,6 +34,10 @@ const steps = [
     'evidence-gate hook end to end (Kit decision for commit, push, PR)',
     ['node', 'packages/tooling/test-evidence-gate-hook.mjs'],
   ],
+  [
+    'mod-firewall hook end to end (spawned programs, config writes)',
+    ['node', 'packages/tooling/test-firewall-hook.mjs'],
+  ],
   ['lint (JavaScript tooling)', ['./node_modules/.bin/eslint', '.']],
   [
     'validate (engine validator, command checks)',
