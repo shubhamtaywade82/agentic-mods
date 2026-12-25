@@ -35,6 +35,8 @@ const NOT_COVERED: readonly string[] = [
   'git commit -m "`rm f`"',
   'git commit -am "$(cat f; rm g)"',
   "# don't\nrm f && git commit -m x",
+  'env --chdir=../other git push',
+  'sudo --chdir=/other git commit -m x',
   'GIT_DIR=/other/.git git push',
   'export GIT_WORK_TREE=/other && git commit -m x',
   'git --git-dir=/other/.git commit -m x',
