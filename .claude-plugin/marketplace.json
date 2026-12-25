@@ -59,7 +59,7 @@
       "name": "command-guard",
       "source": "./mods/command-guard",
       "description": "Holds destructive shell commands for a decision, refuses the unsafe ones outright, and keeps secret files out of edits and reads.",
-      "version": "0.2.0"
+      "version": "0.3.0"
     },
     {
       "name": "commentary",
@@ -118,8 +118,8 @@
     {
       "name": "incident-timeline",
       "source": "./mods/incident-timeline",
-      "description": "Records an incident as an append-only timeline, switches command-guard to its strict profile while it is open, and writes the postmortem.",
-      "version": "0.2.0"
+      "description": "Records an incident as an append-only timeline, holds destructive commands for a typed code while it is open, and writes the postmortem.",
+      "version": "0.3.0"
     },
     {
       "name": "kit-bridge",

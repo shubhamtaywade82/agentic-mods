@@ -1,10 +1,8 @@
-import { atom, read } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
 import {
   analyzeCommand,
   secretFileReads,
-  type GuardTier,
   isProtectedPath,
   loadConfig,
   type AgenticConfig,
@@ -17,22 +15,10 @@ import {
 } from '@agentic-mods/core'
 
 const PLUGIN = 'command-guard'
-const TIER_ORDER: readonly GuardTier[] = ['preview-only', 'button', 'typed-code', 'always-block']
-
-/** The incident profile owned by incident-timeline. Read only: this mod never writes it. */
-const incident = atom(
-  { plugin: 'incident-timeline', key: 'incident' } as const,
-  { isOpen: false, profile: 'standard' as const, id: null as string | null },
-  { shape: 'incident-1' },
-)
 
 type Judgement = { kind: 'allow' } | { kind: 'deny'; text: string } | { kind: 'ask'; text: string }
 
 const ALLOW: Judgement = { kind: 'allow' }
-
-function stricter(a: GuardTier, b: GuardTier): GuardTier {
-  return TIER_ORDER.indexOf(a) >= TIER_ORDER.indexOf(b) ? a : b
-}
 
 async function configOf($: EngineInterface): Promise<AgenticConfig> {
   const loaded = await loadConfig((path) => $.fs.read(path))
@@ -75,10 +61,8 @@ async function judgeCommand(
     return { kind: 'deny', text: `command-guard: refused, ${top.reason}. The command was not run.` }
   }
 
-  const config = await configOf($)
-  const state = await read($, incident)
-  let tier = config.guard.confirmTier
-  if (state.isOpen) tier = stricter(tier, 'typed-code')
+  // The stricter hold during an incident is incident-timeline's, which this mod depends on.
+  const tier = (await configOf($)).guard.confirmTier
 
   const reasons = analysis.dangers.map((hit) => hit.reason).join('; ')
   switch (tier) {

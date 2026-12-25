@@ -1,7 +1,7 @@
 {
   "name": "incident-timeline",
-  "version": "0.2.0",
-  "description": "Records an incident as an append-only timeline, switches command-guard to its strict profile while it is open, and writes the postmortem.",
+  "version": "0.3.0",
+  "description": "Records an incident as an append-only timeline, holds destructive commands for a typed code while it is open, and writes the postmortem.",
   "types": "./types/index.d.ts",
   "author": {
     "name": "shubhamtaywade82"

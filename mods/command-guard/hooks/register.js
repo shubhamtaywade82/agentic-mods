@@ -1,6 +1,3 @@
-// mods/command-guard/src/register.tsx
-import { atom, read } from "claude-code";
-
 // packages/core/src/paths.ts
 var STATE_DIR = ".agentic-mods";
 var DEFAULT_PROTECTED_GLOBS = [
@@ -535,7 +532,7 @@ function parseConfig(input) {
     errors.push(`${key} must be an object; defaults are in use`);
     return {};
   };
-  const read2 = (source, scope, key, check, fallback) => {
+  const read = (source, scope, key, check, fallback) => {
     const candidate = source[key];
     if (candidate === void 0) return fallback;
     const checked = check(candidate);
@@ -551,15 +548,15 @@ function parseConfig(input) {
   const asMode = (candidate) => candidate === "observe" || candidate === "warn" || candidate === "enforce" ? candidate : void 0;
   const asTier = (candidate) => GUARD_TIERS.find((tier) => tier === candidate);
   const guard = section(input, "guard");
-  value.guard.confirmTier = read2(guard, "guard", "confirmTier", asTier, value.guard.confirmTier);
-  value.guard.protectedPaths = read2(
+  value.guard.confirmTier = read(guard, "guard", "confirmTier", asTier, value.guard.confirmTier);
+  value.guard.protectedPaths = read(
     guard,
     "guard",
     "protectedPaths",
     asStrings,
     value.guard.protectedPaths
   );
-  value.guard.protectedExceptions = read2(
+  value.guard.protectedExceptions = read(
     guard,
     "guard",
     "protectedExceptions",
@@ -567,7 +564,7 @@ function parseConfig(input) {
     value.guard.protectedExceptions
   );
   const evidence = section(input, "evidence");
-  value.evidence.required = read2(
+  value.evidence.required = read(
     evidence,
     "evidence",
     "required",
@@ -577,15 +574,15 @@ function parseConfig(input) {
     },
     value.evidence.required
   );
-  value.evidence.maxAgeMinutes = read2(
+  value.evidence.maxAgeMinutes = read(
     evidence,
     "evidence",
     "maxAgeMinutes",
     asPositive,
     value.evidence.maxAgeMinutes
   );
-  value.evidence.gateMode = read2(evidence, "evidence", "gateMode", asMode, value.evidence.gateMode);
-  value.evidence.runTimeoutMs = read2(
+  value.evidence.gateMode = read(evidence, "evidence", "gateMode", asMode, value.evidence.gateMode);
+  value.evidence.runTimeoutMs = read(
     evidence,
     "evidence",
     "runTimeoutMs",
@@ -593,7 +590,7 @@ function parseConfig(input) {
     value.evidence.runTimeoutMs
   );
   const strength = section(evidence, "strength");
-  value.evidence.strength.required = read2(
+  value.evidence.strength.required = read(
     strength,
     "evidence.strength",
     "required",
@@ -603,12 +600,12 @@ function parseConfig(input) {
   const commands = section(evidence, "commands");
   value.evidence.commands = parseCommands(commands, errors);
   const contract = section(input, "contract");
-  value.contract.objective = read2(contract, "contract", "objective", asString, "");
-  value.contract.allowed = read2(contract, "contract", "allowed", asStrings, []);
-  value.contract.forbidden = read2(contract, "contract", "forbidden", asStrings, []);
-  value.contract.mode = read2(contract, "contract", "mode", asMode, value.contract.mode);
+  value.contract.objective = read(contract, "contract", "objective", asString, "");
+  value.contract.allowed = read(contract, "contract", "allowed", asStrings, []);
+  value.contract.forbidden = read(contract, "contract", "forbidden", asStrings, []);
+  value.contract.mode = read(contract, "contract", "mode", asMode, value.contract.mode);
   const architecture = section(input, "architecture");
-  value.architecture.mode = read2(
+  value.architecture.mode = read(
     architecture,
     "architecture",
     "mode",
@@ -616,7 +613,7 @@ function parseConfig(input) {
     value.architecture.mode
   );
   value.architecture.layers = parseLayers(architecture, errors);
-  value.architecture.baselineFile = read2(
+  value.architecture.baselineFile = read(
     architecture,
     "architecture",
     "baselineFile",
@@ -624,22 +621,22 @@ function parseConfig(input) {
     value.architecture.baselineFile
   );
   const meter = section(input, "meter");
-  value.meter.contextWarnPercent = read2(
+  value.meter.contextWarnPercent = read(
     meter,
     "meter",
     "contextWarnPercent",
     asPositive,
     value.meter.contextWarnPercent
   );
-  value.meter.contextCriticalPercent = read2(
+  value.meter.contextCriticalPercent = read(
     meter,
     "meter",
     "contextCriticalPercent",
     asPositive,
     value.meter.contextCriticalPercent
   );
-  value.meter.costWarnUsd = read2(meter, "meter", "costWarnUsd", asPositive, value.meter.costWarnUsd);
-  value.meter.rateWarnPercent = read2(
+  value.meter.costWarnUsd = read(meter, "meter", "costWarnUsd", asPositive, value.meter.costWarnUsd);
+  value.meter.rateWarnPercent = read(
     meter,
     "meter",
     "rateWarnPercent",
@@ -647,11 +644,11 @@ function parseConfig(input) {
     value.meter.rateWarnPercent
   );
   const cache = section(input, "cache");
-  value.cache.ttlSeconds = read2(cache, "cache", "ttlSeconds", asPositive, value.cache.ttlSeconds);
+  value.cache.ttlSeconds = read(cache, "cache", "ttlSeconds", asPositive, value.cache.ttlSeconds);
   const firewall = section(input, "firewall");
-  value.firewall.mode = read2(firewall, "firewall", "mode", asMode, value.firewall.mode);
-  value.firewall.allowHosts = read2(firewall, "firewall", "allowHosts", asStrings, []);
-  value.firewall.allowProcesses = read2(firewall, "firewall", "allowProcesses", asStrings, []);
+  value.firewall.mode = read(firewall, "firewall", "mode", asMode, value.firewall.mode);
+  value.firewall.allowHosts = read(firewall, "firewall", "allowHosts", asStrings, []);
+  value.firewall.allowProcesses = read(firewall, "firewall", "allowProcesses", asStrings, []);
   return { value, errors };
 }
 function parseCommands(commands, errors) {
@@ -695,10 +692,10 @@ function parseLayers(architecture, errors) {
   return layers;
 }
 var CONFIG_PATH = `${STATE_DIR}/config.json`;
-async function loadConfig(read2) {
+async function loadConfig(read) {
   let text;
   try {
-    text = await read2(CONFIG_PATH);
+    text = await read(CONFIG_PATH);
   } catch {
     return parseConfig(void 0);
   }
@@ -772,16 +769,7 @@ function auditLine(record, at) {
 
 // mods/command-guard/src/register.tsx
 var PLUGIN = "command-guard";
-var TIER_ORDER = ["preview-only", "button", "typed-code", "always-block"];
-var incident = atom(
-  { plugin: "incident-timeline", key: "incident" },
-  { isOpen: false, profile: "standard", id: null },
-  { shape: "incident-1" }
-);
 var ALLOW = { kind: "allow" };
-function stricter(a, b) {
-  return TIER_ORDER.indexOf(a) >= TIER_ORDER.indexOf(b) ? a : b;
-}
 async function configOf($) {
   const loaded = await loadConfig((path) => $.fs.read(path));
   return loaded.value;
@@ -814,10 +802,7 @@ async function judgeCommand($, command, phase) {
   if (top.level === "always-block") {
     return { kind: "deny", text: `command-guard: refused, ${top.reason}. The command was not run.` };
   }
-  const config = await configOf($);
-  const state = await read($, incident);
-  let tier = config.guard.confirmTier;
-  if (state.isOpen) tier = stricter(tier, "typed-code");
+  const tier = (await configOf($)).guard.confirmTier;
   const reasons = analysis.dangers.map((hit) => hit.reason).join("; ");
   switch (tier) {
     case "always-block":
