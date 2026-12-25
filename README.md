@@ -170,7 +170,7 @@ and their defaults used.
   },
   "contract": { "mode": "warn" },
   "architecture": { "mode": "warn", "layers": [] },
-  "firewall": { "mode": "warn", "allowHosts": [], "allowProcesses": ["git"] }
+  "firewall": { "mode": "warn", "allowHosts": [], "allowProcesses": ["git"], "allowEnv": [], "allowSockets": [] }
 }
 ```
 
