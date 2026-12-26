@@ -12,6 +12,7 @@ import {
   truncate,
   normalizePath,
   registerCommand,
+  personOnly,
 } from '@agentic-mods/core'
 import type { GateState } from '../types'
 import { blockedMessage, gateLines, gateOf } from './kit-gate'
@@ -56,7 +57,7 @@ async function publish(
   reason: string,
 ): Promise<void> {
   await $.store.set('phase', phase)
-  await update($, gate, () => ({ verdict, phase, reason: truncate(reason, 200), source: 'kit' }))
+  await update($, gate, (): GateState => ({ verdict, phase, reason: truncate(reason, 200), source: 'kit' }))
 }
 
 /** Runs the configured test command for one file. Output is returned for classification. */
@@ -143,6 +144,8 @@ export function register(on: On): void {
     }
 
     if (subcommand === 'exception') {
+      const refusal = personOnly(e.origin, '/tdd-cycle exception')
+      if (refusal !== null) return { text: refusal }
       const reason = rest.join(' ').trim()
       if (reason === '') return { text: 'Usage: /tdd-cycle exception <reason>' }
       await $.store.set('exception', true)
