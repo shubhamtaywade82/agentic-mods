@@ -1,6 +1,44 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
+
+Every native mod has a new version, so Claude Code now offers installed copies the changes below.
+The four vendored Kit plugins keep their Kit versions.
+
+### Breaking changes
+
+- `evidence-gate`: `.agentic-mods/config.json` can no longer loosen it. `evidence.gateMode` `warn`
+  and `observe` are ignored, `evidence.maxAgeMinutes` can only lower the 30 minute default, and a
+  repository with no `evidence.commands` (or a config that is not JSON) is refused.
+- `evidence-gate`: a git action is refused on a tree no check measured, including
+  `npm test && git commit` on one line.
+- `workflow-conductor`: only `feature-development` and `bug-fix` run, through the Agentic SDLC Kit
+  CLI 0.9.1 or later. The other seven workflow ids are refused.
+- `verify`: `/verify-run` runs only the commands declared under `evidence.commands`.
+- `verify`, `mod-firewall` and `workflow-conductor` now ask for or deny Kit control-plane writes and
+  human-only Kit commands.
+- `incident-timeline`: while an incident is open, a destructive command runs only after its code is
+  typed, and an always-block command is refused.
+- Renamed commands: `/trace` is `/trace-tree`, `/tdd` is `/tdd-cycle`, `/release` is `/release-gate`.
+- An approval question that nobody can answer is a deny.
+
+### Upgrading from 0.2.0
+
+1. In each repository that uses `evidence-gate`, declare `evidence.commands` in
+   `.agentic-mods/config.json`. Run `/evidence run` before commit, push or pull request, and run the
+   git command on its own line.
+2. For `workflow-conductor`, install the Kit CLI: `npm install -g @agentic-sdlc-kit/cli`.
+3. Refresh the marketplace, then update every installed mod (dependencies included). Run this inside
+   each project that has project or local scoped installs:
+
+   ```bash
+   claude plugin marketplace update agentic-mods
+   claude plugin list --json |
+     jq -r '.[] | select(.id | endswith("@agentic-mods")) | "\(.id) \(.scope)"' |
+     while read -r id scope; do claude plugin update "$id" --scope "$scope"; done
+   ```
+
+4. Run `/reload-plugins`, or start a new session.
 
 ### Security
 

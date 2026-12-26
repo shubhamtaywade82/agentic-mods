@@ -1,6 +1,6 @@
 {
   "name": "tdd-conductor",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Runs the RED, GREEN and REFACTOR cycle. RED counts only when the test fails for a behavioral reason. Inside a cycle, production edits wait for a verified RED; with no cycle in progress the Kit's write verdict advises instead of refusing (Kit ADR-0052), unless a Kit run is active or strictness is lockdown. Publishes the TDD gate.",
   "types": "./types/index.d.ts",
   "author": {

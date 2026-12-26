@@ -1,6 +1,6 @@
 {
   "name": "incident-timeline",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Records an incident as an append-only timeline, holds destructive commands for a typed code while it is open, and writes the postmortem.",
   "types": "./types/index.d.ts",
   "author": {
