@@ -82,7 +82,7 @@ export function renderLive(kit: Kit, live: LiveState) {
     return (
       <Box flexDirection="column">
         {header(kit, { title: 'RFE live search', meta: live.query ?? '' })}
-        {empty(kit, `${outcome.status}: ${outcome.message}`, '/rfe returns to the impact snapshot')}
+        {empty(kit, `${outcome.status}: ${outcome.message}`, '/rfe returns to the live view')}
       </Box>
     )
   }

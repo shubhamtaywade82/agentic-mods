@@ -102,6 +102,11 @@ export function parseImpactSnapshot(input: string): ParseResult<ImpactSnapshot> 
   } catch {
     return { ok: false, error: 'the impact snapshot is not valid JSON' }
   }
+  return impactOf(raw)
+}
+
+/** The same check for an impact that is already parsed JSON, such as the body of a live answer. */
+export function impactOf(raw: unknown): ParseResult<ImpactSnapshot> {
   if (!isRecord(raw) || !isRecord(raw.invocationCallers)) {
     return { ok: false, error: 'the impact snapshot is missing its required sections' }
   }

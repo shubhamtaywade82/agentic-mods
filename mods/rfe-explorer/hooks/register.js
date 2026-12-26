@@ -1,8 +1,19 @@
 // mods/rfe-explorer/src/register.tsx
-import { atom as atom2, read, update as update2 } from "claude-code";
+import { atom as atom3, read as read2, update as update3 } from "claude-code";
 
 // packages/core/src/paths.ts
 var STATE_DIR = ".agentic-mods";
+function normalizePath(input) {
+  let path = input.trim().replace(/\\/g, "/").replace(/\/{2,}/g, "/");
+  while (path.startsWith("./")) path = path.slice(2);
+  return path;
+}
+function isAbsolutePath(path) {
+  return path.startsWith("/") || /^[A-Za-z]:\//.test(path);
+}
+function hasParentSegment(path) {
+  return normalizePath(path).split("/").includes("..");
+}
 
 // packages/core/src/util.ts
 function errorMessage(error) {
@@ -23,6 +34,27 @@ async function registerCommand(host, spec) {
 // packages/core/src/config.ts
 var CONFIG_PATH = `${STATE_DIR}/config.json`;
 
+// packages/core/src/git.ts
+function parseStatusZ(output) {
+  const records = output.split("\0");
+  const entries = [];
+  for (let i = 0; i < records.length; i++) {
+    const record2 = records[i] ?? "";
+    if (record2.length < 4) continue;
+    const index = record2.charAt(0);
+    const worktree = record2.charAt(1);
+    const path = record2.slice(3);
+    if (index === "R" || index === "C") i++;
+    entries.push({
+      path,
+      index,
+      worktree,
+      isUntracked: index === "?" && worktree === "?"
+    });
+  }
+  return entries;
+}
+
 // packages/core/src/hash.ts
 var encoder = new TextEncoder();
 
@@ -32,114 +64,12 @@ function parseKitVersion(output) {
   return match?.[1] ?? null;
 }
 
-// packages/core/src/rfe-live.ts
-var KIT_CODE_MIN_VERSION = "1.14.0";
-function kitVersionArgv() {
-  return ["kit", "--version"];
-}
-function compareVersions(a, b) {
-  const x = a.split(".").map(Number);
-  const y = b.split(".").map(Number);
-  for (let i = 0; i < 3; i++) {
-    const diff = (x[i] ?? 0) - (y[i] ?? 0);
-    if (diff !== 0) return diff;
-  }
-  return 0;
-}
-function checkKitVersion(exitCode, stdout, minVersion = KIT_CODE_MIN_VERSION, feature = "kit code") {
-  const version = exitCode === 0 ? parseKitVersion(stdout) : null;
-  if (version === null) {
-    return {
-      status: "unavailable",
-      message: "the Agentic SDLC Kit is not installed or not on PATH. Install it with: npm install -g @agentic-sdlc-kit/cli"
-    };
-  }
-  if (compareVersions(version, minVersion) < 0) {
-    return {
-      status: "unsupported",
-      message: `the installed Agentic SDLC Kit is ${version}; ${minVersion} or later is needed for ${feature}. Update with: npm install -g @agentic-sdlc-kit/cli`
-    };
-  }
-  return { status: "ok", version };
-}
-var KIT_WITHOUT_CODE = /kit: unknown command 'code'/;
-var UNSUPPORTED_MESSAGE = "the installed Agentic SDLC Kit has no `kit code` command. Update it with: npm install -g @agentic-sdlc-kit/cli";
-function kitCodeSearchArgv(query, projectDir) {
-  return ["kit", "code", "search", "--args", JSON.stringify({ query }), "--project", projectDir];
-}
-var isRecord = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-var isStringArray = (v) => Array.isArray(v) && v.every((item) => typeof item === "string");
-function parseMatch(v) {
-  if (!isRecord(v) || typeof v.id !== "string" || typeof v.kind !== "string" || typeof v.label !== "string") {
-    return { ok: false, error: "a match lacks id, kind or label" };
-  }
-  if (v.file !== void 0 && typeof v.file !== "string") return { ok: false, error: "a match has a non-text file" };
-  if (v.matchedBy !== void 0 && typeof v.matchedBy !== "string") {
-    return { ok: false, error: "a match has a non-text matchedBy" };
-  }
-  const match = { id: v.id, kind: v.kind, label: v.label };
-  if (typeof v.file === "string") match.file = v.file;
-  if (typeof v.matchedBy === "string") match.matchedBy = v.matchedBy;
-  return { ok: true, value: match };
-}
-function parseMatches(v) {
-  if (!Array.isArray(v)) return { ok: false, error: "matches is not a list" };
-  const out = [];
-  for (const item of v) {
-    const parsed = parseMatch(item);
-    if (!parsed.ok) return parsed;
-    out.push(parsed.value);
-  }
-  return { ok: true, value: out };
-}
-function parseSearchBody(query, body) {
-  if (!isRecord(body) || !isRecord(body.provenance)) return { ok: false, error: "the search result has no provenance" };
-  const p = body.provenance;
-  if (typeof p.revision !== "string" || typeof p.dirty !== "boolean" || typeof p.stale !== "boolean") {
-    return { ok: false, error: "the provenance lacks revision, dirty or stale" };
-  }
-  if (!isStringArray(body.notes)) return { ok: false, error: "the search notes are not a list of text" };
-  const matches = parseMatches(body.matches);
-  if (!matches.ok) return matches;
-  return {
-    ok: true,
-    value: { query, revision: p.revision, dirty: p.dirty, stale: p.stale, notes: body.notes, matches: matches.value }
-  };
-}
-function failed(message) {
-  return { status: "failed", message };
-}
-function envelopeOutcome(query, env) {
-  if (typeof env.status !== "string") return failed("the kit answered without a status");
-  if (env.status === "ok") {
-    const parsed = parseSearchBody(query, env.result);
-    return parsed.ok ? { status: "ok", search: parsed.value } : failed(parsed.error);
-  }
-  if (env.status === "disabled" || env.status === "unavailable" || env.status === "refused") {
-    return { status: env.status, message: typeof env.reason === "string" ? env.reason : env.status };
-  }
-  return failed(`unknown status: ${env.status}`);
-}
-function parseKitCodeSearch(query, exitCode, stdout, stderr = "") {
-  if (exitCode !== 0 && KIT_WITHOUT_CODE.test(stderr)) return { status: "unsupported", message: UNSUPPORTED_MESSAGE };
-  let doc;
-  try {
-    doc = JSON.parse(stdout);
-  } catch {
-    return failed(exitCode === 0 ? "the kit did not print JSON" : `kit code exited ${exitCode}`);
-  }
-  if (!isRecord(doc)) return failed("the kit printed a value that is not an object");
-  if (doc.ok === false) return failed(typeof doc.error === "string" ? doc.error : "the tool failed");
-  if (doc.ok !== true || !isRecord(doc.result)) return failed("the kit printed an unexpected shape");
-  return envelopeOutcome(query, doc.result);
-}
-
 // packages/core/src/rfe-snapshot.ts
 var RFE_RUNS_DIR = ".ai-kit/runs";
 var RFE_SNAPSHOT_FILE = "code-intelligence/impact-analysis.json";
 var MAX_ROWS_PER_LIST = 50;
 var CONFIDENCES = ["explicit", "inferred", "observed"];
-function isRecord2(value) {
+function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function text(value) {
@@ -149,7 +79,7 @@ function strings(value) {
   return Array.isArray(value) && value.every((v) => typeof v === "string") ? [...value] : null;
 }
 function symbolOf(value) {
-  if (!isRecord2(value) || !text(value.id) || !text(value.kind) || !text(value.label)) return null;
+  if (!isRecord(value) || !text(value.id) || !text(value.kind) || !text(value.label)) return null;
   return {
     id: value.id,
     kind: value.kind,
@@ -159,14 +89,14 @@ function symbolOf(value) {
 }
 function callerOf(value) {
   const base = symbolOf(value);
-  const confidence = isRecord2(value) ? value.confidence : void 0;
+  const confidence = isRecord(value) ? value.confidence : void 0;
   if (base === null || typeof confidence !== "string" || !CONFIDENCES.includes(confidence))
     return null;
   return { ...base, confidence };
 }
 function dependencyOf(value) {
   const base = callerOf(value);
-  const relation = isRecord2(value) ? value.relation : void 0;
+  const relation = isRecord(value) ? value.relation : void 0;
   return base !== null && text(relation) ? { ...base, relation } : null;
 }
 function listOf(value, one) {
@@ -175,7 +105,7 @@ function listOf(value, one) {
   return items.every((item) => item !== null) ? items : null;
 }
 function provenanceOf(value) {
-  if (!isRecord2(value)) return null;
+  if (!isRecord(value)) return null;
   const { repository, revision, generatedAt, dirty, stale } = value;
   if (!text(repository) || !text(revision) || !text(generatedAt)) return null;
   if (typeof dirty !== "boolean" || typeof stale !== "boolean") return null;
@@ -194,7 +124,10 @@ function parseImpactSnapshot(input) {
   } catch {
     return { ok: false, error: "the impact snapshot is not valid JSON" };
   }
-  if (!isRecord2(raw) || !isRecord2(raw.invocationCallers)) {
+  return impactOf(raw);
+}
+function impactOf(raw) {
+  if (!isRecord(raw) || !isRecord(raw.invocationCallers)) {
     return { ok: false, error: "the impact snapshot is missing its required sections" };
   }
   const provenance = provenanceOf(raw.provenance);
@@ -258,8 +191,8 @@ function snapshotFreshness(snapshot, checkout) {
     };
   }
   if (checkout.editedSince.length > 0) {
-    const shown = checkout.editedSince.slice(0, 3).join(", ");
-    return { state: "changed", reason: `edited after the snapshot: ${shown}` };
+    const shown2 = checkout.editedSince.slice(0, 3).join(", ");
+    return { state: "changed", reason: `edited after the snapshot: ${shown2}` };
   }
   return { state: "current", reason: `built from ${revision}` };
 }
@@ -310,6 +243,338 @@ function parseRfeMode(input) {
   return word === "auto" || word === "manual" || word === "off" ? word : null;
 }
 
+// packages/core/src/rfe-live.ts
+var KIT_CODE_MIN_VERSION = "1.14.0";
+function kitVersionArgv() {
+  return ["kit", "--version"];
+}
+function compareVersions(a, b) {
+  const x = a.split(".").map(Number);
+  const y = b.split(".").map(Number);
+  for (let i = 0; i < 3; i++) {
+    const diff = (x[i] ?? 0) - (y[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+function checkKitVersion(exitCode, stdout, minVersion = KIT_CODE_MIN_VERSION, feature = "kit code") {
+  const version = exitCode === 0 ? parseKitVersion(stdout) : null;
+  if (version === null) {
+    return {
+      status: "unavailable",
+      message: "the Agentic SDLC Kit is not installed or not on PATH. Install it with: npm install -g @agentic-sdlc-kit/cli"
+    };
+  }
+  if (compareVersions(version, minVersion) < 0) {
+    return {
+      status: "unsupported",
+      message: `the installed Agentic SDLC Kit is ${version}; ${minVersion} or later is needed for ${feature}. Update with: npm install -g @agentic-sdlc-kit/cli`
+    };
+  }
+  return { status: "ok", version };
+}
+var KIT_WITHOUT_CODE = /kit: unknown command 'code'/;
+var UNSUPPORTED_MESSAGE = "the installed Agentic SDLC Kit has no `kit code` command. Update it with: npm install -g @agentic-sdlc-kit/cli";
+function kitCodeSearchArgv(query, projectDir) {
+  return ["kit", "code", "search", "--args", JSON.stringify({ query }), "--project", projectDir];
+}
+var isRecord2 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isStringArray = (v) => Array.isArray(v) && v.every((item) => typeof item === "string");
+function parseMatch(v) {
+  if (!isRecord2(v) || typeof v.id !== "string" || typeof v.kind !== "string" || typeof v.label !== "string") {
+    return { ok: false, error: "a match lacks id, kind or label" };
+  }
+  if (v.file !== void 0 && typeof v.file !== "string") return { ok: false, error: "a match has a non-text file" };
+  if (v.matchedBy !== void 0 && typeof v.matchedBy !== "string") {
+    return { ok: false, error: "a match has a non-text matchedBy" };
+  }
+  const match = { id: v.id, kind: v.kind, label: v.label };
+  if (typeof v.file === "string") match.file = v.file;
+  if (typeof v.matchedBy === "string") match.matchedBy = v.matchedBy;
+  return { ok: true, value: match };
+}
+function parseMatches(v) {
+  if (!Array.isArray(v)) return { ok: false, error: "matches is not a list" };
+  const out = [];
+  for (const item of v) {
+    const parsed = parseMatch(item);
+    if (!parsed.ok) return parsed;
+    out.push(parsed.value);
+  }
+  return { ok: true, value: out };
+}
+function parseSearchBody(query, body) {
+  if (!isRecord2(body) || !isRecord2(body.provenance)) return { ok: false, error: "the search result has no provenance" };
+  const p = body.provenance;
+  if (typeof p.revision !== "string" || typeof p.dirty !== "boolean" || typeof p.stale !== "boolean") {
+    return { ok: false, error: "the provenance lacks revision, dirty or stale" };
+  }
+  if (!isStringArray(body.notes)) return { ok: false, error: "the search notes are not a list of text" };
+  const matches = parseMatches(body.matches);
+  if (!matches.ok) return matches;
+  return {
+    ok: true,
+    value: { query, revision: p.revision, dirty: p.dirty, stale: p.stale, notes: body.notes, matches: matches.value }
+  };
+}
+function failed(message) {
+  return { status: "failed", message };
+}
+function envelopeOutcome(env) {
+  if (typeof env.status !== "string") return failed("the kit answered without a status");
+  if (env.status === "ok") return { status: "ok", body: env.result };
+  if (env.status === "disabled" || env.status === "unavailable" || env.status === "refused") {
+    return { status: env.status, message: typeof env.reason === "string" ? env.reason : env.status };
+  }
+  return failed(`unknown status: ${env.status}`);
+}
+function readKitCode(exitCode, stdout, stderr) {
+  if (exitCode !== 0 && KIT_WITHOUT_CODE.test(stderr)) return { status: "unsupported", message: UNSUPPORTED_MESSAGE };
+  let doc;
+  try {
+    doc = JSON.parse(stdout);
+  } catch {
+    return failed(exitCode === 0 ? "the kit did not print JSON" : `kit code exited ${exitCode}`);
+  }
+  if (!isRecord2(doc)) return failed("the kit printed a value that is not an object");
+  if (doc.ok === false) return failed(typeof doc.error === "string" ? doc.error : "the tool failed");
+  if (doc.ok !== true || !isRecord2(doc.result)) return failed("the kit printed an unexpected shape");
+  return envelopeOutcome(doc.result);
+}
+function parseKitCodeSearch(query, exitCode, stdout, stderr = "") {
+  const answer = readKitCode(exitCode, stdout, stderr);
+  if (answer.status !== "ok") return answer;
+  const parsed = parseSearchBody(query, answer.body);
+  return parsed.ok ? { status: "ok", search: parsed.value } : failed(parsed.error);
+}
+var KIT_LIVE_MIN_VERSION = "1.32.0";
+function kitCodeChangedImpactArgv(file, query, projectDir) {
+  const args = JSON.stringify({ query, files: [file] });
+  return ["kit", "code", "changed_impact", "--args", args, "--project", projectDir];
+}
+function parseKitCodeImpact(exitCode, stdout, stderr = "") {
+  const answer = readKitCode(exitCode, stdout, stderr);
+  if (answer.status !== "ok") return answer;
+  const parsed = impactOf(answer.body);
+  return parsed.ok ? { status: "ok", impact: parsed.value } : failed(parsed.error);
+}
+function kitCodeHealthArgv(projectDir) {
+  return ["kit", "code", "health", "--project", projectDir];
+}
+function parseKitCodeHealth(exitCode, stdout, stderr = "") {
+  const answer = readKitCode(exitCode, stdout, stderr);
+  if (answer.status !== "ok") return answer;
+  const { body } = answer;
+  if (!isRecord2(body) || typeof body.ok !== "boolean") return failed("the kit printed an unexpected health shape");
+  if (body.ok) return { status: "ok" };
+  return { status: "unavailable", message: typeof body.details === "string" ? body.details : "the analyzer did not answer" };
+}
+
+// packages/core/src/rfe-follow.ts
+var LIVE_ROWS = 12;
+var MAX_FILES = 8;
+var MAX_PATH = 200;
+var NEW_FILE_WAIT_MS = 2e3;
+var MAX_REST_MS = 15e3;
+var EMPTY_FOLLOW = {
+  files: [],
+  asking: null,
+  lastChangeAt: 0,
+  lastDoneAt: 0,
+  lastTookMs: 0,
+  isTurnOver: false
+};
+var APP_CLASS = /^(?:app\/[^/]+|lib)\/(?:concerns\/)?(.+)\.rb$/;
+function camelCase(segment) {
+  return segment.split("_").map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join("");
+}
+function followQuery(file) {
+  const path = normalizePath(file);
+  if (path.length > MAX_PATH || isAbsolutePath(path) || hasParentSegment(path)) return null;
+  const name = APP_CLASS.exec(path)?.[1];
+  return name === void 0 ? null : name.split("/").map(camelCase).join("::");
+}
+function followedPath(path, cwd2) {
+  const clean = normalizePath(path);
+  const root = `${normalizePath(cwd2).replace(/\/$/, "")}/`;
+  return clean.startsWith(root) ? clean.slice(root.length) : clean;
+}
+function listOf2(items, row) {
+  return { count: items.length, rows: items.slice(0, LIVE_ROWS).map(row) };
+}
+function countLabel(list) {
+  return list.count >= MAX_ROWS_PER_LIST ? `${MAX_ROWS_PER_LIST}+` : String(list.count);
+}
+var place = (item) => item.file === void 0 || item.file === item.label ? item.label : `${item.label}  ${item.file}`;
+var caller = (item) => `${place(item)}  [${item.confidence}]`;
+function answerFrom(impact) {
+  const { revision, dirty, stale } = impact.provenance;
+  return {
+    revision,
+    dirty,
+    stale,
+    symbols: listOf2(impact.matchedSymbols, (item) => `${item.label}  ${item.kind}`),
+    direct: listOf2(impact.invocationCallers.direct, caller),
+    transitive: listOf2(impact.invocationCallers.transitive, caller),
+    data: listOf2(
+      impact.dataDependencies,
+      (item) => `${item.label}  ${item.relation}  [${item.confidence}]`
+    ),
+    tests: listOf2(impact.relatedTests, place)
+  };
+}
+function currentFile(state) {
+  return state.files.at(-1) ?? null;
+}
+function touchFollowed(state, touch) {
+  const known = state.files.find((file) => file.path === touch.path);
+  const next = known ?? {
+    path: touch.path,
+    changed: false,
+    answer: null,
+    isOlder: false,
+    isDue: true,
+    problem: null
+  };
+  const others = state.files.filter((file) => file !== known);
+  const kept = others.filter(
+    (file, index) => file.path === state.asking?.path || others.length - index < MAX_FILES
+  );
+  return {
+    ...state,
+    files: [...kept, { ...next, changed: next.changed || touch.changed }],
+    lastChangeAt: touch.at,
+    isTurnOver: false
+  };
+}
+function markOlder(state, at) {
+  const files = state.files.map((file) => ({
+    ...file,
+    isOlder: file.answer !== null,
+    isDue: true
+  }));
+  return { ...state, files, lastChangeAt: at };
+}
+function markAsking(state, path, at) {
+  return { ...state, asking: { path, since: at } };
+}
+function settleAnswer(state, path, result) {
+  const files = state.files.map((file) => {
+    if (file.path !== path) return file;
+    if ("problem" in result) return { ...file, problem: result.problem, isDue: false };
+    const { answer, isOlder, isDue = isOlder } = result;
+    return { ...file, answer, isOlder, isDue, problem: null };
+  });
+  return { ...state, files, asking: null, lastDoneAt: result.at, lastTookMs: result.took };
+}
+function dueFile(state, at) {
+  const file = currentFile(state);
+  if (state.asking !== null || file === null || !file.isDue) return null;
+  if (state.isTurnOver) return file.path;
+  const rest = Math.min(MAX_REST_MS, Math.max(NEW_FILE_WAIT_MS, state.lastTookMs / 2));
+  const wait = file.answer === null ? NEW_FILE_WAIT_MS : rest;
+  const isRested = state.lastDoneAt === 0 || at - state.lastDoneAt >= rest;
+  return isRested && at - state.lastChangeAt >= wait ? file.path : null;
+}
+function isFollowing(state) {
+  return state.asking !== null || currentFile(state)?.isDue === true;
+}
+
+// packages/core/src/rfe-setup.ts
+var INSTALL_KIT = "npm install -g @agentic-sdlc-kit/cli";
+function nextSetupStep(facts) {
+  if (facts.kit.status !== "ok") {
+    const text2 = facts.kit.message.replace(/\.? (?:Install|Update)[^.]*with: .*$/, ".");
+    return { text: text2, step: INSTALL_KIT };
+  }
+  if (facts.profile === null)
+    return { text: "This project has no Agentic SDLC Kit profile yet.", step: "kit init ." };
+  if (!profileEnablesRfe(facts.profile))
+    return {
+      text: "The Kit profile does not select Rails Flow Explorer yet.",
+      step: "kit codeintel setup"
+    };
+  return null;
+}
+var FIXES = [
+  [
+    /unknown_server/,
+    {
+      text: "The Kit does not know the Rails Flow Explorer server yet.",
+      step: "kit mcp install rails-flow-explorer"
+    }
+  ],
+  [
+    /start_failed/,
+    {
+      text: "The Rails Flow Explorer server did not start. It needs Node 24 or later.",
+      step: "npm install -g rfe-mcp"
+    }
+  ],
+  [
+    /rails-ai-context/,
+    {
+      text: "Rails Flow Explorer reads the app with a Ruby gem that is not on PATH.",
+      step: "gem install rails-ai-context"
+    }
+  ]
+];
+function setupFromReason(reason) {
+  const known = FIXES.find(([pattern]) => pattern.test(reason));
+  return known?.[1] ?? { text: reason, step: "kit codeintel doctor" };
+}
+
+// packages/core/src/rfe-tree.ts
+var KIT_STATE = /^\.ai-kit\//;
+var APP_SOURCE = /\.(?:rb|rake|ru|gemspec|erb|haml|slim|jbuilder|ya?ml)$|(?:^|\/)Gemfile(?:\.lock)?$/;
+function changedSources(status) {
+  return parseStatusZ(status).filter(
+    (entry) => APP_SOURCE.test(entry.path) && !KIT_STATE.test(entry.path)
+  );
+}
+function treeOf(head, status, times) {
+  if (head === null) return null;
+  const entries = changedSources(status);
+  const lines = (isUntracked) => entries.filter((entry) => entry.isUntracked === isUntracked).map((entry) => `${entry.index}${entry.worktree} ${entry.path} ${times[entry.path] ?? ""}`).join("\n");
+  return { head: head.trim(), tracked: lines(false), untracked: lines(true) };
+}
+function sameTree(a, b) {
+  return a !== null && b !== null && a.head === b.head && a.tracked === b.tracked && a.untracked === b.untracked;
+}
+function unseenByProvider(before, after) {
+  if (before === null || before.tree === null || after.tree === null) return false;
+  return before.revision === after.revision && before.tree.untracked !== after.tree.untracked;
+}
+
+// packages/core/src/live-clock.ts
+function liveClock() {
+  let timer;
+  let isRenewed = false;
+  let isTicking = false;
+  const stop = () => {
+    timer?.cancel();
+    timer = void 0;
+  };
+  const run = async (tick2) => {
+    if (isTicking) return;
+    isTicking = true;
+    isRenewed = false;
+    try {
+      const isLive = await tick2();
+      if (!isLive && !isRenewed) stop();
+    } finally {
+      isTicking = false;
+    }
+  };
+  return {
+    stop,
+    start(every, tick2) {
+      isRenewed = true;
+      timer ??= every(() => void run(tick2).catch(() => void 0));
+    }
+  };
+}
+
 // packages/core/src/kit-state-root.ts
 function kitStateRootArgv() {
   return ["kit", "state-root", "--json"];
@@ -317,7 +582,7 @@ function kitStateRootArgv() {
 function isText(value) {
   return typeof value === "string" && value.length > 0;
 }
-function isAbsolutePath(value) {
+function isAbsolutePath2(value) {
   return /^(\/|[A-Za-z]:[\\/])/.test(value);
 }
 function isSource(value) {
@@ -338,7 +603,7 @@ function parseKitStateRoot(exitCode, stdout) {
   if (!isText(projectRoot) || !isText(stateRoot) || !isText(projectId)) {
     return { ok: false, error: "kit state-root answer lacks projectRoot, stateRoot or projectId" };
   }
-  if (!isAbsolutePath(projectRoot) || !isAbsolutePath(stateRoot)) {
+  if (!isAbsolutePath2(projectRoot) || !isAbsolutePath2(stateRoot)) {
     return { ok: false, error: "kit state-root reported a relative path" };
   }
   if (!isSource(source)) return { ok: false, error: "kit state-root reported an unknown source" };
@@ -364,9 +629,19 @@ var VERDICTS = {
   STALE: { tone: "warning", glyph: "↻" },
   UNKNOWN: { tone: "inactive", glyph: "○" }
 };
+var STATUSES = {
+  running: { tone: "claude", glyph: "●" },
+  completed: { tone: "success", glyph: "✓" },
+  failed: { tone: "error", glyph: "✗" },
+  cancelled: { tone: "inactive", glyph: "⊘" },
+  stopped: { tone: "inactive", glyph: "⊘" }
+};
 var NEUTRAL = { tone: "inactive", glyph: "○" };
 function verdictLook(verdict) {
   return VERDICTS[verdict.toUpperCase()] ?? NEUTRAL;
+}
+function statusLook(status) {
+  return STATUSES[status] ?? NEUTRAL;
 }
 function chip(kit, label, look) {
   const { Text } = kit;
@@ -385,13 +660,326 @@ function empty(kit, text2, hint) {
   return /* @__PURE__ */ h(Box, { flexDirection: "column" }, /* @__PURE__ */ h(Text, { dimColor: true, italic: true }, text2), hint === void 0 ? null : /* @__PURE__ */ h(Text, { color: "suggestion" }, "→ ", hint));
 }
 
+// mods/rfe-explorer/src/follow.ts
+import { atom, read, update } from "claude-code";
+var PANE = "rfe-explorer";
+var TICK_MS = 1e3;
+var GIT_TIMEOUT_MS = 1e4;
+var VERSION_TIMEOUT_MS = 1e4;
+var HEALTH_TIMEOUT_MS = 3e4;
+var IMPACT_TIMEOUT_MS = 12e4;
+var MAX_STATS = 200;
+var ROUTES = "config/routes.rb";
+var PROFILE = ".ai-kit/project.yml";
+var WRITES = /* @__PURE__ */ new Set(["Edit", "Write", "MultiEdit"]);
+var READERS = /* @__PURE__ */ new Set(["Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "TodoWrite"]);
+var UNCHECKED = { state: "unchecked", problem: null };
+var follow = atom({ plugin: "rfe-explorer", key: "follow" }, EMPTY_FOLLOW, {
+  shape: "rfe-follow-1"
+});
+var setup = atom({ plugin: "rfe-explorer", key: "setup" }, UNCHECKED, {
+  shape: "rfe-setup-1"
+});
+var now = atom({ plugin: "rfe-explorer", key: "now" }, 0);
+async function putSetup($, problem) {
+  const next = problem === null ? { state: "ok", problem: null } : { state: "blocked", problem };
+  await update($, setup, () => next);
+}
+var clock = liveClock();
+var cwd = "";
+var isRails = null;
+var isTreeSuspect = false;
+var baseTree = null;
+var lastSeen = null;
+var isAsking = false;
+async function exists($, path) {
+  try {
+    await $.fs.stat(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function isRailsApp($, isFresh = false) {
+  if (isRails === null || isFresh) isRails = await exists($, ROUTES);
+  return isRails;
+}
+async function readTree($) {
+  try {
+    const [head, status] = await Promise.all([
+      $.process.run(["git", "rev-parse", "HEAD"], { timeoutMs: GIT_TIMEOUT_MS }),
+      $.process.run(["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"], {
+        timeoutMs: GIT_TIMEOUT_MS
+      })
+    ]);
+    if (head.exitCode !== 0 || status.exitCode !== 0) return null;
+    const times = {};
+    for (const { path } of changedSources(status.stdout).slice(0, MAX_STATS)) {
+      try {
+        times[path] = (await $.fs.stat(path)).mtimeMs;
+      } catch {
+      }
+    }
+    return treeOf(head.stdout, status.stdout, times);
+  } catch {
+    return null;
+  }
+}
+async function compareTree($) {
+  const tree = await readTree($);
+  if (tree === null) return;
+  const isChanged = !sameTree(baseTree, tree);
+  baseTree = tree;
+  if (!isChanged) return;
+  const at = await $.clock.now();
+  await update($, follow, (state) => markOlder(state, at));
+}
+async function localSetup($) {
+  const version = await $.process.run(kitVersionArgv(), { timeoutMs: VERSION_TIMEOUT_MS }).catch(() => ({ exitCode: 127, stdout: "" }));
+  const kit = checkKitVersion(
+    version.exitCode,
+    version.stdout,
+    KIT_LIVE_MIN_VERSION,
+    "the live pane"
+  );
+  const profile = await $.fs.read(PROFILE).then(String, () => null);
+  return nextSetupStep({ kit, profile });
+}
+async function fullSetup($) {
+  const local = await localSetup($);
+  if (local !== null) return local;
+  const res = await $.process.run(kitCodeHealthArgv("."), { timeoutMs: HEALTH_TIMEOUT_MS });
+  const health = parseKitCodeHealth(res.exitCode, res.stdout, res.stderr);
+  return health.status === "ok" ? null : setupFromReason(health.message);
+}
+async function askKit($, path, query) {
+  const argv = kitCodeChangedImpactArgv(path, query, ".");
+  const res = await $.process.run(argv, { timeoutMs: IMPACT_TIMEOUT_MS });
+  return parseKitCodeImpact(res.exitCode, res.stdout, res.stderr);
+}
+async function block($, problem) {
+  await putSetup($, problem);
+  await update($, follow, (state) => ({ ...state, asking: null }));
+}
+async function record($, path, outcome, trees) {
+  if (outcome.status === "disabled" || outcome.status === "unavailable")
+    return block($, setupFromReason(outcome.message));
+  const at = await $.clock.now();
+  const took = at - trees.since;
+  if (outcome.status !== "ok") {
+    const problem = { text: outcome.message, step: "kit codeintel doctor" };
+    await update($, follow, (state) => settleAnswer(state, path, { problem, at, took }));
+    return;
+  }
+  const answer = answerFrom(outcome.impact);
+  const seen = { tree: trees.after, revision: answer.revision };
+  const isUnseen = unseenByProvider(lastSeen, seen);
+  lastSeen = seen;
+  const isMoved = trees.before !== null && trees.after !== null && !sameTree(trees.before, trees.after);
+  if (trees.after !== null) baseTree = trees.after;
+  await update(
+    $,
+    follow,
+    (state) => settleAnswer(state, path, { answer, isOlder: isMoved || isUnseen, isDue: isMoved, at, took })
+  );
+}
+async function ask($, path) {
+  const query = followQuery(path);
+  if (query === null || isAsking) return;
+  isAsking = true;
+  const since = await $.clock.now();
+  try {
+    await update($, follow, (state) => markAsking(state, path, since));
+    if ((await read($, setup)).state !== "ok") {
+      const problem = await fullSetup($);
+      if (problem !== null) return await block($, problem);
+      await putSetup($, null);
+    }
+    const before = await readTree($);
+    const outcome = await askKit($, path, query);
+    await record($, path, outcome, { before, after: await readTree($), since });
+  } catch (cause) {
+    const at = await $.clock.now();
+    const problem = { text: errorMessage(cause), step: "kit codeintel doctor" };
+    await update($, follow, (state) => settleAnswer(state, path, { problem, at, took: at - since }));
+  } finally {
+    isAsking = false;
+    startClock($);
+  }
+}
+async function isPaneShown($) {
+  return (await $.ui.panes()).some((pane) => pane.id === PANE && pane.isPlaced && pane.isShown);
+}
+async function tick($) {
+  if (!await isPaneShown($) || (await read($, setup)).state === "blocked") return false;
+  if (isTreeSuspect) {
+    isTreeSuspect = false;
+    await compareTree($);
+  }
+  const state = await read($, follow);
+  if (!isFollowing(state)) return false;
+  const at = await $.clock.now();
+  await update($, now, () => at);
+  const path = dueFile(state, at);
+  if (path !== null) void ask($, path).catch(() => void 0);
+  return true;
+}
+function startClock($) {
+  clock.start(
+    (fn) => $.clock.every(TICK_MS, fn),
+    () => tick($)
+  );
+}
+async function startFollowing($, folder) {
+  cwd = folder;
+  const state = await read($, follow);
+  if (state.files.length === 0) return;
+  if (!isAsking && state.asking !== null)
+    await update($, follow, (all) => ({ ...all, asking: null }));
+  isTreeSuspect = true;
+  startClock($);
+}
+async function recheckSetup($) {
+  if ((await read($, setup)).state === "blocked") await update($, setup, () => UNCHECKED);
+  startClock($);
+}
+function suspectTree($) {
+  isTreeSuspect = true;
+  startClock($);
+}
+async function settleTurn($) {
+  if ((await read($, follow)).files.length === 0) return;
+  await update($, follow, (state) => ({ ...state, isTurnOver: true }));
+  startClock($);
+}
+function touchedFile(tool, call) {
+  const changed = WRITES.has(tool);
+  const file = call.file_path;
+  if (!changed && tool !== "Read" || typeof file !== "string") return null;
+  const path = followedPath(file, cwd);
+  return followQuery(path) === null ? null : { path, changed };
+}
+async function noteToolCall($, tool, call) {
+  if (!await isRailsApp($)) return false;
+  const touch = touchedFile(tool, call);
+  if (touch !== null) {
+    const at = await $.clock.now();
+    await update($, follow, (state) => {
+      const next = touchFollowed(state, { ...touch, at });
+      return touch.changed ? markOlder(next, at) : next;
+    });
+  }
+  if (READERS.has(tool)) {
+    if (touch !== null) startClock($);
+    return touch !== null;
+  }
+  isTreeSuspect = true;
+  await recheckSetup($);
+  return touch !== null;
+}
+
+// mods/rfe-explorer/src/follow-view.tsx
+var DEFAULT_BODY_ROWS = 30;
+var FIXED_ROWS = 9;
+var TITLE = "RFE live";
+var isUndated = (answer) => answer.revision.startsWith("working-tree");
+function ageOf(file) {
+  const { answer } = file;
+  if (answer === null) return { word: "waiting", verdict: "UNKNOWN", text: "" };
+  if (answer.stale)
+    return { word: "stale", verdict: "STALE", text: `the provider calls ${answer.revision} stale` };
+  if (file.isOlder)
+    return { word: "older", verdict: "STALE", text: "from before the last change to the app" };
+  if (isUndated(answer))
+    return { word: "unknown", verdict: "UNKNOWN", text: "no git here, so its age is not known" };
+  return { word: "current", verdict: "PASS", text: `matches the app at ${answer.revision}` };
+}
+function badge(kit, input, file) {
+  const { asking } = input.follow;
+  if (asking !== null && asking.path === file.path) {
+    const seconds = Math.max(0, Math.round((input.at - asking.since) / 1e3));
+    return chip(kit, `checking ${seconds}s`, statusLook("running"));
+  }
+  if (file.answer === null && file.isDue) return chip(kit, "next", verdictLook("UNKNOWN"));
+  if (file.answer === null) return chip(kit, "no answer", verdictLook("WARN"));
+  const age = ageOf(file);
+  return chip(kit, age.word, verdictLook(age.verdict));
+}
+var counted = (list, one) => `${countLabel(list)} ${one}${list.count === 1 ? "" : "s"}`;
+function countsLine(answer) {
+  return [
+    counted(answer.direct, "caller"),
+    counted(answer.transitive, "indirect caller"),
+    counted(answer.data, "data link"),
+    counted(answer.tests, "test")
+  ].join(" · ");
+}
+function section(kit, title, list, max) {
+  const { Box, Text } = kit;
+  const shown2 = list.rows.slice(0, max);
+  const hidden = list.count - shown2.length;
+  const more = countLabel(list).endsWith("+") ? `at least ${hidden}` : `${hidden}`;
+  return /* @__PURE__ */ h(Box, { key: title, flexDirection: "column", marginTop: 1 }, /* @__PURE__ */ h(Text, { weight: "bold" }, title, " (", countLabel(list), ")"), shown2.map((row) => /* @__PURE__ */ h(Text, { dimColor: true, wrap: "truncate-end" }, row)), hidden > 0 ? /* @__PURE__ */ h(Text, { dimColor: true }, `  … ${more} more`) : null);
+}
+function details(kit, answer, rows) {
+  const { Box, Text } = kit;
+  const lists = [
+    ["Symbols", answer.symbols],
+    ["Direct callers", answer.direct],
+    ["Indirect callers", answer.transitive],
+    ["Data dependencies", answer.data],
+    ["Related tests", answer.tests]
+  ];
+  const filled = lists.filter(([, list]) => list.count > 0);
+  if (filled.length === 0)
+    return /* @__PURE__ */ h(Text, { dimColor: true }, "Rails Flow Explorer found nothing for this file.");
+  const max = Math.max(2, Math.floor(rows / filled.length) - 3);
+  return /* @__PURE__ */ h(Box, { flexDirection: "column" }, filled.map(([title, list]) => section(kit, title, list, max)), answer.direct.count === 0 ? /* @__PURE__ */ h(Text, { dimColor: true }, "No direct callers found, which is not proof that there are none.") : null);
+}
+function problemLines(kit, text2, step) {
+  const { Box, Text } = kit;
+  return /* @__PURE__ */ h(Box, { flexDirection: "column" }, mark(kit, text2, verdictLook("WARN")), step === null ? null : /* @__PURE__ */ h(Text, { color: "suggestion" }, "→ ", step));
+}
+function otherRow(kit, file) {
+  const { Box, Text } = kit;
+  const age = ageOf(file);
+  const counts = file.answer === null ? "not asked yet" : countsLine(file.answer);
+  return /* @__PURE__ */ h(Box, { key: file.path, flexDirection: "row", justifyContent: "space-between" }, /* @__PURE__ */ h(Text, { wrap: "truncate-end" }, `${file.changed ? "✎" : "·"} ${file.path}  ${counts}`), /* @__PURE__ */ h(Text, { dimColor: true }, file.answer === null || age.word === "current" ? "" : age.word));
+}
+function blocked(kit, setup2) {
+  const { Box, Text } = kit;
+  const problem = setup2.problem ?? { text: "The Kit cannot be asked yet.", step: null };
+  return /* @__PURE__ */ h(Box, { flexDirection: "column" }, header(kit, { title: TITLE, badge: chip(kit, "one step left", verdictLook("WARN")) }), problemLines(kit, problem.text, problem.step), /* @__PURE__ */ h(Text, { dimColor: true }, "The pane goes on by itself once that is done."));
+}
+function renderFollow(kit, input) {
+  const { Box, Text } = kit;
+  if (input.setup.state === "blocked") return blocked(kit, input.setup);
+  const file = currentFile(input.follow);
+  if (file === null) {
+    return /* @__PURE__ */ h(Box, { flexDirection: "column" }, header(kit, { title: TITLE }), empty(kit, "Follows the Ruby classes under app/ and lib/ that Claude reads and edits."));
+  }
+  const others = input.follow.files.slice(0, -1).reverse();
+  const drawn = file.answer !== null ? file : others.find((other) => other.answer !== null) ?? null;
+  const age = ageOf(file);
+  const rows = (input.rows ?? DEFAULT_BODY_ROWS) - FIXED_ROWS - others.length;
+  return /* @__PURE__ */ h(Box, { flexDirection: "column" }, header(kit, { title: TITLE, badge: badge(kit, input, file) }), /* @__PURE__ */ h(Text, { wrap: "truncate-end" }, /* @__PURE__ */ h(Text, { weight: "bold" }, file.path), /* @__PURE__ */ h(Text, { dimColor: true }, file.changed ? "  edited" : "  read")), file.answer === null ? null : /* @__PURE__ */ h(Text, { color: verdictLook(age.verdict).tone, wrap: "truncate-end" }, `${verdictLook(age.verdict).glyph} ${age.word}: ${age.text}`), file.problem === null ? null : problemLines(kit, file.problem.text, file.problem.step), drawn === null || drawn === file ? null : /* @__PURE__ */ h(Box, { marginTop: 1 }, /* @__PURE__ */ h(Text, { dimColor: true, wrap: "truncate-end" }, `Last answer, for ${drawn.path}:`)), drawn?.answer == null ? null : details(kit, drawn.answer, rows), others.length === 0 ? null : /* @__PURE__ */ h(Box, { flexDirection: "column", marginTop: 1 }, /* @__PURE__ */ h(Text, { weight: "bold" }, "Earlier in this session"), others.map((other) => otherRow(kit, other))), /* @__PURE__ */ h(Box, { marginTop: 1 }, /* @__PURE__ */ h(Text, { dimColor: true, wrap: "wrap" }, "Static analysis: [inferred] links are not runtime facts.")));
+}
+function followLine(state) {
+  const file = currentFile(state);
+  if (file === null)
+    return "RFE live: waiting for Claude to read or edit a class under app/ or lib/.";
+  if (file.answer === null)
+    return file.problem === null ? `RFE live: ${file.path}, no answer yet.` : `RFE live: ${file.path}, ${file.problem.text}`;
+  return `RFE live: ${file.path}, ${countsLine(file.answer)}; ${ageOf(file).word}.`;
+}
+
 // mods/rfe-explorer/src/live.tsx
-import { atom, update } from "claude-code";
+import { atom as atom2, update as update2 } from "claude-code";
 var IDLE_LIVE = { query: null, outcome: null };
-var liveView = atom({ plugin: "rfe-explorer", key: "live" }, IDLE_LIVE, {
+var liveView = atom2({ plugin: "rfe-explorer", key: "live" }, IDLE_LIVE, {
   shape: "rfe-live-1"
 });
-var VERSION_TIMEOUT_MS = 1e4;
+var VERSION_TIMEOUT_MS2 = 1e4;
 var LIVE_TIMEOUT_MS = 6e4;
 var MAX_QUERY_CHARS = 200;
 function plural(n, word) {
@@ -403,9 +991,9 @@ function summarise(query, outcome) {
   const state = search.stale ? ", marked stale by the kit" : search.dirty ? ", uncommitted changes" : "";
   return `RFE search "${query}": ${plural(search.matches.length, "match")} at ${search.revision}${state}.`;
 }
-async function askKit($, query) {
+async function askKit2($, query) {
   try {
-    const version = await $.process.run(kitVersionArgv(), { timeoutMs: VERSION_TIMEOUT_MS });
+    const version = await $.process.run(kitVersionArgv(), { timeoutMs: VERSION_TIMEOUT_MS2 });
     const check = checkKitVersion(version.exitCode, version.stdout ?? "");
     if (check.status !== "ok") return { status: check.status, message: check.message };
     const res = await $.process.run(kitCodeSearchArgv(query, "."), { timeoutMs: LIVE_TIMEOUT_MS });
@@ -419,8 +1007,8 @@ async function runLiveSearch($, rawQuery) {
   if (query === "") return "Usage: /rfe search <query>";
   if (query.length > MAX_QUERY_CHARS)
     return `The query is longer than ${MAX_QUERY_CHARS} characters.`;
-  const outcome = await askKit($, query);
-  await update($, liveView, () => ({ query, outcome }));
+  const outcome = await askKit2($, query);
+  await update2($, liveView, () => ({ query, outcome }));
   return summarise(query, outcome);
 }
 function noticeFor(search) {
@@ -434,16 +1022,15 @@ function renderLive(kit, live) {
     return empty(kit, "No live search run yet.", "/rfe search <query>");
   }
   if (outcome.status !== "ok") {
-    return /* @__PURE__ */ h(Box, { flexDirection: "column" }, header(kit, { title: "RFE live search", meta: live.query ?? "" }), empty(kit, `${outcome.status}: ${outcome.message}`, "/rfe returns to the impact snapshot"));
+    return /* @__PURE__ */ h(Box, { flexDirection: "column" }, header(kit, { title: "RFE live search", meta: live.query ?? "" }), empty(kit, `${outcome.status}: ${outcome.message}`, "/rfe returns to the live view"));
   }
   const { search } = outcome;
-  const shown = search.matches.slice(0, MAX_ROWS_PER_LIST);
-  return /* @__PURE__ */ h(Box, { flexDirection: "column" }, header(kit, { title: "RFE live search", meta: `${search.query} · ${search.revision}` }), /* @__PURE__ */ h(Text, { dimColor: true, wrap: "truncate-end" }, noticeFor(search)), search.matches.length === 0 ? /* @__PURE__ */ h(Text, { dimColor: true }, "No matches.") : null, shown.map((m) => /* @__PURE__ */ h(Text, { wrap: "truncate-end" }, `${m.label}  ${m.file ?? m.kind}${m.matchedBy ? `  [${m.matchedBy}]` : ""}`)), search.matches.length > shown.length ? /* @__PURE__ */ h(Text, { dimColor: true }, "+", search.matches.length - shown.length, " more match(es) not shown") : null, search.notes.map((note) => /* @__PURE__ */ h(Text, { dimColor: true, wrap: "wrap" }, note)));
+  const shown2 = search.matches.slice(0, MAX_ROWS_PER_LIST);
+  return /* @__PURE__ */ h(Box, { flexDirection: "column" }, header(kit, { title: "RFE live search", meta: `${search.query} · ${search.revision}` }), /* @__PURE__ */ h(Text, { dimColor: true, wrap: "truncate-end" }, noticeFor(search)), search.matches.length === 0 ? /* @__PURE__ */ h(Text, { dimColor: true }, "No matches.") : null, shown2.map((m) => /* @__PURE__ */ h(Text, { wrap: "truncate-end" }, `${m.label}  ${m.file ?? m.kind}${m.matchedBy ? `  [${m.matchedBy}]` : ""}`)), search.matches.length > shown2.length ? /* @__PURE__ */ h(Text, { dimColor: true }, "+", search.matches.length - shown2.length, " more match(es) not shown") : null, search.notes.map((note) => /* @__PURE__ */ h(Text, { dimColor: true, wrap: "wrap" }, note)));
 }
 
 // mods/rfe-explorer/src/register.tsx
-var PANE = "rfe-explorer";
-var GIT_TIMEOUT_MS = 1e4;
+var GIT_TIMEOUT_MS2 = 1e4;
 var MAX_RUNS_READ = 20;
 var RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 var STATE_ROOT_TIMEOUT_MS = 1e4;
@@ -455,14 +1042,15 @@ var IDLE = {
   reason: null,
   loadedAt: null
 };
-var view = atom2({ plugin: "rfe-explorer", key: "view" }, IDLE, { shape: "rfe-view-1" });
+var view = atom3({ plugin: "rfe-explorer", key: "view" }, IDLE, { shape: "rfe-view-1" });
+var shown = atom3({ plugin: "rfe-explorer", key: "shown" }, "live");
+var hasOpened = atom3({ plugin: "rfe-explorer", key: "hasOpened" }, false);
 async function currentMode($) {
   return parseRfeMode(String(await $.store.get("mode") ?? "")) ?? "auto";
 }
-var ENABLE_SNIPPET = ["codeIntelligence:", "  provider: rails-flow-explorer"];
 var inFlight = null;
 var openedFor = "";
-var openedByTool = false;
+var isOpening = false;
 async function readText($, path) {
   try {
     return await $.fs.read(path);
@@ -503,7 +1091,7 @@ async function loadRuns($, dir) {
   return { runs, refused };
 }
 async function headCommit($) {
-  const res = await $.process.run(["git", "rev-parse", "HEAD"], { timeoutMs: GIT_TIMEOUT_MS });
+  const res = await $.process.run(["git", "rev-parse", "HEAD"], { timeoutMs: GIT_TIMEOUT_MS2 });
   const out = (res.stdout ?? "").trim();
   return res.exitCode === 0 && /^[0-9a-f]{7,64}$/.test(out) ? out : null;
 }
@@ -535,12 +1123,12 @@ async function buildView($) {
     commit: await headCommit($),
     editedSince: editedAfterSnapshot(newest.snapshot, times)
   });
-  const shown = root.notice === null ? freshness : { ...freshness, reason: `${freshness.reason}; ${root.notice}` };
+  const shown2 = root.notice === null ? freshness : { ...freshness, reason: `${freshness.reason}; ${root.notice}` };
   return {
     status: "ready",
     runId: newest.runId,
     impact: newest.snapshot,
-    freshness: shown,
+    freshness: shown2,
     reason: null,
     loadedAt
   };
@@ -550,7 +1138,7 @@ async function refresh($) {
   inFlight = (async () => {
     try {
       const next = await buildView($);
-      await update2($, view, () => next);
+      await update3($, view, () => next);
       return next;
     } catch (cause) {
       const failed2 = {
@@ -558,7 +1146,7 @@ async function refresh($) {
         status: "unavailable",
         reason: cause instanceof Error ? cause.message : String(cause)
       };
-      await update2($, view, () => failed2);
+      await update3($, view, () => failed2);
       return failed2;
     } finally {
       inFlight = null;
@@ -572,8 +1160,7 @@ async function openPane($) {
 }
 function summaryLine(state) {
   if (state.status === "disabled") {
-    return `RFE is not enabled for this project. Add to .ai-kit/project.yml:
-${ENABLE_SNIPPET.join("\n")}`;
+    return "RFE is not enabled for this project. Next: kit codeintel setup";
   }
   if (state.status === "empty") return "No impact snapshot yet: run `kit feature <ID> verify`.";
   if (state.impact === null || state.freshness === null) {
@@ -588,7 +1175,7 @@ function freshnessChip(kit, state) {
   const verdict = word === "current" ? "PASS" : word === "unknown" ? "UNKNOWN" : "STALE";
   return chip(kit, word, verdictLook(verdict));
 }
-function section(kit, title, rows) {
+function section2(kit, title, rows) {
   const { Box, Text } = kit;
   if (rows.length === 0) return null;
   return /* @__PURE__ */ h(Box, { flexDirection: "column", marginTop: 1 }, /* @__PURE__ */ h(Text, { weight: "bold" }, title, " (", rows.length, ")"), rows.map((row) => /* @__PURE__ */ h(Text, { dimColor: true, wrap: "truncate-end" }, row)));
@@ -602,52 +1189,96 @@ function renderImpact(kit, state, impact) {
   const callerRow = (c) => `${c.label}  [${c.confidence}]`;
   const dataRow = (d) => `${d.label}  ${d.relation} [${d.confidence}]`;
   return /* @__PURE__ */ h(Box, { flexDirection: "column" }, header(kit, {
-    title: "RFE impact",
+    title: "RFE impact, saved at verify",
     meta: `${state.runId ?? ""} · ${impact.provenance.revision}`,
     badge: freshnessChip(kit, state)
-  }), /* @__PURE__ */ h(Text, { dimColor: true, wrap: "truncate-end" }, state.freshness?.reason ?? ""), section(kit, "Changed files", impact.changedFiles), section(kit, "Affected symbols", impact.matchedSymbols.map(symbolRow)), section(kit, "Direct callers", direct.map(callerRow)), section(kit, "Transitive callers", transitive.map(callerRow)), section(kit, "Data dependencies", impact.dataDependencies.map(dataRow)), section(kit, "Related tests", impact.relatedTests.map(symbolRow)), section(kit, "Unverified risks", impact.unverifiedRisks), impact.omitted > 0 ? /* @__PURE__ */ h(Text, { dimColor: true }, "+", impact.omitted, " more row(s) not shown") : null, /* @__PURE__ */ h(Box, { marginTop: 1 }, /* @__PURE__ */ h(Text, { dimColor: true, wrap: "wrap" }, "Static analysis: [inferred] links are not runtime facts. Read the source before relying on one.")));
+  }), /* @__PURE__ */ h(Text, { dimColor: true, wrap: "truncate-end" }, state.freshness?.reason ?? ""), section2(kit, "Changed files", impact.changedFiles), section2(kit, "Affected symbols", impact.matchedSymbols.map(symbolRow)), section2(kit, "Direct callers", direct.map(callerRow)), section2(kit, "Transitive callers", transitive.map(callerRow)), section2(kit, "Data dependencies", impact.dataDependencies.map(dataRow)), section2(kit, "Related tests", impact.relatedTests.map(symbolRow)), section2(kit, "Unverified risks", impact.unverifiedRisks), impact.omitted > 0 ? /* @__PURE__ */ h(Text, { dimColor: true }, "+", impact.omitted, " more row(s) not shown") : null, /* @__PURE__ */ h(Box, { marginTop: 1 }, /* @__PURE__ */ h(Text, { dimColor: true, wrap: "wrap" }, "Static analysis: [inferred] links are not runtime facts. Read the source before relying on one.")));
 }
-var IDLE_TEXT = ["Looking for an impact snapshot.", "/rfe"];
+var IDLE_TEXT = ["Looking for an impact snapshot.", "/rfe saved"];
 var EMPTY_TEXT = {
-  disabled: ["RFE is not enabled for this project.", "add to .ai-kit/project.yml:"],
+  disabled: ["RFE is not enabled for this project.", "kit codeintel setup"],
   empty: ["No impact snapshot has been saved yet.", "kit feature <ID> verify"]
 };
-function snippet(kit) {
-  const { Box, Text } = kit;
-  return /* @__PURE__ */ h(Box, { flexDirection: "column", paddingLeft: 2 }, ENABLE_SNIPPET.map((line) => /* @__PURE__ */ h(Text, { color: "suggestion" }, line)));
-}
 function renderEmpty(kit, state) {
   const { Box } = kit;
-  const [text2, hint] = state.status === "unavailable" ? [`No readable snapshot: ${state.reason ?? "unknown reason"}`, "/rfe to retry"] : EMPTY_TEXT[state.status] ?? IDLE_TEXT;
-  return /* @__PURE__ */ h(Box, { flexDirection: "column" }, header(kit, { title: "RFE impact", badge: chip(kit, state.status, verdictLook("UNKNOWN")) }), empty(kit, text2, hint), state.status === "disabled" ? snippet(kit) : null, state.status === "unavailable" ? mark(kit, "a snapshot is never shown unparsed", verdictLook("WARN")) : null);
+  const [text2, hint] = state.status === "unavailable" ? [`No readable snapshot: ${state.reason ?? "unknown reason"}`, "/rfe saved to retry"] : EMPTY_TEXT[state.status] ?? IDLE_TEXT;
+  return /* @__PURE__ */ h(Box, { flexDirection: "column" }, header(kit, { title: "RFE impact", badge: chip(kit, state.status, verdictLook("UNKNOWN")) }), empty(kit, text2, hint), state.status === "unavailable" ? mark(kit, "a snapshot is never shown unparsed", verdictLook("WARN")) : null);
 }
+async function openByItself($) {
+  if (isOpening || await read2($, hasOpened) || await currentMode($) !== "auto") return;
+  if (isOpening) return;
+  isOpening = true;
+  try {
+    await update3($, hasOpened, () => true);
+    await openPane($);
+  } finally {
+    isOpening = false;
+  }
+}
+async function afterToolCall($, tool, call) {
+  if (await currentMode($) === "off") return;
+  const isTouched = await noteToolCall($, tool, call);
+  if (isTouched) await update3($, shown, () => "live");
+  if (isTouched || isRfeToolCall(tool)) await openByItself($);
+  if (isTouched) startClock($);
+}
+async function afterTurnStart($) {
+  const mode = await currentMode($);
+  if (mode === "off") return;
+  if ((await read2($, follow)).files.length > 0) {
+    suspectTree($);
+    await recheckSetup($);
+  }
+  const state = await refresh($);
+  const key = `${state.runId}@${state.impact?.provenance.generatedAt}`;
+  if (mode !== "auto" || state.status !== "ready" || key === openedFor) return;
+  openedFor = key;
+  if ((await read2($, follow)).files.length === 0) await update3($, shown, () => "saved");
+  await update3($, hasOpened, () => true);
+  await openPane($);
+}
+async function openLive($) {
+  await update3($, liveView, () => IDLE_LIVE);
+  await update3($, shown, () => "live");
+  await update3($, hasOpened, () => true);
+  if (!await isRailsApp($, true))
+    return "RFE follows Rails apps, and this folder has no config/routes.rb.";
+  const problem = await localSetup($);
+  if (problem === null) await update3($, setup, () => UNCHECKED);
+  else await putSetup($, problem);
+  await $.ui.open({ id: PANE, title: "RFE impact" });
+  startClock($);
+  const live = problem === null ? followLine(await read2($, follow)) : `${problem.text}${problem.step === null ? "" : ` Next: ${problem.step}`}`;
+  const saved = await refresh($);
+  const isWorthSaying = saved.status === "ready" || saved.status === "unavailable";
+  return isWorthSaying ? `${live}
+Saved at verify: ${summaryLine(saved)}` : live;
+}
+var USAGE = "Usage: /rfe [saved|search <query>|auto|manual|off]";
 function register(on) {
   on("session.start", async ($, e, next) => {
     await registerCommand($, {
       name: "rfe",
-      description: "Refresh and open the Rails Flow Explorer impact pane"
+      description: "Live Rails impact of the file Claude is on: callers, data and tests",
+      argumentHint: "[saved|search <query>|auto|manual|off]",
+      immediate: true
     });
-    await refresh($);
+    void refresh($).catch(() => void 0);
+    await startFollowing($, e.cwd);
     return next(e);
   });
   on("turn.start", async ($, e, next) => {
-    const mode = await currentMode($);
-    if (mode === "off") return next(e);
-    void refresh($).then(async (state) => {
-      const key = `${state.runId}@${state.impact?.provenance.generatedAt}`;
-      if (mode !== "auto" || state.status !== "ready" || key === openedFor) return;
-      openedFor = key;
-      await openPane($);
-    }).catch(() => void 0);
+    if (e.agentId === void 0) void afterTurnStart($).catch(() => void 0);
+    return next(e);
+  });
+  on("turn.complete", async ($, e, next) => {
+    if (e.agentId === void 0) void settleTurn($).catch(() => void 0);
     return next(e);
   });
   on("tool.call", async ($, e, next) => {
     const result = await next(e);
-    if (isRfeToolCall(e.tool) && !openedByTool && await currentMode($) === "auto") {
-      openedByTool = true;
-      await refresh($);
-      await openPane($);
-    }
+    if (result.deny === void 0 && result.isError !== true)
+      void afterToolCall($, e.tool, e).catch(() => void 0);
     return result;
   });
   on("command.run", { command: "rfe" }, async ($, e) => {
@@ -657,23 +1288,38 @@ function register(on) {
       await $.ui.open({ id: PANE, title: "RFE impact" });
       return { text: text2 };
     }
+    if (args === "saved") {
+      await update3($, liveView, () => IDLE_LIVE);
+      await update3($, shown, () => "saved");
+      const state = await refresh($);
+      await $.ui.open({ id: PANE, title: "RFE impact" });
+      return { text: summaryLine(state) };
+    }
     if (args !== "") {
       const mode = parseRfeMode(args);
-      if (mode === null) return { text: "Usage: /rfe [auto|manual|off|search <query>]" };
+      if (mode === null) return { text: USAGE };
       await $.store.set("mode", mode);
       return { text: `RFE pane mode: ${mode}` };
     }
-    await update2($, liveView, () => IDLE_LIVE);
-    const state = await refresh($);
-    await $.ui.open({ id: PANE, title: "RFE impact" });
-    return { text: summaryLine(state) };
+    return { text: await openLive($) };
   });
   on("ui.render", { component: "Pane", requestId: PANE }, async ($, e) => {
     const kit = $.ui.resolve(e);
-    const live = await read($, liveView);
+    const live = await read2($, liveView);
     if (live.outcome !== null) return renderLive(kit, live);
-    const state = await read($, view);
-    return state.status === "ready" && state.impact !== null ? renderImpact(kit, state, state.impact) : renderEmpty(kit, state);
+    if (await read2($, shown) === "saved") {
+      const state2 = await read2($, view);
+      return state2.status === "ready" && state2.impact !== null ? renderImpact(kit, state2, state2.impact) : renderEmpty(kit, state2);
+    }
+    const state = await read2($, follow);
+    await read2($, now);
+    if (isFollowing(state)) startClock($);
+    return renderFollow(kit, {
+      follow: state,
+      setup: await read2($, setup),
+      at: await $.clock.now(),
+      rows: e.props.scroll?.bodyRows
+    });
   });
 }
 export {

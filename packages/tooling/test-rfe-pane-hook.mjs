@@ -74,7 +74,8 @@ function fakeKit({ version = '2.17.0', health, status = '', isInstant = false } 
       const line = argv.join(' ')
       if (line === 'kit --version')
         return kit.version === null ? { exitCode: 127, stdout: '' } : { stdout: `${kit.version}\n` }
-      if (line === 'git rev-parse HEAD') return { stdout: `${kit.head}\n` }
+      if (line === 'git rev-parse HEAD')
+        return kit.head === null ? { exitCode: 128, stdout: '' } : { stdout: `${kit.head}\n` }
       if (line.startsWith('git status')) return { stdout: kit.status }
       if (line.startsWith('kit code health')) return json('health', kit.health)
       if (line.startsWith('kit code changed_impact')) {
@@ -450,6 +451,36 @@ try {
     check(!has(text, /✓ current/) && has(text, /older/), show(text))
     await s.$.advance(120_000)
     check(s.kit.asked.length === 2, `asked ${s.kit.asked.length} times for the same tree`)
+  })
+
+  await test('without git the age is unknown, and nothing is asked twice', async (check) => {
+    const s = await rails()
+    s.kit.head = null
+    await s.read(STORY)
+    await s.$.advance(3000)
+    await s.kit.give(s, STORY, { revision: 'working-tree' })
+    const text = await s.pane()
+    check(has(text, /unknown/) && !has(text, /✓ current/), show(text))
+    await s.$.advance(120_000)
+    check(s.kit.asked.length === 1, `asked ${s.kit.asked.length} times`)
+  })
+
+  await test('an edit to a README does not age an answer', async (check) => {
+    const s = await rails()
+    await s.read(STORY)
+    await s.$.advance(3000)
+    await s.kit.give(s, STORY)
+    await s.edit('README.md')
+    await s.$.advance(5000)
+    check(!has(await s.pane(), /older/) && s.kit.asked.length === 1, show(await s.pane()))
+  })
+
+  await test('the end of the turn asks at once', async (check) => {
+    const s = await rails()
+    await s.edit(STORY)
+    await s.fire('turn.complete', { reason: 'answer', turnId: '1' })
+    await s.$.advance(1000)
+    check(s.kit.asked.length === 1, `asked ${s.kit.asked.length} times`)
   })
 
   await test('a change made by a command or by the person is noticed', async (check) => {
