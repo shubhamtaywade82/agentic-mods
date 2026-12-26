@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Breaking
+
+- Five mods are removed, because Claude Code or another mod already does their job. When Claude Code
+  next reads the marketplace it drops them from your settings and says so. Nothing replaces them
+  automatically.
+
+  | Removed           | Use instead                                      |
+  | ----------------- | ------------------------------------------------ |
+  | `cache-clock`     | `/usage`, or the prompt-cache status line fields |
+  | `next-steps`      | Claude Code's prompt suggestions                 |
+  | `pulse`           | `trace` for tool calls, `/context` for context   |
+  | `session-wrapped` | `/usage` and `/insights`                         |
+  | `turn-replay`     | `/diff`, which steps through each turn           |
+
+- The `backend`, `frontend` and `node-typescript` presets no longer list `turn-replay` and
+  `next-steps`.
+
 ## 0.3.0
 
 Every native mod has a new version, so Claude Code now offers installed copies the changes below.

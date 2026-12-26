@@ -2,7 +2,7 @@
 
 An execution observability mod for Claude Code. It listens to the session lifecycle (`session.start`, `agent.spawn`, `tool.call`, `turn.complete`) and builds a **bounded hierarchical runtime tree**: main agent → subagents → tool calls, with parent/child links, per-node status (running/completed/failed/cancelled), duration, and the files each node touched.
 
-This is the architectural piece `pulse` was too flat to provide — `pulse` counts attempts, `trace` records the _shape_ of the run, so you can answer "which subagent did what, and where did it fail?".
+A flat counter shows how many calls ran; `trace` records the _shape_ of the run, so you can answer "which subagent did what, and where did it fail?".
 
 ## Commands
 

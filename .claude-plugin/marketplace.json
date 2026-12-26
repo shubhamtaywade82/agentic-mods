@@ -26,12 +26,6 @@
       "version": "0.3.0"
     },
     {
-      "name": "cache-clock",
-      "source": "./mods/cache-clock",
-      "description": "Shows how long the prompt cache from the last turn is expected to stay warm. It only displays the estimate and never sends requests to keep it warm.",
-      "version": "0.3.0"
-    },
-    {
       "name": "change-contract",
       "source": "./mods/change-contract",
       "description": "Holds the task's objective, allowed and forbidden paths. Writes outside the contract are warned about or refused, according to its mode.",
@@ -164,12 +158,6 @@
       "version": "0.3.0"
     },
     {
-      "name": "next-steps",
-      "source": "./mods/next-steps",
-      "description": "After a turn that changed files, offers up to three suggested next prompts in a row above the prompt. Taking one puts it in the prompt box for editing.",
-      "version": "0.3.0"
-    },
-    {
       "name": "observability-verifier",
       "source": "./mods/observability-verifier",
       "description": "Checks the health endpoints configured in .agentic-mods/observability.json after a change, and publishes the observability gate. It makes GET requests only, through the host's network policy.",
@@ -186,12 +174,6 @@
       "source": "./mods/pr-readiness",
       "description": "Combines scope, evidence, review and architecture into one readiness verdict, and drafts a pull-request verification section from recorded results only.",
       "version": "0.3.0"
-    },
-    {
-      "name": "pulse",
-      "source": "./mods/pulse",
-      "description": "Session observability mod: tracks tool-call attempts per tool, estimates context-window pressure, and shows a compact live readout beside the spinner plus /pulse-report and /pulse-usage commands",
-      "version": "0.2.0"
     },
     {
       "name": "regression-orchestrator",
@@ -236,12 +218,6 @@
       "version": "0.3.0"
     },
     {
-      "name": "session-wrapped",
-      "source": "./mods/session-wrapped",
-      "description": "Counts the session's turns, tool calls and file edits, and shows a text summary with /wrapped. It does not create images and writes nothing to disk.",
-      "version": "0.3.0"
-    },
-    {
       "name": "specification-guard",
       "source": "./mods/specification-guard",
       "description": "Checks acceptance criteria are written as Given/When/Then scenarios with the non-functional sections. Publishes the specification gate for the delivery workflows.",
@@ -276,12 +252,6 @@
       "source": "./mods/trace",
       "description": "Execution observability mod: builds a bounded hierarchical runtime tree (main agent -> subagents -> tool calls) from session/turn/agent.spawn/tool events, and exposes /trace-tree and /trace-summary commands",
       "version": "0.2.0"
-    },
-    {
-      "name": "turn-replay",
-      "source": "./mods/turn-replay",
-      "description": "Records every Edit and Write as a diff, grouped by turn, and shows them one at a time in a pane so a large change can be reviewed in steps.",
-      "version": "0.3.0"
     },
     {
       "name": "verify",
@@ -325,5 +295,12 @@
       "description": "Execution observability Mod: collect session/turn/tool events, persist run reports, redact sensitive output, CLI-first observability via kit runs.",
       "version": "0.9.1"
     }
-  ]
+  ],
+  "renames": {
+    "cache-clock": null,
+    "next-steps": null,
+    "pulse": null,
+    "session-wrapped": null,
+    "turn-replay": null
+  }
 }

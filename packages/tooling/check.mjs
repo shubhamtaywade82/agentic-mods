@@ -73,6 +73,10 @@ const steps = [
     'docs and presets claim only what the code does',
     ['node', '--test', 'packages/tooling/docs-claims.test.mjs'],
   ],
+  [
+    'retired mods leave nothing behind',
+    ['node', '--test', 'packages/tooling/retired-mods.test.mjs'],
+  ],
   ...(enforceDrift
     ? [['registry and READMEs match committed', () => noDrift('registry', 'mods')]]
     : []),

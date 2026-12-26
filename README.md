@@ -5,10 +5,10 @@ checks, and delivery workflows. Each mod is an independent plugin built from one
 dependency-free core library.
 
 **Status:** version 0.3.0, a production candidate. `pnpm check` runs the full release gate: strict
-typecheck, bundle build, lint, the engine validator, command-name checks and the registry. All 49 native mods plus 4 vendored Kit plugins (53 registry entries)
+typecheck, bundle build, lint, the engine validator, command-name checks and the registry. All 44 native mods plus 4 vendored Kit plugins (48 registry entries)
 and the 4 vendored plugins pass `claude plugin validate` (Claude Code 2.1.332) and `claude plugin test`:
 every mod has tests that run its commands and pass an ordinary tool call through, and guardian, trace,
-verify, sdlc, pulse, design-patterns and mod-template have deeper behaviour tests. On every pull request and on pushes to `main`, GitHub Actions runs the offline release gate
+verify, sdlc, design-patterns and mod-template have deeper behaviour tests. On every pull request and on pushes to `main`, GitHub Actions runs the offline release gate
 (`pnpm check:offline`: build from source, fail on any drift between committed bundles or the registry and
 their source, unit tests for `packages/core`, lint, validate, registry), then `scripts/check.sh`, then
 `claude plugin validate` and `claude plugin test` on Claude Code 2.1.330 and latest
@@ -95,7 +95,7 @@ Presets are lists in `presets/*.json`; each lists every mod it needs, dependenci
 with `--plugin-dir` loads only the folders it is given). They do not
 enable anything by themselves: the person turns mods on.
 
-## Mods (49 native + 4 vendored Kit plugins = 53 registry entries)
+## Mods (44 native + 4 vendored Kit plugins = 48 registry entries)
 
 Terms used in this README. The counts in this section and in the introduction are checked
 against `registry/native-mods.json` by the release gate (`packages/tooling/readme-counts.test.mjs`).
@@ -104,7 +104,7 @@ against `registry/native-mods.json` by the release gate (`packages/tooling/readm
 - **Vendored Kit plugin:** a runtime plugin copied byte for byte from an agentic-sdlc-kit release,
   under `plugins/<name>` and pinned in `plugins/PROVENANCE.json`. It is never edited here. See
   "Vendored plugins from agentic-sdlc-kit".
-- **Integrated local mod:** one of the seven native mods listed under "Integrated local mods"
+- **Integrated local mod:** one of the six native mods listed under "Integrated local mods"
   below. They came from an earlier local mod collection and were added in one commit on
   2026-11-25. They are built, counted and installed like every other native mod.
 - **Active mod:** a mod that a person has installed and turned on in Claude Code. Nothing in this
@@ -114,10 +114,9 @@ against `registry/native-mods.json` by the release gate (`packages/tooling/readm
 of edits and reads), mod-firewall (checks outbound requests and process launches by non-native mods),
 incident-timeline (strict command profile while an incident is open).
 
-**Visibility:** session-meter (context, cost, rate limits), cache-clock (estimated prompt-cache
-lifetime), task-orientation (goal, task, blocker, next step), mission-control (subagent tree),
-turn-replay (per-turn diffs), markdown-preview, switchboard (file collisions across sessions),
-response-modes, next-steps.
+**Visibility:** session-meter (context, cost, rate limits), task-orientation (goal, task,
+blocker, next step), mission-control (subagent tree), markdown-preview, switchboard (file collisions
+across sessions), response-modes.
 
 **Verification and governance:** evidence-gate (runs configured checks, gates commit, push and PR),
 change-contract, test-impact, review-tracker, pr-readiness, architecture-guard, migration-sentinel,
@@ -128,11 +127,10 @@ engineering-cockpit.
 behavior-lock, contract-compatibility-guard, specification-guard, change-planner,
 observability-verifier, release-conductor, ci-triage.
 
-**Presentation:** boss-fight, code-pet, session-wrapped, commentary.
+**Presentation:** boss-fight, code-pet, commentary.
 
 **Integrated local mods:** guardian (secret redaction and destructive-command approval), trace (run tree of
-agents, tools and files), verify (run the declared checks and report pass or fail, without retries), pulse (tool-call and context
-readout), sdlc (8-stage lifecycle commands), design-patterns (GoF pattern reference), mod-template
+agents, tools and files), verify (run the declared checks and report pass or fail, without retries), sdlc (8-stage lifecycle commands), design-patterns (GoF pattern reference), mod-template
 (starter to copy).
 
 The full list, with the purpose of each mod, is in `registry/native-mods.json`.

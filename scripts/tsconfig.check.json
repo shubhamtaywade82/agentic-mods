@@ -26,8 +26,6 @@
     "../mods/design-patterns/tests",
     "../mods/guardian/hooks",
     "../mods/guardian/tests",
-    "../mods/pulse/hooks",
-    "../mods/pulse/tests",
     "../mods/trace/hooks",
     "../mods/trace/tests",
     "../mods/switchboard/hooks",

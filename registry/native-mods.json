@@ -5,6 +5,9 @@
       "version": "0.3.0",
       "description": "Checks imports and autoloaded references in edited TypeScript, JavaScript, Java, and Ruby/Rails files against the layer rules in configuration. Existing violations in the baseline are grandfathered; only new ones are warned about or refused.",
       "types": "./types/index.d.ts",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/architecture-guard"
     },
     {
@@ -12,6 +15,9 @@
       "version": "0.3.0",
       "description": "Captures the exported surface of TypeScript or JavaScript files before a refactoring, then compares it afterwards. Removed or changed exports fail the gate; added exports are reported as additive. The surface is read as text, not type-checked.",
       "types": "./types/index.d.ts",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/behavior-lock"
     },
     {
@@ -21,20 +27,19 @@
       "dependencies": [
         "evidence-gate"
       ],
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/boss-fight"
-    },
-    {
-      "name": "cache-clock",
-      "version": "0.3.0",
-      "description": "Shows how long the prompt cache from the last turn is expected to stay warm. It only displays the estimate and never sends requests to keep it warm.",
-      "types": "./types/index.d.ts",
-      "path": "mods/cache-clock"
     },
     {
       "name": "change-contract",
       "version": "0.3.0",
       "description": "Holds the task's objective, allowed and forbidden paths. Writes outside the contract are warned about or refused, according to its mode.",
       "types": "./types/index.d.ts",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/change-contract"
     },
     {
@@ -42,22 +47,31 @@
       "version": "0.3.0",
       "description": "Records the change plan (objective, files, tests, risks) and turns it into a change contract. Publishes the plan gate for the delivery workflows.",
       "types": "./types/index.d.ts",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/change-planner"
     },
     {
       "name": "ci-triage",
       "version": "0.3.0",
       "description": "Classifies a CI failure log (compilation, unit, integration, flaky, infrastructure, credentials, lint, security, performance) and recommends the next action. It stops the loop when the cause is infrastructure or credentials, because more code edits cannot fix those.",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/ci-triage"
     },
     {
       "name": "code-pet",
       "version": "0.3.0",
       "description": "A small status creature above the prompt whose mood follows the evidence state and how much tool activity the turn has had. It reads evidence-gate's published state and changes nothing.",
-      "types": "./types/index.d.ts",
       "dependencies": [
         "evidence-gate"
       ],
+      "types": "./types/index.d.ts",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/code-pet"
     },
     {
@@ -67,6 +81,9 @@
       "dependencies": [
         "incident-timeline"
       ],
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/command-guard"
     },
     {
@@ -74,6 +91,9 @@
       "version": "0.3.0",
       "description": "A one-line commentary above the prompt about the latest tool activity, in a sportscaster or monologue voice, chosen with /commentary. Templated: it makes no model calls.",
       "types": "./types/index.d.ts",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/commentary"
     },
     {
@@ -81,6 +101,9 @@
       "version": "0.3.0",
       "description": "Runs the compatibility tools configured for this repository (OpenAPI diff, buf breaking, GraphQL inspector, Pact and similar) and records their results. It does not analyse schemas itself. Publishes the compatibility gate.",
       "types": "./types/index.d.ts",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/contract-compatibility-guard"
     },
     {
@@ -88,6 +111,9 @@
       "version": "0.3.0",
       "description": "Records the commands run during debugging, the hypotheses proposed and their outcomes, and flags repeated commands so circular investigation is visible.",
       "types": "./types/index.d.ts",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/debug-timeline"
     },
     {
@@ -95,6 +121,9 @@
       "version": "0.3.0",
       "description": "Tracks a defect from symptom to root cause to fix and regression test. A defect counts as reproduced only with a reproduction or a documented reason it cannot be reproduced. Publishes the defect gate.",
       "types": "./types/index.d.ts",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/defect-protocol"
     },
     {
@@ -102,12 +131,19 @@
       "version": "0.3.0",
       "description": "Diffs direct dependencies when a manifest or lockfile is edited (added, removed, major-version changes), and reads scanner results saved under .agentic-mods/scans. It never contacts the network.",
       "types": "./types/index.d.ts",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/dependency-radar"
     },
     {
       "name": "design-patterns",
       "version": "0.2.0",
       "description": "Design-pattern lookup mod: indexes all 22 GoF patterns with use-when and idiom-first lines, and adds a /patterns command to look one up, list a category, or suggest candidates for a described problem",
+      "author": {
+        "name": "Agentic Mods"
+      },
+      "license": "MIT",
       "path": "mods/design-patterns"
     },
     {
@@ -125,6 +161,9 @@
         "dependency-radar",
         "performance-budget"
       ],
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/engineering-cockpit"
     },
     {
@@ -132,12 +171,19 @@
       "version": "0.4.0",
       "description": "Runs the configured build, test, lint, type-check and security commands, records their exit codes against a fingerprint of the repository, and holds git commit, push and PR creation until the required checks are current.",
       "types": "./types/index.d.ts",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/evidence-gate"
     },
     {
       "name": "guardian",
       "version": "0.2.0",
       "description": "Tool governance mod: redacts secrets from Bash/Write/Edit tool calls, and blocks destructive shell commands (rm -rf, force pushes, prod migrations) with an explanation, so nothing sensitive or irreversible runs silently",
+      "author": {
+        "name": "Agentic Mods"
+      },
+      "license": "MIT",
       "path": "mods/guardian"
     },
     {
@@ -145,6 +191,9 @@
       "version": "0.4.0",
       "description": "Records an incident as an append-only timeline, holds destructive commands for a typed code while it is open, and writes the postmortem.",
       "types": "./types/index.d.ts",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/incident-timeline"
     },
     {
@@ -152,12 +201,18 @@
       "version": "0.2.0",
       "description": "Connects agentic-mods to the Agentic SDLC Kit: caches the task-scoped engineering context and exposes its policy verdict.",
       "types": "./types/index.d.ts",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/kit-bridge"
     },
     {
       "name": "learning-ledger",
       "version": "0.3.0",
       "description": "Keeps repository lessons as reviewable records. A lesson is proposed, then approved by the person, and goes stale when a file it cites changes.",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/learning-ledger"
     },
     {
@@ -165,6 +220,9 @@
       "version": "0.3.0",
       "description": "Renders a Markdown file from the repository in a pane, so READMEs, ADRs and reports can be read without leaving the session.",
       "types": "./types/index.d.ts",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/markdown-preview"
     },
     {
@@ -172,6 +230,9 @@
       "version": "0.3.0",
       "description": "Reviews SQL and Rails ActiveRecord migration edits for destructive and table-locking changes, records the verdict for release readiness, and never executes SQL.",
       "types": "./types/index.d.ts",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/migration-sentinel"
     },
     {
@@ -179,32 +240,38 @@
       "version": "0.3.0",
       "description": "Shows subagents as a tree: what each is doing, which files it touched, its tool calls, and a plain-language line per agent. Review agents are flagged. Templated from events, with no model calls.",
       "types": "./types/index.d.ts",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/mission-control"
     },
     {
       "name": "mod-firewall",
       "version": "0.4.0",
       "description": "Watches network requests and process launches made by other mods, enforces an allowlist, and keeps an audit trail.",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/mod-firewall"
     },
     {
       "name": "mod-template",
       "version": "0.3.0",
       "description": "Starter mod for the agentic-mods library: counts tool-call attempts, shows the count beside the spinner, adds /mod-template-tally and /mod-template-usage",
+      "author": {
+        "name": "Agentic Mods"
+      },
+      "license": "MIT",
       "path": "mods/mod-template"
-    },
-    {
-      "name": "next-steps",
-      "version": "0.3.0",
-      "description": "After a turn that changed files, offers up to three suggested next prompts in a row above the prompt. Taking one puts it in the prompt box for editing.",
-      "types": "./types/index.d.ts",
-      "path": "mods/next-steps"
     },
     {
       "name": "observability-verifier",
       "version": "0.3.0",
       "description": "Checks the health endpoints configured in .agentic-mods/observability.json after a change, and publishes the observability gate. It makes GET requests only, through the host's network policy.",
       "types": "./types/index.d.ts",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/observability-verifier"
     },
     {
@@ -212,6 +279,9 @@
       "version": "0.3.0",
       "description": "Compares measurements from benchmark and bundle-size reports against the budgets in .agentic-mods/budgets.json. A missing measurement is UNKNOWN, never a pass.",
       "types": "./types/index.d.ts",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/performance-budget"
     },
     {
@@ -224,19 +294,19 @@
         "review-tracker",
         "architecture-guard"
       ],
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/pr-readiness"
-    },
-    {
-      "name": "pulse",
-      "version": "0.2.0",
-      "description": "Session observability mod: tracks tool-call attempts per tool, estimates context-window pressure, and shows a compact live readout beside the spinner plus /pulse-report and /pulse-usage commands",
-      "path": "mods/pulse"
     },
     {
       "name": "regression-orchestrator",
       "version": "0.3.0",
       "description": "Scores the regression risk of the working tree, explains the score, and runs the configured scope for its level. Publishes the regression gate. Commands are configured per repository in .agentic-mods/regression.json.",
       "types": "./types/index.d.ts",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/regression-orchestrator"
     },
     {
@@ -253,12 +323,18 @@
         "dependency-radar",
         "performance-budget"
       ],
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/release-conductor"
     },
     {
       "name": "response-modes",
       "version": "0.3.0",
       "description": "Adds a concise or plain-language response style to the system prompt, switched with /tldr, /mode-simple and /mode-off.",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/response-modes"
     },
     {
@@ -266,6 +342,9 @@
       "version": "0.3.0",
       "description": "Turns review findings into tracked records with a lifecycle and a required reason or evidence at each resolution. Unresolved high-severity findings fail the review gate.",
       "types": "./types/index.d.ts",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/review-tracker"
     },
     {
@@ -279,6 +358,10 @@
       "name": "sdlc",
       "version": "0.2.0",
       "description": "Complete SDLC kit: an 8-stage feature lifecycle (clarify > PRD > spec > plan > TDD build > review > debug > release) with slash commands, sub-agent roles, templates and checklists",
+      "author": {
+        "name": "Agentic Mods"
+      },
+      "license": "MIT",
       "path": "mods/sdlc"
     },
     {
@@ -286,25 +369,28 @@
       "version": "0.3.0",
       "description": "Shows context fill, session cost and rate-limit windows above the prompt, and warns when a threshold is crossed.",
       "types": "./types/index.d.ts",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/session-meter"
-    },
-    {
-      "name": "session-wrapped",
-      "version": "0.3.0",
-      "description": "Counts the session's turns, tool calls and file edits, and shows a text summary with /wrapped. It does not create images and writes nothing to disk.",
-      "path": "mods/session-wrapped"
     },
     {
       "name": "specification-guard",
       "version": "0.3.0",
       "description": "Checks acceptance criteria are written as Given/When/Then scenarios with the non-functional sections. Publishes the specification gate for the delivery workflows.",
       "types": "./types/index.d.ts",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/specification-guard"
     },
     {
       "name": "switchboard",
       "version": "0.3.0",
       "description": "Warns when two sessions edit the same file at once, lists current file claims, and sends a message to another session only when the person asks.",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/switchboard"
     },
     {
@@ -312,6 +398,9 @@
       "version": "0.3.0",
       "description": "Keeps the goal, current task, blocker and next step visible in a pane, captured from the first prompt and set with commands.",
       "types": "./types/index.d.ts",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/task-orientation"
     },
     {
@@ -319,6 +408,9 @@
       "version": "0.5.0",
       "description": "Runs the RED, GREEN and REFACTOR cycle. RED counts only when the test fails for a behavioral reason. Inside a cycle, production edits wait for a verified RED; with no cycle in progress the Kit's write verdict advises instead of refusing (Kit ADR-0052), unless a Kit run is active or strictness is lockdown. Publishes the TDD gate.",
       "types": "./types/index.d.ts",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/tdd-conductor"
     },
     {
@@ -326,25 +418,29 @@
       "version": "0.3.0",
       "description": "Maps changed JavaScript, TypeScript, and Ruby/Rails files to the specs/tests that reach them, flags changed code that no test reaches, and recommends the full suite for shared configuration. It selects tests and never runs them.",
       "types": "./types/index.d.ts",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/test-impact"
     },
     {
       "name": "trace",
       "version": "0.2.0",
       "description": "Execution observability mod: builds a bounded hierarchical runtime tree (main agent -> subagents -> tool calls) from session/turn/agent.spawn/tool events, and exposes /trace-tree and /trace-summary commands",
+      "author": {
+        "name": "Agentic Mods"
+      },
+      "license": "MIT",
       "path": "mods/trace"
-    },
-    {
-      "name": "turn-replay",
-      "version": "0.3.0",
-      "description": "Records every Edit and Write as a diff, grouped by turn, and shows them one at a time in a pane so a large change can be reviewed in steps.",
-      "types": "./types/index.d.ts",
-      "path": "mods/turn-replay"
     },
     {
       "name": "verify",
       "version": "0.3.0",
       "description": "Runs the verification checks a repository declares under evidence.commands and passes only when every command exits 0. Only declared commands run, each once, under the process policy. The adapter lives in mods/verify; the check logic lives in packages/core.",
+      "author": {
+        "name": "Agentic Mods"
+      },
+      "license": "MIT",
       "path": "mods/verify"
     },
     {
@@ -352,40 +448,62 @@
       "version": "0.5.0",
       "description": "Runs delivery workflows. Feature development and bug fixes are run by the Agentic SDLC Kit, which owns their state and evidence; this mod asks the kit what is next and runs the phase it names.",
       "types": "./types/index.d.ts",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/workflow-conductor"
     },
     {
       "name": "worktree-orchestrator",
       "version": "0.3.0",
       "description": "Lists git worktrees with their branches and uncommitted changes, and reports files that are changed in more than one worktree. Read-only: it never creates, removes or merges worktrees.",
+      "author": {
+        "name": "shubhamtaywade82"
+      },
       "path": "mods/worktree-orchestrator"
     },
     {
       "name": "sdlc-guard",
       "version": "0.10.5",
-      "description": "Runtime governance Mod: destructive-operation protection, approval gates, migration and deployment controls. Uses the M10 policy evaluator and action classification.",
       "types": "./contract.d.ts",
+      "description": "Runtime governance Mod: destructive-operation protection, approval gates, migration and deployment controls. Uses the M10 policy evaluator and action classification.",
+      "author": {
+        "name": "Agentic SDLC Kit"
+      },
+      "license": "MIT",
       "path": "plugins/sdlc-guard"
     },
     {
       "name": "secret-guard",
       "version": "0.10.2",
-      "description": "Secret protection Mod: detect and redact secrets in tool output, file writes, and git operations. Uses the M11 detector and redactor.",
       "types": "./contract.d.ts",
+      "description": "Secret protection Mod: detect and redact secrets in tool output, file writes, and git operations. Uses the M11 detector and redactor.",
+      "author": {
+        "name": "Agentic SDLC Kit"
+      },
+      "license": "MIT",
       "path": "plugins/secret-guard"
     },
     {
       "name": "model-router",
       "version": "0.9.1",
-      "description": "Model + effort routing Mod: classify task complexity and risk, select model and effort, preserve explicit user choices, escalate on verification failure.",
       "types": "./contract.d.ts",
+      "description": "Model + effort routing Mod: classify task complexity and risk, select model and effort, preserve explicit user choices, escalate on verification failure.",
+      "author": {
+        "name": "Agentic SDLC Kit"
+      },
+      "license": "MIT",
       "path": "plugins/model-router"
     },
     {
       "name": "run-observer",
       "version": "0.9.1",
-      "description": "Execution observability Mod: collect session/turn/tool events, persist run reports, redact sensitive output, CLI-first observability via kit runs.",
       "types": "./contract.d.ts",
+      "description": "Execution observability Mod: collect session/turn/tool events, persist run reports, redact sensitive output, CLI-first observability via kit runs.",
+      "author": {
+        "name": "Agentic SDLC Kit"
+      },
+      "license": "MIT",
       "path": "plugins/run-observer"
     }
   ]
