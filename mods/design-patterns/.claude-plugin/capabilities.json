@@ -2,9 +2,7 @@
   "name": "design-patterns",
   "capabilities": {
     "filesystem": {
-      "read": [
-        "mods/design-patterns/**"
-      ],
+      "read": [],
       "write": []
     },
     "process": {
@@ -14,8 +12,8 @@
       "access": false
     },
     "hooks": [
-      "tool.call",
-      "tool.check"
+      "command.run",
+      "session.start"
     ]
   },
   "permissions": {
