@@ -36,6 +36,31 @@ const GH_BUILTINS = /* @__PURE__ */ new Set(
 /** A line naming one of these is refused when part of what it runs cannot be read. */
 const GATED_WORD = /(^|[^\w-])(push|commit|send-pack|pr\s+(create|new))(?![\w-])/
 
+/** Code that can start another program. */
+const RUNS_PROGRAMS = /subprocess|child_process|system|exec|spawn|popen|`/
+
+/** Whether code handed to an interpreter may run a gated action. Its strings cannot be followed. */
+function codeMayAct(code: string, line: string): boolean {
+  if (/^\s*\$(\{?\w+\}?|\()/.test(code)) return GATED_WORD.test(line)
+  if (/\bgh\b/.test(code) && /\bpr\b/.test(code) && /\b(create|new)\b/.test(code)) return true
+  return GATED_WORD.test(line) && (RUNS_PROGRAMS.test(code) || /\b(git|gh)\b/.test(code))
+}
+
+// Settings the line itself hands git or gh. Each can define an alias the configured lookup never sees.
+const SETTING_VARIABLES =
+  /(^|[\s;&|()'"])(HOME|XDG_CONFIG_HOME|GIT_CONFIG[A-Z0-9_]*|GIT_DIR|GIT_COMMON_DIR|GIT_EXEC_PATH|GH_CONFIG_DIR)\+?=/
+const SETTING_FILES = /gitconfig|git\/config|include(If)?\.[^\s]*path|gh\/config\.yml/i
+const SETTING_OPTIONS = /^--(config-env|git-dir|exec-path)(=|$)/
+
+/** Whether a `git` call's own options change the settings it runs under, its inline alias aside. */
+function carriesSettings(globals: readonly string[]): boolean {
+  return globals.some(
+    (word, index) =>
+      SETTING_OPTIONS.test(word) ||
+      (word === '-c' && !(globals[index + 1] ?? '').startsWith('alias.')),
+  )
+}
+
 const MAX_ALIAS_DEPTH = 4
 const EXPANDS = /[$`{]/
 
@@ -161,6 +186,8 @@ type AliasUse = {
   directories: readonly string[]
   /** The value given on the line itself with `git -c alias.<name>=`. */
   inline: string | null
+  /** The call's own options change the settings the alias is read from. */
+  settings: boolean
 }
 
 export type GitActions = {
@@ -182,13 +209,14 @@ function aliasUse(argv: readonly string[]): AliasUse | null {
     const prefix = `alias.${subcommand}=`
     const inline = globals.find((word) => word.startsWith(prefix))?.slice(prefix.length) ?? null
     const args = argv.slice(globals.length + 2)
-    return { tool: 'git', name: subcommand, args, directories, inline }
+    const settings = carriesSettings(globals)
+    return { tool: 'git', name: subcommand, args, directories, inline, settings }
   }
   if (argv[0] !== 'gh') return null
   const [name] = ghWords(argv.slice(1))
   if (name === undefined || GH_BUILTINS.has(name) || EXPANDS.test(name)) return null
   const args = argv.slice(argv.indexOf(name) + 1)
-  return { tool: 'gh', name, args, directories: [], inline: null }
+  return { tool: 'gh', name, args, directories: [], inline: null, settings: false }
 }
 
 function definesAlias(argv: readonly string[]): AliasTool | null {
@@ -202,7 +230,7 @@ function definesAlias(argv: readonly string[]): AliasTool | null {
 }
 
 function find(line: string): Found {
-  const { invocations, opaque } = readShell(line)
+  const { invocations, opaque, code } = readShell(line)
   const actions = new Set<GitAction>()
   const unreadable = new Set<string>()
   const unread = new Set<string>(opaque)
@@ -230,6 +258,11 @@ function find(line: string): Found {
     if (defined !== null) defines.add(defined)
   }
   if (GATED_WORD.test(line)) for (const reason of unread) unreadable.add(reason)
+  if (code.some((source) => codeMayAct(source, line))) {
+    unreadable.add('code written in the line for an interpreter may run a git action')
+  }
+  const supplied = SETTING_VARIABLES.test(line) || SETTING_FILES.test(line)
+  for (const use of aliases) use.settings ||= supplied
   return { actions: [...actions], unreadable: [...unreadable], indirect, aliases, defines }
 }
 
@@ -268,6 +301,10 @@ export async function resolveGitActions(
     // The alias that runs is the one the line writes, not the one configured now.
     if (found.defines.has(use.tool)) {
       unreadable.add(`the line defines an alias and then runs ${use.tool} ${use.name}`)
+      continue
+    }
+    if (use.settings) {
+      unreadable.add(`the line supplies settings and then runs ${use.tool} ${use.name}`)
       continue
     }
     let value: string | null

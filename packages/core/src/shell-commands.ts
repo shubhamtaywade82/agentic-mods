@@ -16,6 +16,8 @@ export type Invocation = {
 
 export type ShellRead = {
   readonly invocations: readonly Invocation[]
+  /** Code the line hands an interpreter to run (`python3 -c`, `node -e`). */
+  readonly code: readonly string[]
   /** Why something the line runs cannot be read from the line. */
   readonly opaque: readonly string[]
 }
@@ -82,6 +84,28 @@ const WRAPPERS: Readonly<Record<string, Wrapper>> = {
 }
 
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh'])
+
+// The option under which each interpreter takes code from its arguments, short clusters included.
+const INLINE_CODE: ReadonlyArray<readonly [RegExp, RegExp]> = [
+  [/^(python|pypy)[\d.]*$/, /^(-[A-Za-z]*c)(.*)$/s],
+  [/^(node|nodejs|bun)$/, /^(-pe|-e|-p|--eval|--print)(?:=(.*))?$/s],
+  [/^(ruby|perl)[\d.]*$/, /^(-[A-Za-z]*[eE])(.*)$/s],
+  [/^php[\d.]*$/, /^(-r)(.*)$/s],
+]
+
+/** The code an interpreter's arguments carry, if it takes any from the line. */
+function inlineCode(name: string, args: readonly string[]): string | null {
+  if (name === 'deno') return args[0] === 'eval' ? args.slice(1).join(' ') : null
+  const option = INLINE_CODE.find(([program]) => program.test(name))?.[1]
+  if (option === undefined) return null
+  for (let index = 0; index < args.length; index++) {
+    const found = option.exec(args[index] ?? '')
+    if (found !== null) return found[2] || (args[index + 1] ?? '')
+    // The first operand is a script file: what follows are its arguments, not the interpreter's.
+    if (!args[index]?.startsWith('-')) return null
+  }
+  return null
+}
 const KEYWORDS = new Set([
   '{',
   '}',
@@ -239,7 +263,7 @@ function shellInput(args: readonly string[]): { script?: string; fromInput: bool
   return { fromInput: operand === undefined }
 }
 
-type Reading = { invocations: Invocation[]; opaque: string[] }
+type Reading = { invocations: Invocation[]; opaque: string[]; code: string[] }
 
 function readScript(script: string, depth: number, into: Reading): void {
   if (ONLY_EXPANSION.test(script.trim())) {
@@ -270,6 +294,9 @@ function follow(argv: readonly string[], piped: boolean, depth: number, into: Re
     }
   } else if (name === 'git') {
     followGit(argv, depth, into)
+  } else {
+    const code = inlineCode(name, args)
+    if (code !== null) into.code.push(code)
   }
 }
 
@@ -331,7 +358,7 @@ function readLine(line: string, depth: number, into: Reading): void {
 
 /** Every program a Bash line runs, and what of it cannot be read. */
 export function readShell(line: string): ShellRead {
-  const into: Reading = { invocations: [], opaque: [] }
+  const into: Reading = { invocations: [], opaque: [], code: [] }
   readLine(line, 0, into)
   return into
 }

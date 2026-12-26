@@ -323,6 +323,23 @@ var WRAPPERS = {
   }
 };
 var SHELLS = /* @__PURE__ */ new Set(["sh", "bash", "zsh", "dash", "ksh"]);
+var INLINE_CODE = [
+  [/^(python|pypy)[\d.]*$/, /^(-[A-Za-z]*c)(.*)$/s],
+  [/^(node|nodejs|bun)$/, /^(-pe|-e|-p|--eval|--print)(?:=(.*))?$/s],
+  [/^(ruby|perl)[\d.]*$/, /^(-[A-Za-z]*[eE])(.*)$/s],
+  [/^php[\d.]*$/, /^(-r)(.*)$/s]
+];
+function inlineCode(name, args) {
+  if (name === "deno") return args[0] === "eval" ? args.slice(1).join(" ") : null;
+  const option = INLINE_CODE.find(([program]) => program.test(name))?.[1];
+  if (option === void 0) return null;
+  for (let index = 0; index < args.length; index++) {
+    const found = option.exec(args[index] ?? "");
+    if (found !== null) return found[2] || (args[index + 1] ?? "");
+    if (!args[index]?.startsWith("-")) return null;
+  }
+  return null;
+}
 var KEYWORDS = /* @__PURE__ */ new Set([
   "{",
   "}",
@@ -479,6 +496,9 @@ function follow(argv, piped, depth, into) {
     }
   } else if (name === "git") {
     followGit(argv, depth, into);
+  } else {
+    const code = inlineCode(name, args);
+    if (code !== null) into.code.push(code);
   }
 }
 function followGit(argv, depth, into) {
@@ -527,7 +547,7 @@ function readLine(line, depth, into) {
   for (const inner of substitutions) readLine(inner, depth + 1, into);
 }
 function readShell(line) {
-  const into = { invocations: [], opaque: [] };
+  const into = { invocations: [], opaque: [], code: [] };
   readLine(line, 0, into);
   return into;
 }
@@ -540,6 +560,20 @@ var GH_BUILTINS = /* @__PURE__ */ new Set(
   /* @__PURE__ */ "alias api at attestation auth browse cache codespace completion config cs extension gist gpg-key help issue label org pr project release repo rs ruleset run search secret ssh-key status variable version workflow".split(" ")
 );
 var GATED_WORD = /(^|[^\w-])(push|commit|send-pack|pr\s+(create|new))(?![\w-])/;
+var RUNS_PROGRAMS = /subprocess|child_process|system|exec|spawn|popen|`/;
+function codeMayAct(code, line) {
+  if (/^\s*\$(\{?\w+\}?|\()/.test(code)) return GATED_WORD.test(line);
+  if (/\bgh\b/.test(code) && /\bpr\b/.test(code) && /\b(create|new)\b/.test(code)) return true;
+  return GATED_WORD.test(line) && (RUNS_PROGRAMS.test(code) || /\b(git|gh)\b/.test(code));
+}
+var SETTING_VARIABLES = /(^|[\s;&|()'"])(HOME|XDG_CONFIG_HOME|GIT_CONFIG[A-Z0-9_]*|GIT_DIR|GIT_COMMON_DIR|GIT_EXEC_PATH|GH_CONFIG_DIR)\+?=/;
+var SETTING_FILES = /gitconfig|git\/config|include(If)?\.[^\s]*path|gh\/config\.yml/i;
+var SETTING_OPTIONS = /^--(config-env|git-dir|exec-path)(=|$)/;
+function carriesSettings(globals) {
+  return globals.some(
+    (word, index) => SETTING_OPTIONS.test(word) || word === "-c" && !(globals[index + 1] ?? "").startsWith("alias.")
+  );
+}
 var EXPANDS = /[$`{]/;
 function ghWords(args) {
   const words = [];
@@ -642,13 +676,14 @@ function aliasUse(argv) {
     const prefix = `alias.${subcommand}=`;
     const inline = globals.find((word) => word.startsWith(prefix))?.slice(prefix.length) ?? null;
     const args2 = argv.slice(globals.length + 2);
-    return { tool: "git", name: subcommand, args: args2, directories, inline };
+    const settings = carriesSettings(globals);
+    return { tool: "git", name: subcommand, args: args2, directories, inline, settings };
   }
   if (argv[0] !== "gh") return null;
   const [name] = ghWords(argv.slice(1));
   if (name === void 0 || GH_BUILTINS.has(name) || EXPANDS.test(name)) return null;
   const args = argv.slice(argv.indexOf(name) + 1);
-  return { tool: "gh", name, args, directories: [], inline: null };
+  return { tool: "gh", name, args, directories: [], inline: null, settings: false };
 }
 function definesAlias(argv) {
   if (argv[0] === "git") {
@@ -659,7 +694,7 @@ function definesAlias(argv) {
   return command === "alias" && /^(set|import)$/.test(subcommand ?? "") ? "gh" : null;
 }
 function find(line) {
-  const { invocations, opaque } = readShell(line);
+  const { invocations, opaque, code } = readShell(line);
   const actions = /* @__PURE__ */ new Set();
   const unreadable = /* @__PURE__ */ new Set();
   const unread = new Set(opaque);
@@ -687,6 +722,11 @@ function find(line) {
     if (defined !== null) defines.add(defined);
   }
   if (GATED_WORD.test(line)) for (const reason of unread) unreadable.add(reason);
+  if (code.some((source) => codeMayAct(source, line))) {
+    unreadable.add("code written in the line for an interpreter may run a git action");
+  }
+  const supplied = SETTING_VARIABLES.test(line) || SETTING_FILES.test(line);
+  for (const use of aliases) use.settings ||= supplied;
   return { actions: [...actions], unreadable: [...unreadable], indirect, aliases, defines };
 }
 function readGitActions(line) {
