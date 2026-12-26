@@ -14,6 +14,7 @@ import {
   markAsking,
   markOlder,
   settleAnswer,
+  shareRows,
   touchFollowed,
   type FollowState,
 } from '../src/rfe-follow'
@@ -364,4 +365,13 @@ test("the kit's reasons map to the command that fixes them", () => {
   )
   assert.equal(step('spawn rails-ai-context ENOENT'), 'gem install rails-ai-context')
   assert.equal(step('anything else'), 'kit codeintel doctor')
+})
+
+test('rows go round the lists in turn, so a short list leaves its room to a long one', () => {
+  assert.deepEqual(shareRows([12, 12, 1, 0], 9), [4, 4, 1, 0])
+  assert.deepEqual(shareRows([12, 12], 5), [3, 2])
+  assert.deepEqual(shareRows([3, 2], 40), [3, 2])
+  // A pane with no room still names something from each list.
+  assert.deepEqual(shareRows([12, 12], -4), [1, 1])
+  assert.deepEqual(shareRows([], 5), [])
 })

@@ -209,3 +209,19 @@ export function dueFile(state: FollowState, at: number): string | null {
 export function isFollowing(state: FollowState): boolean {
   return state.asking !== null || currentFile(state)?.isDue === true
 }
+
+/** How many rows each list gets: one each, then one more in turn while there is room and need. */
+export function shareRows(lengths: readonly number[], room: number): number[] {
+  const shares = lengths.map((length) => Math.min(1, length))
+  let left = room - shares.reduce((sum, share) => sum + share, 0)
+  while (left > 0) {
+    const before = left
+    lengths.forEach((length, index) => {
+      if (left === 0 || (shares[index] ?? 0) >= length) return
+      shares[index] = (shares[index] ?? 0) + 1
+      left--
+    })
+    if (left === before) break
+  }
+  return shares
+}

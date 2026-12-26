@@ -4,6 +4,7 @@
 import {
   countLabel,
   currentFile,
+  shareRows,
   type FollowAnswer,
   type FollowList,
   type FollowState,
@@ -23,6 +24,8 @@ import type { RfeSetup } from '../types'
 const DEFAULT_BODY_ROWS = 30
 /** The title, the file, its counts, the age line, the closing note and the gaps between them. */
 const FIXED_ROWS = 9
+/** A list's gap, its title and the line that says how many more there are. */
+const LIST_FRAME_ROWS = 3
 const TITLE = 'RFE live'
 
 type LiveInput = { follow: FollowState; setup: RfeSetup; at: number; rows?: number }
@@ -98,11 +101,13 @@ function details(kit: Kit, answer: FollowAnswer, rows: number) {
   const filled = lists.filter(([, list]) => list.count > 0)
   if (filled.length === 0)
     return <Text dimColor>Rails Flow Explorer found nothing for this file.</Text>
-  // Each list has a gap, a title and maybe a "more" line around its rows.
-  const max = Math.max(2, Math.floor(rows / filled.length) - 3)
+  const shares = shareRows(
+    filled.map(([, list]) => list.rows.length),
+    rows - filled.length * LIST_FRAME_ROWS,
+  )
   return (
     <Box flexDirection="column">
-      {filled.map(([title, list]) => section(kit, title, list, max))}
+      {filled.map(([title, list], index) => section(kit, title, list, shares[index] ?? 0))}
       {answer.direct.count === 0 ? (
         <Text dimColor>No direct callers found, which is not proof that there are none.</Text>
       ) : null}

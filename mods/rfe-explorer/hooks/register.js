@@ -515,6 +515,20 @@ function dueFile(state, at) {
 function isFollowing(state) {
   return state.asking !== null || currentFile(state)?.isDue === true;
 }
+function shareRows(lengths, room) {
+  const shares = lengths.map((length) => Math.min(1, length));
+  let left = room - shares.reduce((sum, share) => sum + share, 0);
+  while (left > 0) {
+    const before = left;
+    lengths.forEach((length, index) => {
+      if (left === 0 || (shares[index] ?? 0) >= length) return;
+      shares[index] = (shares[index] ?? 0) + 1;
+      left--;
+    });
+    if (left === before) break;
+  }
+  return shares;
+}
 
 // packages/core/src/rfe-setup.ts
 var INSTALL_KIT = "npm install -g @agentic-sdlc-kit/cli";
@@ -917,6 +931,7 @@ async function noteToolCall($, tool, call) {
 // mods/rfe-explorer/src/follow-view.tsx
 var DEFAULT_BODY_ROWS = 30;
 var FIXED_ROWS = 9;
+var LIST_FRAME_ROWS = 3;
 var TITLE = "RFE live";
 var isUndated = (answer) => answer.revision.startsWith("working-tree");
 function ageOf(file) {
@@ -969,8 +984,11 @@ function details(kit, answer, rows) {
   const filled = lists.filter(([, list]) => list.count > 0);
   if (filled.length === 0)
     return /* @__PURE__ */ h(Text, { dimColor: true }, "Rails Flow Explorer found nothing for this file.");
-  const max = Math.max(2, Math.floor(rows / filled.length) - 3);
-  return /* @__PURE__ */ h(Box, { flexDirection: "column" }, filled.map(([title, list]) => section(kit, title, list, max)), answer.direct.count === 0 ? /* @__PURE__ */ h(Text, { dimColor: true }, "No direct callers found, which is not proof that there are none.") : null);
+  const shares = shareRows(
+    filled.map(([, list]) => list.rows.length),
+    rows - filled.length * LIST_FRAME_ROWS
+  );
+  return /* @__PURE__ */ h(Box, { flexDirection: "column" }, filled.map(([title, list], index) => section(kit, title, list, shares[index] ?? 0)), answer.direct.count === 0 ? /* @__PURE__ */ h(Text, { dimColor: true }, "No direct callers found, which is not proof that there are none.") : null);
 }
 function problemLines(kit, text2, step) {
   const { Box, Text } = kit;
