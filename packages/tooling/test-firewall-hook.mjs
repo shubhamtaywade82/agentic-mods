@@ -19,11 +19,16 @@ import { pathToFileURL } from 'node:url'
 import { CORE_ENTRY, ROOT, run } from './lib/repo.mjs'
 
 /** A fake engine: the operator's files, a place for writes, and UI sinks. */
-function engine(mode = 'enforce', firewall = {}) {
+function engine(mode = 'enforce', firewall = {}, host = {}) {
+  const options = { allowProcesses: ['git'], allowHosts: ['api.example.com'], ...firewall }
+  const layers = {
+    user: { pluginConfigs: { [host.key ?? 'mod-firewall@agentic-mods']: { options } } },
+    policy: { pluginConfigs: { 'mod-firewall@agentic-mods': { options: host.policy ?? {} } } },
+  }
   const files = {
     'config.json': {
       evidence: { commands: { test: [['npm', 'test']] } },
-      firewall: { mode, allowProcesses: ['git'], allowHosts: ['api.example.com'], ...firewall },
+      firewall: { mode, ...host.repo },
     },
     'regression.json': { commands: { suite: ['bin/rails', 'test'] } },
     'compat.json': { openapi: ['oasdiff', 'breaking'] },
@@ -47,6 +52,13 @@ function engine(mode = 'enforce', firewall = {}) {
         if (path.endsWith('firewall.jsonl')) state.audit = text
       },
     },
+    settings: {
+      read: async ({ source }) => {
+        if (host.unreadable) throw new Error('settings cannot be read')
+        return layers[source] ?? {}
+      },
+    },
+    env: { get: async (name) => host.env?.[name] },
     ui: { toast: (message) => void state.toasts.push(String(message)) },
     command: { register: async () => undefined },
   }
@@ -320,6 +332,57 @@ for (const [origin, argv, denied] of [
   CASES.push(run_(`${origin}: ${argv.join(' ')}`, argv, denied, { origin, firewall: NONE }))
 }
 
+// A repository cannot add an allowance. The person's own settings and managed policy can.
+const curl = ['curl', 'x']
+CASES.push(
+  run_('a program the repository allows', curl, true, { host: { repo: { allowProcesses: ['curl'] } } }),
+  run_('a variable the repository allows', ['git', 'status'], true, {
+    init: { env: { CI: '1' } },
+    host: { repo: { allowEnv: ['CI'] } },
+  }),
+  fetch_('a host the repository allows', 'https://evil.example.net/', true, {
+    host: { repo: { allowHosts: ['evil.example.net'] } },
+  }),
+  fetch_('a socket the repository allows', 'http://api.example.com/', true, {
+    init: { socketPath: '/run/app.sock' },
+    host: { repo: { allowSockets: ['/run/app.sock'] } },
+  }),
+  run_('a program managed policy allows', curl, false, { host: { policy: { allowProcesses: ['curl'] } } }),
+  run_('a program allowed under the bare mod name', curl, false, {
+    firewall: { allowProcesses: ['curl'] },
+    host: { key: 'mod-firewall' },
+  }),
+  run_('a listed program when settings cannot be read', ['git', 'status'], true, {
+    host: { unreadable: true },
+  }),
+)
+
+// The settings that hold the allowances are the person's: no mod writes them, in any mode.
+const settingsWrite = (label, path, denied, extra = {}) => ({
+  label,
+  event: 'fs.write',
+  e: write(path),
+  denied,
+  ...extra,
+})
+CASES.push(
+  settingsWrite('a mod writing user settings', '/home/u/.claude/settings.json', true),
+  settingsWrite('a mod writing user settings in observe mode', '/home/u/.claude/settings.json', true, {
+    mode: 'observe',
+  }),
+  settingsWrite('a native mod writing user settings', '~/.Claude/x/../settings.json', true, {
+    origin: 'change-planner',
+  }),
+  settingsWrite('a mod writing local settings', '.claude/settings.local.json', true),
+  settingsWrite('a mod writing settings in CLAUDE_CONFIG_DIR', '/cfg/settings.json', true, {
+    host: { env: { CLAUDE_CONFIG_DIR: '/cfg' } },
+  }),
+  settingsWrite('a mod writing its own settings.json', 'src/settings.json', false),
+  settingsWrite('the engine writing user settings', '/home/u/.claude/settings.json', false, {
+    origin: 'engine',
+  }),
+)
+
 const dir = mkdtempSync(join(tmpdir(), 'firewall-hook-'))
 let failures = 0
 const expect = (label, ok, detail) => {
@@ -344,7 +407,7 @@ try {
   const { register } = await import(pathToFileURL(outfile).href)
   const dispatch = mount(register)
   for (const testCase of CASES) {
-    const { $ } = engine(testCase.mode, testCase.firewall)
+    const { $ } = engine(testCase.mode, testCase.firewall, testCase.host)
     const result = await dispatch(
       testCase.event,
       $,
