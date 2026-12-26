@@ -54,7 +54,7 @@ Or run `scripts/check.sh` from the folder above (`STRICT=1` for strict, `CI=1` t
 - ES modules only. Relative imports inside this folder, plus the type-only import `claude-code`. No `import()`.
 - Do not shadow `on` inside `register`.
 
-Requires Claude Code v2.1.330 or later. Tested with 2.1.332.
+Requires Claude Code v2.1.339 or later.
 
 ## Install
 

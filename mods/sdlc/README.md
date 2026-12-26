@@ -36,7 +36,7 @@ tsc -p ./mods/sdlc                  # after .claude-plugin/types/ exists
 claude plugin test ./mods/sdlc      # registry, slugify, prompt builder, register tests
 ```
 
-Requires Claude Code v2.1.330 or later. Tested with 2.1.332.
+Requires Claude Code v2.1.339 or later.
 
 ## Install
 

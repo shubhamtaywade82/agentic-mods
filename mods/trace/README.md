@@ -30,7 +30,7 @@ claude plugin validate ./mods/trace
 claude plugin test ./mods/trace
 ```
 
-Requires Claude Code v2.1.330 or later. Tested with 2.1.332.
+Requires Claude Code v2.1.339 or later.
 
 ## Install
 

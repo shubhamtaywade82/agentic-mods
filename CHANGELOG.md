@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Breaking
+
+- The minimum Claude Code version is 2.1.339 (was 2.1.330). Before it, a hook's `.catch` handler
+  shares the failing hook's time budget.
+
 ### Security
 
 - `mod-firewall` judges programs a mod starts through `$.process.spawn` (also `open` and `send`)
