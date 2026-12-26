@@ -42,6 +42,10 @@ const steps = [
     'incident-timeline hook end to end (strict command profile)',
     ['node', 'packages/tooling/test-incident-hook.mjs'],
   ],
+  [
+    'guard integrity hooks end to end (redaction failure, who may loosen a gate)',
+    ['node', 'packages/tooling/test-guard-integrity-hook.mjs'],
+  ],
   ['lint (JavaScript tooling)', ['./node_modules/.bin/eslint', '.']],
   [
     'validate (engine validator, command checks)',
