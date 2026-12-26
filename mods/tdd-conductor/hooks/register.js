@@ -93,6 +93,12 @@ function truncate(text, max) {
   return `${text.slice(0, Math.max(0, max - 1))}…`;
 }
 
+// packages/core/src/origin.ts
+function personOnly(origin, command) {
+  if (origin?.kind === "composer" || origin?.kind === "bridge") return null;
+  return `${command}: only you can run this, because it loosens a gate or settles a record. Type it yourself.`;
+}
+
 // node_modules/.pnpm/@agentic-sdlc-kit+contracts@2.15.0/node_modules/@agentic-sdlc-kit/contracts/dist/control-plane/tdd-gate-vocabulary.js
 var TDD_GATE_PHASES = ["idle", "red", "green", "refactor", "complete"];
 var TDD_GATE_EVENTS = [
@@ -457,6 +463,8 @@ function register(on) {
       };
     }
     if (subcommand === "exception") {
+      const refusal = personOnly(e.origin, "/tdd-cycle exception");
+      if (refusal !== null) return { text: refusal };
       const reason = rest.join(" ").trim();
       if (reason === "") return { text: "Usage: /tdd-cycle exception <reason>" };
       await $.store.set("exception", true);

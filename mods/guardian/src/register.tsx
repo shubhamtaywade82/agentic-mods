@@ -95,7 +95,10 @@ export function register(on: On): void {
     stats.resultsRedacted += found
     mergeKinds(summarize([...scrubbed.findings, ...scrubbedText.findings]))
     return { ...ran, result: scrubbed.result, text }
-  })
+  }).catch(() => ({
+    // Denying after the tool ran withholds its result; an unchecked one may hold a secret.
+    deny: 'guardian could not check the result for secrets, so it was withheld.',
+  }))
 
   // Approval goes through tool.check, so Claude Code shows one permission dialog per call even
   // when other guards ask about the same command; where nobody can answer, an ask is a deny.

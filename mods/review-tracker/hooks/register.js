@@ -56,6 +56,12 @@ function truncate(text, max) {
   return `${text.slice(0, Math.max(0, max - 1))}…`;
 }
 
+// packages/core/src/origin.ts
+function personOnly(origin, command) {
+  if (origin?.kind === "composer" || origin?.kind === "bridge") return null;
+  return `${command}: only you can run this, because it loosens a gate or settles a record. Type it yourself.`;
+}
+
 // packages/core/src/records.ts
 var FINDING_TRANSITIONS = {
   open: { start: "in-progress", fix: "fixed", reject: "rejected", defer: "deferred" },
@@ -218,6 +224,10 @@ function register(on) {
   });
   on("command.run", { command: "finding" }, async ($, e) => {
     const [subcommand = "list", ...rest] = e.args.trim().split(/\s+/).filter((word) => word.length > 0);
+    if (subcommand === "set" && ["verify", "reject", "defer"].includes(rest[1] ?? "")) {
+      const refusal = personOnly(e.origin, `/finding set ${rest[1]}`);
+      if (refusal !== null) return { text: refusal };
+    }
     const loaded = await loadFindings($);
     if (!loaded.ok) return { text: loaded.reason };
     const findings = loaded.findings;

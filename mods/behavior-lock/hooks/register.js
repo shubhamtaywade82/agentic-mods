@@ -56,6 +56,12 @@ function truncate(text, max) {
   return `${text.slice(0, Math.max(0, max - 1))}…`;
 }
 
+// packages/core/src/origin.ts
+function personOnly(origin, command) {
+  if (origin?.kind === "composer" || origin?.kind === "bridge") return null;
+  return `${command}: only you can run this, because it loosens a gate or settles a record. Type it yourself.`;
+}
+
 // packages/core/src/surface.ts
 var EXPORT_DECL = /^export\s+(?:declare\s+)?(async\s+)?(function\*?|const|let|var|class|interface|type|enum)\s+([A-Za-z_$][\w$]*)/;
 var EXPORT_DEFAULT = /^export\s+default\b/;
@@ -128,6 +134,12 @@ function register(on) {
     const path = stateRelativePath(`behavior/${name}.json`);
     if (subcommand === "capture") {
       if (files.length === 0) return { text: "Name the files to capture." };
+      const exists = await $.fs.read(path).then(
+        () => true,
+        () => false
+      );
+      const refusal = exists ? personOnly(e.origin, `/lock capture ${name}`) : null;
+      if (refusal !== null) return { text: refusal };
       const normalized = files.map(normalizePath);
       const baseline = { name, files: await surfaceOf($, normalized) };
       await $.fs.write(path, `${JSON.stringify(baseline, null, 2)}
