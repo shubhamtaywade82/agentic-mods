@@ -59,3 +59,38 @@ test('gh alias listings are read by name, and a multi-line value is refused', ()
   assert.equal(ghAliasValue(listing, 'none'), null)
   assert.throws(() => ghAliasValue(listing, 'big'))
 })
+
+test('an alias run on a line that supplies settings is reported, whatever is configured now', async () => {
+  const lookup = configured({})
+  for (const line of [
+    'git -c include.path=/tmp/x ci -m y',
+    'git -c alias.ci=status -c include.path=/tmp/x ci -m y',
+    'X=commit git --config-env=alias.ci=X ci -m y',
+    'X=commit git --config-env alias.ci=X ci -m y',
+    'HOME=/tmp/h git ci -m y',
+    'XDG_CONFIG_HOME=/tmp/h git ci -m y',
+    'env HOME=/tmp/h git ci -m y',
+    'export HOME=/tmp/h; git ci -m y',
+    'GIT_CONFIG_GLOBAL=/tmp/g git ci -m y',
+    'GIT_DIR=/tmp/r/.git git ci -m y',
+    'git --git-dir=/tmp/r/.git ci -m y',
+    'git config include.path /tmp/x && git ci -m y',
+    'printf "[alias]\\nci=commit\\n" >> .git/config && git ci -m y',
+    'GH_CONFIG_DIR=/tmp/gh gh shipit',
+  ]) {
+    const found = await resolveGitActions(line, lookup)
+    assert.equal(found.unreadable.length, 1, line)
+  }
+})
+
+test('settings on a line that runs no alias change nothing', async () => {
+  const lookup = configured({})
+  for (const [line, actions] of [
+    ['HOME=/tmp/h git status', []],
+    ['git -c core.quotepath=off log --oneline', []],
+    ['GIT_DIR=/tmp/r git commit -m y', ['commit']],
+  ] as const) {
+    const found = await resolveGitActions(line, lookup)
+    assert.deepEqual([found.actions, found.unreadable], [actions, []], line)
+  }
+})

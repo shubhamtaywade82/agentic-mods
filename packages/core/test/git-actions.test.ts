@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { analyzeCommand } from '../src/classify'
+import { readGitActions } from '../src/git-actions'
 import { analyzeGitLine } from '../src/git-line'
 
 const HIDDEN: ReadonlyArray<readonly [string, 'commit' | 'push' | 'pr-create']> = [
@@ -130,5 +131,31 @@ test('an action the evidence cannot follow reports why, even after a plain one',
     'git push origin HEAD && find . -exec git push \\;',
   ]) {
     assert.notEqual(analyzeGitLine(line).problem, null, line)
+  }
+})
+
+test('a git action run from interpreter code written in the line is reported', () => {
+  for (const line of [
+    `python3 -c "import subprocess; subprocess.run(['git','push'])"`,
+    `python -c 'import os; os.system("git commit -am x")'`,
+    `node -e "require('child_process').execSync('git push')"`,
+    `node --eval="require('child_process').spawnSync('gh',['pr','create'])"`,
+    `ruby -e 'system("git push")'`,
+    `perl -e 'system("git push")'`,
+    `X='git push' python3 -c "import os; os.system(os.environ['X'])"`,
+    `CODE='git push'; python3 -c "$CODE"`,
+  ]) {
+    assert.ok(readGitActions(line).unreadable.length > 0, line)
+  }
+})
+
+test('interpreter code that runs no git action is left alone', () => {
+  for (const line of [
+    `node -e "const a = []; a.push(1); console.log(a)"`,
+    `python3 -c "print('commit message')"`,
+    `git commit -m x && python3 -c "print(1)"`,
+    `ruby -e 'puts [1].push(2)'`,
+  ]) {
+    assert.deepEqual(readGitActions(line).unreadable, [], line)
   }
 })
