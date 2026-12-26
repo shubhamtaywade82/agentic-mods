@@ -10,6 +10,7 @@ import {
   stateRelativePath,
   truncate,
   registerCommand,
+  personOnly,
 } from '@agentic-mods/core'
 import type { IncidentState } from '../types'
 import { band } from '../../../packages/core/src/ui'
@@ -169,7 +170,7 @@ export function register(on: On): void {
       case 'recover':
         return { text: await appendRow($, 'recovery', text) }
       case 'close':
-        return { text: await closeIncident($) }
+        return { text: personOnly(e.origin, '/incident close') ?? (await closeIncident($)) }
       case 'postmortem':
         return { text: await writePostmortem($) }
       default:

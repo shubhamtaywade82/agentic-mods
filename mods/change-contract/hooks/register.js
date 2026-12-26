@@ -98,6 +98,10 @@ function isCheckName(value) {
   return typeof value === "string" && CHECKS.includes(value);
 }
 
+// packages/core/src/firewall-allowances.ts
+var ALLOWANCE_KEYS = ["allowHosts", "allowProcesses", "allowEnv", "allowSockets"];
+var ALLOWANCE_SETTING = 'pluginConfigs["mod-firewall@agentic-mods"].options';
+
 // packages/core/src/util.ts
 function errorMessage(error) {
   if (error instanceof Error) return error.message;
@@ -166,7 +170,9 @@ function defaultConfig() {
     firewall: {
       mode: "warn",
       allowHosts: [],
-      allowProcesses: []
+      allowProcesses: [],
+      allowEnv: [],
+      allowSockets: []
     }
   };
 }
@@ -199,6 +205,12 @@ function parseConfig(input) {
   const asPositive = (candidate) => typeof candidate === "number" && Number.isFinite(candidate) && candidate >= 0 ? candidate : void 0;
   const asStrings = (candidate) => Array.isArray(candidate) && candidate.every((item) => typeof item === "string") ? [...candidate] : void 0;
   const asMode = (candidate) => candidate === "observe" || candidate === "warn" || candidate === "enforce" ? candidate : void 0;
+  const tighten = (from, name, fallback) => {
+    const mode = read2(from, name, "mode", asMode, fallback);
+    if (mode !== "observe" || fallback === "observe") return mode;
+    errors.push(`${name}.mode "observe" is ignored: a repository may only tighten it`);
+    return fallback;
+  };
   const asTier = (candidate) => GUARD_TIERS.find((tier) => tier === candidate);
   const guard = section(input, "guard");
   value.guard.confirmTier = read2(guard, "guard", "confirmTier", asTier, value.guard.confirmTier);
@@ -261,15 +273,9 @@ function parseConfig(input) {
   value.contract.objective = read2(contract, "contract", "objective", asString, "");
   value.contract.allowed = read2(contract, "contract", "allowed", asStrings, []);
   value.contract.forbidden = read2(contract, "contract", "forbidden", asStrings, []);
-  value.contract.mode = read2(contract, "contract", "mode", asMode, value.contract.mode);
+  value.contract.mode = tighten(contract, "contract", value.contract.mode);
   const architecture = section(input, "architecture");
-  value.architecture.mode = read2(
-    architecture,
-    "architecture",
-    "mode",
-    asMode,
-    value.architecture.mode
-  );
+  value.architecture.mode = tighten(architecture, "architecture", value.architecture.mode);
   value.architecture.layers = parseLayers(architecture, errors);
   value.architecture.baselineFile = read2(
     architecture,
@@ -304,9 +310,14 @@ function parseConfig(input) {
   const cache = section(input, "cache");
   value.cache.ttlSeconds = read2(cache, "cache", "ttlSeconds", asPositive, value.cache.ttlSeconds);
   const firewall = section(input, "firewall");
-  value.firewall.mode = read2(firewall, "firewall", "mode", asMode, value.firewall.mode);
-  value.firewall.allowHosts = read2(firewall, "firewall", "allowHosts", asStrings, []);
-  value.firewall.allowProcesses = read2(firewall, "firewall", "allowProcesses", asStrings, []);
+  value.firewall.mode = tighten(firewall, "firewall", value.firewall.mode);
+  for (const key of ALLOWANCE_KEYS) {
+    const listed = firewall[key];
+    if (listed === void 0 || Array.isArray(listed) && listed.length === 0) continue;
+    errors.push(
+      `firewall.${key} in repository config is ignored: add it to your own Claude settings, under ${ALLOWANCE_SETTING}`
+    );
+  }
   return { value, errors };
 }
 function parseCommands(commands, errors) {
@@ -415,6 +426,12 @@ function contractDecision(contract, path) {
 // packages/core/src/hash.ts
 var encoder = new TextEncoder();
 
+// packages/core/src/origin.ts
+function personOnly(origin, command) {
+  if (origin?.kind === "composer" || origin?.kind === "bridge") return null;
+  return `${command}: only you can run this, because it loosens a gate or settles a record. Type it yourself.`;
+}
+
 // packages/core/src/ui.tsx
 function band(kit, name, segments) {
   const { Box, Text } = kit;
@@ -492,6 +509,9 @@ function register(on) {
   on("command.run", { command: "contract" }, async ($, e) => {
     const [subcommand = "show", ...rest] = e.args.trim().split(/\s+/).filter((word) => word.length > 0);
     const text = rest.join(" ");
+    const loosens = subcommand === "allow" || subcommand === "close" || subcommand === "mode" && rest[0] !== "enforce";
+    const refusal = loosens ? personOnly(e.origin, `/contract ${subcommand}`) : null;
+    if (refusal !== null) return { text: refusal };
     const spec = await loadContract($);
     switch (subcommand) {
       case "show":

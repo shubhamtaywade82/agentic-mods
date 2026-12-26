@@ -41,7 +41,8 @@ function incident($: Driver, args: string) {
   return $.command.run({
     command: 'incident',
     args,
-    origin: { kind: 'plugin', name: 'incident-timeline' },
+    // Typed by the person: closing an incident is refused from anywhere else.
+    origin: { kind: 'composer' },
     presentation: { isFullscreen: false, columns: 80 },
   })
 }

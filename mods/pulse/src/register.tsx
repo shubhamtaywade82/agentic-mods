@@ -35,7 +35,10 @@ export function register(on: On): void {
     }
     return next({
       ...e,
-      props: { ...e.props, suffix: spinnerSuffix(stats.snapshot().attempts, tokens, window) },
+      props: {
+        ...e.props,
+        suffix: `${e.props.suffix ?? ''}${spinnerSuffix(stats.snapshot().attempts, tokens, window)}`,
+      },
     })
   })
 
