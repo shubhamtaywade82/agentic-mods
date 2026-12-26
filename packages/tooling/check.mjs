@@ -42,6 +42,10 @@ const steps = [
     'incident-timeline hook end to end (strict command profile)',
     ['node', 'packages/tooling/test-incident-hook.mjs'],
   ],
+  [
+    'one minimum Claude Code version in CI and the docs',
+    ['node', '--test', 'packages/tooling/engine-floor.test.mjs'],
+  ],
   ['lint (JavaScript tooling)', ['./node_modules/.bin/eslint', '.']],
   [
     'validate (engine validator, command checks)',
