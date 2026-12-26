@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Fixed
+
+- `tdd-conductor` blocks production writes when `kit --version` stops answering while a Kit run is
+  active, or after the Kit had set lockdown, instead of falling back to the local rules. A repository
+  with an unfinished run and no Kit installed is now blocked until the Kit is installed.
+- `pulse`, `trace` and `mod-template` add to the spinner suffix instead of replacing it.
+- `trace` cancels only the open tools of the agent whose turn completed.
+
 ### Security
 
 - Git actions are recognised however a line spells them: a path (`/usr/bin/git`, `git.exe`),

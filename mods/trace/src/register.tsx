@@ -12,7 +12,8 @@ import { registerCommand } from '@agentic-mods/core'
 
 const PANE = 'trace'
 const trace = new InMemoryTrace()
-const openTools = new Set<string>()
+// Open tool node -> the subagent running it; undefined for the main agent.
+const openTools = new Map<string, string | undefined>()
 // Subagent id (from agent.spawn's result) -> its trace node.
 const agentNodes = new Map<string, string>()
 let mainId = trace.open({ kind: 'main', label: 'main', parentId: null })
@@ -53,7 +54,7 @@ export function register(on: On): void {
   on('tool.call', async ($, e, next) => {
     const parentId = agentNodes.get(strField(e, 'agentId') ?? '') ?? mainId
     const id = openTool(trace, parentId, strField(e, 'tool'), strField(e, 'command'))
-    openTools.add(id)
+    openTools.set(id, strField(e, 'agentId'))
     const touch = fileTouchFromTool(strField(e, 'tool'), strField(e, 'file_path'))
     if (touch) trace.touchFile(id, touch)
     try {
@@ -77,16 +78,20 @@ export function register(on: On): void {
       trace.close(agentNode, { status: 'completed' })
       agentNodes.delete(agentId as string)
     } else {
-      for (const id of openTools)
+      // Only the tools of the agent whose turn ended: another agent's may still be running.
+      for (const [id, owner] of openTools) {
+        if (owner !== agentId) continue
         trace.close(id, { status: 'cancelled', note: 'open at turn.complete' })
-      openTools.clear()
+        openTools.delete(id)
+      }
     }
     $.ui.invalidate('ui.render')
     return next(e)
   })
 
   on('ui.render', { component: 'Spinner' }, async (_$, e, next) => {
-    return next({ ...e, props: { ...e.props, suffix: traceSpinnerSuffix(summarize(trace)) } })
+    const suffix = `${e.props.suffix ?? ''}${traceSpinnerSuffix(summarize(trace))}`
+    return next({ ...e, props: { ...e.props, suffix } })
   })
 
   on('command.run', { command: 'trace-tree' }, async ($) => {
