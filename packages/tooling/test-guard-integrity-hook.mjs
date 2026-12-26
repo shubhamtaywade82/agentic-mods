@@ -92,6 +92,11 @@ function mount(register) {
 
 const finding = JSON.stringify([{ id: 'F-1', title: 't', severity: 'high', status: 'open' }])
 const source = { 'a.ts': 'export const a = 1' }
+const layered = {
+  'config.json': JSON.stringify({
+    architecture: { layers: [{ name: 'app', paths: ['src/**'], mayDependOn: [] }] },
+  }),
+}
 
 /** [mod, command, args, files, atoms opened first] */
 const RELAXING = [
@@ -106,6 +111,12 @@ const RELAXING = [
   ['learning-ledger', 'lesson', 'approve L-1'],
   ['change-planner', 'change-plan', 'contract', { 'plan.json': '{"files":[],"tests":[]}' }],
   ['behavior-lock', 'lock', 'capture api src/a.ts', { 'api.json': '{"files":{}}', ...source }],
+  [
+    'architecture-guard',
+    'architecture',
+    'scan',
+    { ...layered, 'architecture-baseline.json': '{"violations":[]}' },
+  ],
 ]
 
 /** Commands anyone may run: they read, record or tighten. */
@@ -115,6 +126,7 @@ const HARMLESS = [
   ['incident-timeline', 'incident', 'open inc-2 outage'],
   ['review-tracker', 'finding', 'add high leak'],
   ['behavior-lock', 'lock', 'capture first src/a.ts', source],
+  ['architecture-guard', 'architecture', 'scan', layered],
 ]
 
 const REFUSED = /only you can run/
