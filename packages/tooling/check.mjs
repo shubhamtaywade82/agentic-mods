@@ -51,6 +51,10 @@ const steps = [
     ['node', 'packages/tooling/test-mod-behaviour-hook.mjs'],
   ],
   [
+    'live panes end to end (running calls, clock, files, opening by itself)',
+    ['node', 'packages/tooling/test-live-panes-hook.mjs'],
+  ],
+  [
     'kit-bridge to pr-readiness end to end (constitution verdict)',
     ['node', 'packages/tooling/test-kit-bridge-hook.mjs'],
   ],

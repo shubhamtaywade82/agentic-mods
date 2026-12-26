@@ -115,7 +115,7 @@ of edits and reads), mod-firewall (checks outbound requests and process launches
 incident-timeline (strict command profile while an incident is open).
 
 **Visibility:** session-meter (context, cost, rate limits), task-orientation (goal, task,
-blocker, next step), mission-control (subagent tree), markdown-preview, switchboard (file collisions
+blocker, next step), mission-control (live agents, tool calls and files), markdown-preview, switchboard (file collisions
 across sessions), response-modes.
 
 **Verification and governance:** evidence-gate (runs configured checks, gates commit, push and PR),

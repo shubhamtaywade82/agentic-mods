@@ -1,6 +1,12 @@
 // mods/tdd-conductor/src/register.tsx
 import { atom, update } from "claude-code";
 
+// packages/core/src/log.ts
+function truncate(text, max) {
+  if (text.length <= max) return text;
+  return `${text.slice(0, Math.max(0, max - 1))}…`;
+}
+
 // packages/core/src/paths.ts
 var STATE_DIR = ".agentic-mods";
 var PathGuardError = class extends Error {
@@ -85,12 +91,6 @@ function checkKitVersion(exitCode, stdout, minVersion = KIT_CODE_MIN_VERSION, fe
     };
   }
   return { status: "ok", version };
-}
-
-// packages/core/src/log.ts
-function truncate(text, max) {
-  if (text.length <= max) return text;
-  return `${text.slice(0, Math.max(0, max - 1))}…`;
 }
 
 // packages/core/src/origin.ts

@@ -169,8 +169,8 @@
     },
     {
       "name": "mission-control",
-      "version": "0.3.0",
-      "description": "Shows subagents as a tree: what each is doing, which files it touched, its tool calls, and a plain-language line per agent. Review agents are flagged. Templated from events, with no model calls.",
+      "version": "0.4.0",
+      "description": "A live pane of the turn under way: the main agent, its subagents and every tool call with running times, and the files being read and edited under the files that import them. It opens by itself when work starts; /subagents off stops that. Drawn from events, with no model calls.",
       "types": "./types/index.d.ts",
       "path": "mods/mission-control"
     },
@@ -304,7 +304,7 @@
     },
     {
       "name": "trace",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "description": "Execution observability mod: builds a bounded hierarchical runtime tree (main agent -> subagents -> tool calls) from session/turn/agent.spawn/tool events, and exposes /trace-tree and /trace-summary commands",
       "path": "mods/trace"
     },

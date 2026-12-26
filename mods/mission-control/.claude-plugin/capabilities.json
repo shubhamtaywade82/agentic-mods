@@ -2,7 +2,9 @@
   "name": "mission-control",
   "capabilities": {
     "filesystem": {
-      "read": [],
+      "read": [
+        "**"
+      ],
       "write": []
     },
     "process": {
@@ -17,6 +19,8 @@
       "command.run",
       "session.start",
       "tool.call",
+      "turn.complete",
+      "turn.start",
       "ui.render"
     ]
   },

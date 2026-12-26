@@ -1,3 +1,44 @@
+// packages/core/src/log.ts
+var SECRET_PATTERNS = [
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+  /gh[pousr]_[A-Za-z0-9]{20,}/g,
+  /github_pat_[A-Za-z0-9_]{20,}/g,
+  /sk-[A-Za-z0-9_-]{16,}/g,
+  /AKIA[0-9A-Z]{16}/g,
+  /xox[baprs]-[A-Za-z0-9-]{10,}/g,
+  /Bearer\s+[A-Za-z0-9._~+/-]{16,}/gi,
+  /\b(api[_-]?key|access[_-]?token|secret|password|passwd)\b(\s*[:=]\s*)\S+/gi
+];
+function redact(text) {
+  let out = text;
+  for (const pattern of SECRET_PATTERNS) {
+    out = out.replace(pattern, (_match, ...rest) => {
+      const label = typeof rest[0] === "string" && rest[0].length < 40 ? rest[0] : "";
+      const separator = typeof rest[1] === "string" ? rest[1] : "";
+      return label.length > 0 ? `${label}${separator}[redacted]` : "[redacted]";
+    });
+  }
+  return out;
+}
+function truncate(text, max) {
+  if (text.length <= max) return text;
+  return `${text.slice(0, Math.max(0, max - 1))}…`;
+}
+function appendJsonLine(existing, line, cap) {
+  const lines = existing.split("\n").filter((item) => item.length > 0);
+  lines.push(line);
+  const kept = lines.length > cap ? lines.slice(lines.length - cap) : lines;
+  return `${kept.join("\n")}
+`;
+}
+function auditLine(record, at) {
+  const safe = { at: new Date(at).toISOString() };
+  for (const [key, value] of Object.entries(record)) {
+    safe[key] = typeof value === "string" ? truncate(redact(value), 2e3) : value;
+  }
+  return JSON.stringify(safe);
+}
+
 // plugins/sdlc-guard/policies/heredoc.ts
 var DATA_CONSUMERS = /* @__PURE__ */ new Set(["cat", "gh"]);
 var SQL_CLIENTS = /* @__PURE__ */ new Set(["psql", "mysql", "sqlite3"]);
@@ -1431,47 +1472,6 @@ async function sha256Hex(text) {
 async function shortCode(text, length = 6) {
   const hex = await sha256Hex(text);
   return hex.slice(0, length).toUpperCase();
-}
-
-// packages/core/src/log.ts
-var SECRET_PATTERNS = [
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
-  /gh[pousr]_[A-Za-z0-9]{20,}/g,
-  /github_pat_[A-Za-z0-9_]{20,}/g,
-  /sk-[A-Za-z0-9_-]{16,}/g,
-  /AKIA[0-9A-Z]{16}/g,
-  /xox[baprs]-[A-Za-z0-9-]{10,}/g,
-  /Bearer\s+[A-Za-z0-9._~+/-]{16,}/gi,
-  /\b(api[_-]?key|access[_-]?token|secret|password|passwd)\b(\s*[:=]\s*)\S+/gi
-];
-function redact(text) {
-  let out = text;
-  for (const pattern of SECRET_PATTERNS) {
-    out = out.replace(pattern, (_match, ...rest) => {
-      const label = typeof rest[0] === "string" && rest[0].length < 40 ? rest[0] : "";
-      const separator = typeof rest[1] === "string" ? rest[1] : "";
-      return label.length > 0 ? `${label}${separator}[redacted]` : "[redacted]";
-    });
-  }
-  return out;
-}
-function truncate(text, max) {
-  if (text.length <= max) return text;
-  return `${text.slice(0, Math.max(0, max - 1))}…`;
-}
-function appendJsonLine(existing, line, cap) {
-  const lines = existing.split("\n").filter((item) => item.length > 0);
-  lines.push(line);
-  const kept = lines.length > cap ? lines.slice(lines.length - cap) : lines;
-  return `${kept.join("\n")}
-`;
-}
-function auditLine(record, at) {
-  const safe = { at: new Date(at).toISOString() };
-  for (const [key, value] of Object.entries(record)) {
-    safe[key] = typeof value === "string" ? truncate(redact(value), 2e3) : value;
-  }
-  return JSON.stringify(safe);
 }
 
 // mods/command-guard/src/register.tsx

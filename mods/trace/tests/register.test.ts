@@ -1,7 +1,7 @@
 // Session-level tests for the trace mod: events feed the store and /trace
 // reflects what happened.
 
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
 const traceInput = {
   command: 'trace-tree',
@@ -23,25 +23,38 @@ test('/trace-tree shows the main agent after session start', async ($) => {
 })
 
 test('/trace-summary reports node counts', async ($, on) => {
+  mock.clock(on)
   on('tool.call', () => ({ result: 'ok' }))
 
   await $.tool.call({ tool: 'Bash', command: 'ls' })
   await $.tool.call({ tool: 'Read', file_path: 'README.md' })
 
   const answer = await $.command.run(summaryInput)
-  expect(answer.text).toContain('trace summary')
-  expect(answer.text).toContain('tools')
+  expect(answer.text).toBe(
+    'trace summary: 3 nodes (0 agents, 2 tools; 1 running, 0 failed, 2 completed)',
+  )
 })
 
 test('a denied tool call is recorded as failed', async ($, on) => {
+  mock.clock(on)
   on('tool.call', { tool: 'Bash' }, () => ({ deny: 'blocked' }))
 
   await $.tool.call({ tool: 'Bash', command: 'rm -rf /' }).catch(() => undefined)
   const answer = await $.command.run(summaryInput)
-  expect(answer.text).toContain('failed')
+  expect(answer.text).toContain('1 failed')
+})
+
+test('a tool call that errored is recorded as failed', async ($, on) => {
+  mock.clock(on)
+  on('tool.call', () => ({ isError: true, result: 'exit 1', text: 'exit 1' }) as never)
+
+  await $.tool.call({ tool: 'Bash', command: 'false' })
+  const answer = await $.command.run(summaryInput)
+  expect(answer.text).toContain('1 failed')
 })
 
 test('a tool that finished stays completed after the turn ends', async ($, on) => {
+  mock.clock(on)
   on('tool.call', () => ({ result: 'ok' }))
   on('turn.complete', () => ({ text: 'done' }))
 
