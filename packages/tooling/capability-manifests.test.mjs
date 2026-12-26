@@ -34,3 +34,26 @@ test('every mod manifest agrees with its hooks bundle', () => {
   }
   assert.deepEqual(wrong, [], `${ROOT}: ${wrong.length} manifest(s) disagree`)
 })
+
+test('a mod that starts programs is reviewed and holds a fixed grant', () => {
+  const policy = readFileSync(join(ROOT, 'packages', 'core', 'src', 'launch-policy.ts'), 'utf8')
+  const table = policy.split('export const GRANTS')[1]?.split('\n}\n')[0] ?? ''
+  const granted = [...table.matchAll(/^ {2}'?([a-z-]+)'?: \{/gm)].map((found) => found[1])
+  const running = listMods()
+    .map(({ dir }) =>
+      JSON.parse(readFileSync(join(dir, '.claude-plugin', 'capabilities.json'), 'utf8')),
+    )
+    .filter((manifest) => manifest.capabilities.process.execute)
+  assert.ok(running.length > 0)
+  for (const { name, trust } of running) {
+    assert.ok(['reviewed', 'trusted'].includes(trust.level), `${name}: ${trust.level}`)
+    assert.ok(granted.includes(name), `${name} starts programs without a grant in launch-policy.ts`)
+  }
+})
+
+test('the documented rule for starting programs is the one that is checked', () => {
+  const doc = readFileSync(join(ROOT, 'docs', 'CAPABILITY_MANIFEST.md'), 'utf8')
+  assert.doesNotMatch(doc, /requires `trust\.level: trusted`/)
+  assert.doesNotMatch(doc, /Not enforced: `process\.execute/)
+  assert.match(doc, /`process\.execute: true` requires `trust\.level: reviewed`/)
+})

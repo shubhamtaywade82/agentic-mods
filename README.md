@@ -111,7 +111,7 @@ against `registry/native-mods.json` by the release gate (`packages/tooling/readm
   repository is active by default. Presets only list mods to install.
 
 **Safety and boundary:** command-guard (holds or refuses destructive commands, keeps secret files out
-of edits and reads), mod-firewall (checks outbound requests and process launches by non-native mods),
+of edits and reads), mod-firewall (checks outbound requests and process launches by every mod),
 incident-timeline (strict command profile while an incident is open).
 
 **Visibility:** session-meter (context, cost, rate limits), task-orientation (goal, task,
