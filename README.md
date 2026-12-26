@@ -79,11 +79,11 @@ pnpm smoke:live      # load every mod in a headless Claude Code session and run 
 | frontend             | Node/TypeScript plus Markdown preview and the test boss.                              | 17   |
 | backend              | Node/TypeScript plus schema, performance and dependency checks.                       | 15   |
 | java-spring          | Maven or Gradle projects with layer rules and migrations.                             | 13   |
-| python               | Python projects with pytest selection, dependency diffs and migrations.               | 13   |
-| go                   | Go modules with test selection and dependency diffs.                                  | 13   |
-| rust                 | Cargo projects with test selection and dependency diffs.                              | 13   |
+| python               | Python projects with dependency diffs and migrations.                                 | 13   |
+| go                   | Go modules with dependency diffs.                                                     | 13   |
+| rust                 | Cargo projects with dependency diffs.                                                 | 13   |
 | rails                | Essential plus the Rails Flow Explorer impact pane, for Rails applications.           | 14   |
-| dotnet               | .NET solutions with test selection and layer rules.                                   | 13   |
+| dotnet               | .NET solutions with layer rules.                                                      | 13   |
 | monorepo             | Many packages in one repository, with worktree collisions visible.                    | 15   |
 | platform-engineering | Infrastructure-heavy work: migrations, releases and contract checks.                  | 16   |
 | regulated            | Reviewed releases with an audit trail. Use enforce mode in .agentic-mods/config.json. | 27   |
@@ -145,8 +145,8 @@ The full list, with the purpose of each mod, is in `registry/native-mods.json`.
 | `/impact`                                                     | test-impact             | tests the working tree reaches                  |
 | `/finding add\|set\|list`                                     | review-tracker          | review findings and lifecycle                   |
 | `/pr-ready [description]`                                     | pr-readiness            | readiness verdict, drafted verification section |
-| `/workflow start\|status\|advance\|defer\|cancel`             | workflow-conductor      | run a delivery workflow                         |
-| `/tdd-cycle red\|green\|refactor\|complete <test>`            | tdd-conductor           | TDD cycle with behavioral RED                   |
+| `/workflow start\|status\|advance\|run\|route\|orchestrate`   | workflow-conductor      | run a delivery workflow                         |
+| `/tdd-cycle red\|green\|refactor\|complete\|exception\|status` | tdd-conductor           | TDD cycle with behavioral RED                   |
 | `/regression assess\|run`                                     | regression-orchestrator | risk scope and its checks                       |
 | `/release-gate check`                                         | release-conductor       | release readiness checklist                     |
 | `/trace-tree`, `/trace-summary`                               | trace                   | execution tree of agents and tools              |
@@ -200,6 +200,6 @@ Security reports: `SECURITY.md`.
 ## Vendored plugins from agentic-sdlc-kit
 
 Four runtime plugins come from `shubhamtaywade82/agentic-sdlc-kit`, pinned in `plugins/PROVENANCE.json`:
-`sdlc-guard`, `secret-guard`, `model-router` and `run-observer`. They are used as they are. Sync
-with `node packages/tooling/sync-sdlc-kit.mjs <clone>`. The presets use `sdlc-guard` and `secret-guard`
+`sdlc-guard`, `secret-guard`, `model-router` and `run-observer`. They are used as they are. Move
+the pin with `node scripts/sync-vendored-plugins.mjs --update <vX.Y.Z>`, then `pnpm registry`. The presets use `sdlc-guard` and `secret-guard`
 in place of `command-guard`. See `docs/architecture.md`.
