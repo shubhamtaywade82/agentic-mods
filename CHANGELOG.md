@@ -23,6 +23,18 @@
   everything. A borrowed name buys no `git -c`, `--exec-path` or other Kit subcommand.
   Behaviour change: list a path in `allowProcesses` as the mod spells it.
 - `mod-firewall` no longer loses audit lines when a session decides several calls at once.
+- `.agentic-mods/config.json` cannot quieten `mod-firewall`, `architecture-guard` or the change
+  contract: `mode` `observe` is ignored and reported by `/agentic doctor`, and `warn` stays the
+  default. Breaking for repositories that set `observe`.
+- `guardian` withholds a tool result it cannot check for secrets instead of passing it on.
+- The default secret files stay protected whatever `.agentic-mods/config.json` says:
+  `guard.protectedPaths` only adds to them, and `guard.protectedExceptions` releases only what the
+  configuration added. Breaking for a repository that had excepted a default file.
+- Mod commands that loosen a gate or settle a record (`/tdd-cycle exception`, `/contract
+  allow|close|mode`, `/finding set <id> verify|reject|defer`, `/incident close`, `/lesson
+  approve|reject|retire`, `/change-plan contract`, and `/lock capture` or `/architecture scan` over a
+  baseline) run only when you type them, here or over the bridge. Another mod or an SDK run is
+  refused.
 - `mod-firewall` judges programs a mod starts through `$.process.spawn` (also `open` and `send`)
   by the same rules as `$.process.run`.
 - `mod-firewall` refuses a mod's write to the files that configure mods (`config.json`, `tdd.json`

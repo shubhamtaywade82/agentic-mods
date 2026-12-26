@@ -56,6 +56,12 @@ function truncate(text, max) {
   return `${text.slice(0, Math.max(0, max - 1))}…`;
 }
 
+// packages/core/src/origin.ts
+function personOnly(origin, command) {
+  if (origin?.kind === "composer" || origin?.kind === "bridge") return null;
+  return `${command}: only you can run this, because it loosens a gate or settles a record. Type it yourself.`;
+}
+
 // mods/change-planner/src/register.tsx
 var IDLE = { verdict: "UNKNOWN", phase: "none", reason: "no plan recorded" };
 var gate = atom({ plugin: "change-planner", key: "gate" }, IDLE, { shape: "gate-1" });
@@ -110,6 +116,8 @@ function register(on) {
     const plan = await loadPlan($);
     if (plan === null) return { text: "No plan recorded. Use /change-plan set first." };
     if (subcommand === "contract") {
+      const refusal = personOnly(e.origin, "/change-plan contract");
+      if (refusal !== null) return { text: refusal };
       const contract = {
         objective: plan.objective,
         allowed: plan.files,
