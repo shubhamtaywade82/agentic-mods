@@ -145,7 +145,7 @@ try {
     const text = await s.pane()
     check(has(text, /Caller1Controller.*\[explicit\]/), show(text))
     check(has(text, /GET \/stories.*\[inferred\]/), show(text))
-    check(has(text, /stories  data_dependency  \[inferred\]/), show(text))
+    check(has(text, /stories {2}data_dependency {2}\[inferred\]/), show(text))
     check(has(text, /spec\/models\/story_spec\.rb/), show(text))
     check(has(text, /current/) && !has(text, /older/), show(text))
   })
