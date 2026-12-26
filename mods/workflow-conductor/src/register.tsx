@@ -95,7 +95,7 @@ async function publishKit(
         stage: '',
         status: 'active' as const,
         blockers: [state.message],
-        source: 'kit',
+        source: 'kit' as const,
       }
     }
     const action: KitNextAction = state.action
@@ -110,7 +110,7 @@ async function publishKit(
           : action.requiredAction,
       status: completed ? ('completed' as const) : ('active' as const),
       blockers: [...action.blockingQuestions],
-      source: 'kit',
+      source: 'kit' as const,
     }
   })
 }
