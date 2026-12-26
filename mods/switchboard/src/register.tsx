@@ -36,12 +36,12 @@ export function register(on: On): void {
   on('tool.call', { tool: 'Edit' }, async ($, e, next) => {
     await claimFile($, e.file_path)
     return next(e)
-  })
+  }).catch(() => ({ deny: 'switchboard failed; refusing this call' }))
 
   on('tool.call', { tool: 'Write' }, async ($, e, next) => {
     await claimFile($, e.file_path)
     return next(e)
-  })
+  }).catch(() => ({ deny: 'switchboard failed; refusing this call' }))
 
   on('command.run', { command: 'switchboard' }, async ($, e) => {
     const [subcommand = '', target = '', ...words] = e.args.trim().split(/\s+/)

@@ -10,7 +10,10 @@ function commandInput(command: string) {
 }
 
 // An empty workspace: no stored values, no files, git and shell commands print nothing.
-function stubEngine(on: Parameters<Parameters<typeof test>[1]>[1]): void {
+function stubEngine(
+  on: Parameters<Parameters<typeof test>[1]>[1],
+  uiToast?: () => { value: undefined },
+): void {
   const missing = (): never => {
     throw new Error('ENOENT: no such file')
   }
@@ -23,7 +26,7 @@ function stubEngine(on: Parameters<Parameters<typeof test>[1]>[1]): void {
   on('fs.write', () => ({ value: undefined }))
   on('process.run', () => ({ value: { stdout: '', stderr: '', exitCode: 0 } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('ui.toast', () => ({ value: undefined }))
+  on('ui.toast', () => (uiToast ? uiToast() : { value: undefined }))
   on('ui.status', () => ({ value: undefined }))
 }
 
@@ -41,4 +44,15 @@ test('contract-compatibility-guard lets a harmless Bash call through', async ($,
     () => 'denied',
   )
   expect(outcome).toBe('allowed')
+})
+
+test('contract-compatibility-guard fails closed when the Edit hook throws (T1.5m)', async ($, on) => {
+  stubEngine(on)
+  on('tool.call', () => {
+    throw new Error('simulated crash')
+  })
+  const res = (await $.tool
+    .call({ tool: 'Edit', file_path: 'openapi.yaml', old_string: 'a', new_string: 'b' })
+    .catch((r: unknown) => r)) as { deny?: string }
+  expect(res?.deny).toContain('contract-compatibility-guard failed')
 })
