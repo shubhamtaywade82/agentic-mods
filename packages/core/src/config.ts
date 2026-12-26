@@ -58,6 +58,10 @@ export type AgenticConfig = {
     mode: Mode
     allowHosts: string[]
     allowProcesses: string[]
+    /** Environment variables a mod may set on a program it starts. */
+    allowEnv: string[]
+    /** Unix sockets a mod's request may go over. */
+    allowSockets: string[]
   }
 }
 
@@ -100,6 +104,8 @@ export function defaultConfig(): AgenticConfig {
       mode: 'warn',
       allowHosts: [],
       allowProcesses: [],
+      allowEnv: [],
+      allowSockets: [],
     },
   }
 }
@@ -279,6 +285,8 @@ export function parseConfig(input: unknown): ConfigParse {
   value.firewall.mode = tighten(firewall, 'firewall', value.firewall.mode)
   value.firewall.allowHosts = read(firewall, 'firewall', 'allowHosts', asStrings, [])
   value.firewall.allowProcesses = read(firewall, 'firewall', 'allowProcesses', asStrings, [])
+  value.firewall.allowEnv = read(firewall, 'firewall', 'allowEnv', asStrings, [])
+  value.firewall.allowSockets = read(firewall, 'firewall', 'allowSockets', asStrings, [])
 
   return { value, errors }
 }

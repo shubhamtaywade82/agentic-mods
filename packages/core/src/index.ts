@@ -6,12 +6,21 @@ export * from './coordination'
 export * from './config'
 export * from './diff'
 export * from './git'
+export {
+  type AliasLookup,
+  type AliasTool,
+  ghAliasValue,
+  type GitActions,
+  readGitActions,
+  resolveGitActions,
+} from './git-actions'
 export * from './git-line'
 export * from './governance'
 export * from './hash'
 export * from './incident-hold'
 export * from './imports'
 export * from './kit-bridge'
+export * from './launch-policy'
 export * from './ecosystem-status'
 export * from './review-status'
 export * from './review-view'

@@ -72,6 +72,8 @@ function engine(gateMode, required = ['build'], evidence = {}) {
     onCheck: () => {},
     timeouts: [],
     configText: null,
+    gitAliases: {},
+    ghAliases: '',
   }
   // What $.fs sees: an absolute path under the root, or a path relative to the session directory.
   const fileAt = (path) => {
@@ -81,6 +83,11 @@ function engine(gateMode, required = ['build'], evidence = {}) {
   const done = (stdout, exitCode = 0) => ({ exitCode, stdout, stderr: '' })
   const git = (argv) => {
     const { directories, args } = gitParts(argv)
+    if (args[0] === 'config' && args[1] === '--get') {
+      const value = state.gitAliases[(args[2] ?? '').replace(/^alias\./, '')]
+      if (value === null) return done('', 128)
+      return value === undefined ? done('', 1) : done(`${value}\n`)
+    }
     if (args[0] === 'rev-parse' && args[1] === '--show-toplevel') {
       const last = directories.at(-1) ?? ''
       return done(last.includes('other') ? '/other\n' : '/repo\n')
@@ -91,7 +98,9 @@ function engine(gateMode, required = ['build'], evidence = {}) {
       if (state.unhashable) return done('', 128)
       const paths = args.slice(args.indexOf('--') + 1)
       return done(
-        paths.map((path) => `blob-${Buffer.from(state.files[path] ?? '').toString('hex')}\n`).join(''),
+        paths
+          .map((path) => `blob-${Buffer.from(state.files[path] ?? '').toString('hex')}\n`)
+          .join(''),
       )
     }
     return done('')
@@ -120,6 +129,7 @@ function engine(gateMode, required = ['build'], evidence = {}) {
     process: {
       run: async (argv, init) => {
         if (argv[0] === 'git') return git(argv)
+        if (argv[0] === 'gh' && argv[1] === 'alias') return done(state.ghAliases)
         state.timeouts.push(init?.timeoutMs)
         state.onCheck()
         return done('', state.checkExit)
@@ -362,7 +372,11 @@ try {
   // What the repository's own config must not be able to do.
   const minutes = (count) => (state) => void (state.now += count * 60_000)
   const trust = [
-    { label: 'no commands configured', evidence: { commands: {} }, refused: /no evidence commands/ },
+    {
+      label: 'no commands configured',
+      evidence: { commands: {} },
+      refused: /no evidence commands/,
+    },
     {
       label: 'a config that is not JSON',
       setup: (state) => void (state.configText = '{'),
@@ -403,6 +417,58 @@ try {
       'evidence-gate trust: /evidence says the repository gateMode is ignored',
       /gateMode "warn" is ignored/.test(answer?.text ?? ''),
       `got ${JSON.stringify(answer)}`,
+    )
+  }
+
+  // Every spelling of a gated action reaches the gate. No evidence is recorded in these cases.
+  const unchecked = [
+    { command: '/usr/bin/git push', refused: /build UNKNOWN/ },
+    { command: "bash -c 'git push'", refused: /build UNKNOWN/ },
+    { command: 'sudo -u bob git push', refused: /build UNKNOWN/ },
+    { command: 'gh -R o/r pr create', refused: /build UNKNOWN/ },
+    { command: 'gh api repos/o/r/pulls -f title=t', refused: /build UNKNOWN/ },
+    { command: '$GIT push', refused: /line UNKNOWN/ },
+    { command: 'git ci -m x', aliases: { ci: 'commit -v' }, refused: /build UNKNOWN/ },
+    { command: 'git ship', aliases: { ship: '!git push origin HEAD' }, refused: /build UNKNOWN/ },
+    { command: 'git -c alias.p=push p', refused: /build UNKNOWN/ },
+    { command: 'git broken', aliases: { broken: null }, refused: /line UNKNOWN/ },
+    { command: 'git config alias.p push && git p', refused: /line UNKNOWN/ },
+    { command: 'gh shipit', ghAliases: 'shipit: pr create --fill\n', refused: /build UNKNOWN/ },
+    { command: 'git lfs pull', refused: null },
+    { command: 'git st', aliases: { st: 'status -sb' }, refused: null },
+    { command: 'gh co 12', ghAliases: 'co: pr checkout\n', refused: null },
+    { command: 'gh api repos/o/r/pulls', refused: null },
+  ]
+  for (const scenario of unchecked) {
+    const { $, state } = engine('enforce')
+    Object.assign(state.gitAliases, scenario.aliases ?? {})
+    state.ghAliases = scenario.ghAliases ?? ''
+    const result = await mount(register)('tool.call', { tool: 'Bash' }, $, {
+      tool: 'Bash',
+      command: scenario.command,
+    })
+    const deny = typeof result?.deny === 'string' ? result.deny : ''
+    const ok = scenario.refused === null ? result?.passed === true : scenario.refused.test(deny)
+    expect(
+      `evidence-gate detection: \`${scenario.command}\` -> ${scenario.refused ? 'refused' : 'allowed'}`,
+      ok,
+      `got ${JSON.stringify(result)}`,
+    )
+  }
+  // With current evidence an alias is still refused: the line has to show what it runs.
+  {
+    const { $, state } = engine('enforce')
+    state.gitAliases.ci = 'commit'
+    const call = mount(register)
+    await call('command.run', { command: 'evidence' }, $, { args: 'run build' })
+    const result = await call('tool.call', { tool: 'Bash' }, $, {
+      tool: 'Bash',
+      command: 'git push origin HEAD && git ci -m x',
+    })
+    expect(
+      'evidence-gate detection: an alias after a plain push is refused with current evidence',
+      /line UNKNOWN/.test(typeof result?.deny === 'string' ? result.deny : ''),
+      `got ${JSON.stringify(result)}`,
     )
   }
 
