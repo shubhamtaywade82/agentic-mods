@@ -1087,6 +1087,12 @@ function settingsWriteDenial(origin, path, configDir) {
   const inConfigDir = configDir !== void 0 && configDir !== "" && segments.join("/") === [...segmentsOf(configDir), name].join("/");
   return inClaudeFolder || inConfigDir ? `${origin} may not write ${name}: it is a Claude Code settings file. Edit it yourself.` : null;
 }
+function gitWriteDenial(origin, path) {
+  if (origin === "engine") return null;
+  const segments = segmentsOf(path);
+  const global = segments.at(-1) === ".gitconfig" || segments.slice(-3).join("/") === ".config/git/config";
+  return global || segments.includes(".git") ? `${origin} may not write ${path}: git runs programs its own files name. Edit it yourself.` : null;
+}
 function insideStateDir(path) {
   const segments = segmentsOf(path);
   const at = segments.lastIndexOf(STATE_DIR);
@@ -1260,7 +1266,7 @@ ${decisions || "No decisions recorded yet."}` };
   on("fs.write", async ($, e, next) => {
     const origin = next.origin.plugin;
     const configDir = await $.env.get("CLAUDE_CONFIG_DIR").catch(() => void 0);
-    const denial = stateWriteDenial(origin, e.path) ?? settingsWriteDenial(origin, e.path, configDir);
+    const denial = stateWriteDenial(origin, e.path) ?? settingsWriteDenial(origin, e.path, configDir) ?? gitWriteDenial(origin, e.path);
     if (denial === null) return next(e);
     try {
       await audit($, { plugin: PLUGIN, kind: "write", origin, target: e.path, allowed: false });
