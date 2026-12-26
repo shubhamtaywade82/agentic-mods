@@ -897,7 +897,14 @@ var GRANTS = {
     commands: [STATUS, "git describe --tags --abbrev=0", "git diff --name-only -z <word>"]
   },
   "rfe-explorer": {
-    commands: [HEAD, KIT_VERSION, STATE_ROOT, "kit code search --args <value> --project <word>"]
+    commands: [
+      HEAD,
+      STATUS,
+      KIT_VERSION,
+      STATE_ROOT,
+      "kit code search|changed_impact --args <value> --project <word>",
+      "kit code health --project <word>"
+    ]
   },
   "secret-guard": {
     commands: [

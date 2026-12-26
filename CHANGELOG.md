@@ -24,6 +24,17 @@
 
 ### Changed
 
+- `rfe-explorer` 0.4.0 follows the Ruby class under `app/` or `lib/` that Claude is reading or
+  editing. It shows its symbols, direct and indirect callers, data dependencies and related tests, as
+  the Agentic SDLC Kit (1.32.0 or later) answers them, and says whether that still matches the app.
+  Before, it showed only the snapshot saved at `kit feature <ID> verify`; that is now `/rfe saved`.
+- `rfe-explorer` asks in the background, one file at a time, once edits have settled. An edit marks
+  the answer on screen as older at once, and the new one replaces it. The Kit reads the whole app for
+  each answer: about 8 seconds on a mid-size app and 30 on a very large one. Nothing is asked while
+  the pane is closed or behind another one.
+- `rfe-explorer` opens its pane by itself, once per session, at the first such file, without taking
+  focus. Where something is missing it names the one command to run next. `/rfe manual` stops it from
+  opening by itself, and `/rfe off` stops it from following at all.
 - `mission-control` 0.4.0 is a live pane. It shows the main agent, its subagents and every tool call
   from the moment each starts, with times that count up each second, and the files Claude is reading
   and editing, each under the file that imports it. Before, it listed subagents only and redrew only
