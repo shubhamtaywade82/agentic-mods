@@ -1,3 +1,39 @@
+// packages/core/src/log.ts
+var SECRET_PATTERNS = [
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+  /gh[pousr]_[A-Za-z0-9]{20,}/g,
+  /github_pat_[A-Za-z0-9_]{20,}/g,
+  /sk-[A-Za-z0-9_-]{16,}/g,
+  /AKIA[0-9A-Z]{16}/g,
+  /xox[baprs]-[A-Za-z0-9-]{10,}/g,
+  /Bearer\s+[A-Za-z0-9._~+/-]{16,}/gi,
+  /\b(api[_-]?key|access[_-]?token|secret|password|passwd)\b(\s*[:=]\s*)\S+/gi
+];
+function redact(text) {
+  let out = text;
+  for (const pattern of SECRET_PATTERNS) {
+    out = out.replace(pattern, (_match, ...rest) => {
+      const label = typeof rest[0] === "string" && rest[0].length < 40 ? rest[0] : "";
+      const separator = typeof rest[1] === "string" ? rest[1] : "";
+      return label.length > 0 ? `${label}${separator}[redacted]` : "[redacted]";
+    });
+  }
+  return out;
+}
+
+// packages/core/src/aside.ts
+async function aside(work, note) {
+  try {
+    return await work();
+  } catch (error) {
+    try {
+      note(redact(`drawing failed: ${String(error)}`));
+    } catch {
+    }
+    return void 0;
+  }
+}
+
 // packages/core/src/paths.ts
 var STATE_DIR = ".agentic-mods";
 
@@ -22,6 +58,18 @@ var CONFIG_PATH = `${STATE_DIR}/config.json`;
 
 // packages/core/src/hash.ts
 var encoder = new TextEncoder();
+
+// packages/core/src/listed-agents.ts
+var ENDED = /* @__PURE__ */ new Map([
+  ["idle", "completed"],
+  ["completed", "completed"],
+  ["failed", "failed"],
+  ["killed", "cancelled"]
+]);
+function standingOf(listed, id) {
+  const agent = listed.find((a) => a.id === id);
+  return agent === void 0 ? "unlisted" : ENDED.get(agent.status) ?? "live";
+}
 
 // packages/core/src/live-clock.ts
 function liveClock() {
@@ -217,7 +265,7 @@ function empty(kit, text, hint) {
 function toolLabel(tool, command) {
   const t = typeof tool === "string" && tool.length > 0 ? tool : "unknown";
   if (typeof command === "string" && command.length > 0) {
-    const head = command.split("\n")[0] ?? "";
+    const head = redact(command).split("\n")[0] ?? "";
     return `${t}: ${head.slice(0, 60)}`;
   }
   return t;
@@ -270,7 +318,7 @@ function openTool(trace2, parentId, tool, command, at) {
 }
 function openAgent(trace2, parentId, subagentType, description, at) {
   const role = typeof subagentType === "string" && subagentType.length > 0 ? subagentType : "agent";
-  const label = typeof description === "string" && description.length > 0 ? `${role}: ${description.slice(0, 50)}` : role;
+  const label = typeof description === "string" && description.length > 0 ? `${role}: ${redact(description).slice(0, 50)}` : role;
   return trace2.open({
     kind: "agent",
     label,
@@ -292,11 +340,22 @@ function strField(e, key) {
   return typeof v === "string" && v.length > 0 ? v : void 0;
 }
 var clock = liveClock();
-function tick($) {
-  const { nodes } = trace.snapshot();
-  if (!nodes.some((node) => node.kind !== "main" && node.status === "running")) return false;
+function beside($, work) {
+  return aside(work, (text) => $.ui.log(text, { to: "debug" }));
+}
+async function tick($) {
+  const running = trace.snapshot().nodes.filter((n) => n.kind !== "main" && n.status === "running");
+  if (running.length === 0) return false;
+  const at = await $.clock.now();
+  const listed = running.some((n) => n.kind === "agent") ? await $.agent.list().catch(() => []) : [];
+  const unlisted = /* @__PURE__ */ new Set();
+  for (const [agentId, node] of agentNodes) {
+    const standing = standingOf(listed, agentId);
+    if (standing === "unlisted") unlisted.add(node);
+    else if (standing !== "live") trace.close(node, { status: standing, at });
+  }
   $.ui.invalidate("ui.render");
-  return true;
+  return trace.snapshot().nodes.some((n) => n.kind !== "main" && n.status === "running" && !unlisted.has(n.id));
 }
 function drawLive($) {
   $.ui.invalidate("ui.render");
@@ -304,6 +363,16 @@ function drawLive($) {
     (fn) => $.clock.every(TICK_MS, fn),
     () => tick($)
   );
+}
+function openCall(e, at) {
+  const agentId = strField(e, "agentId");
+  const parentId = agentNodes.get(agentId ?? "") ?? mainId;
+  const tool = strField(e, "tool");
+  const id = openTool(trace, parentId, tool, strField(e, "command"), at);
+  openTools.set(id, agentId);
+  const touch = fileTouchFromTool(tool, strField(e, "file_path"));
+  if (touch) trace.touchFile(id, touch);
+  return id;
 }
 function register(on) {
   on("session.start", async ($, e, next) => {
@@ -324,60 +393,68 @@ function register(on) {
     return next(e);
   });
   on("agent.spawn", async ($, e, next) => {
-    const parentId = agentNodes.get(strField(e, "parentAgentId") ?? "") ?? mainId;
-    const id = openAgent(
-      trace,
-      parentId,
-      strField(e, "subagentType"),
-      strField(e, "description"),
-      await $.clock.now()
-    );
-    drawLive($);
-    const res = await next(e);
-    const agentId = strField(res, "agentId");
-    if (agentId) agentNodes.set(agentId, id);
-    else {
-      const note = strField(res, "deny") ?? "not started";
-      trace.close(id, { status: "failed", note, at: await $.clock.now() });
-    }
-    return res;
-  });
-  on("tool.call", async ($, e, next) => {
-    const parentId = agentNodes.get(strField(e, "agentId") ?? "") ?? mainId;
-    const at = await $.clock.now();
-    const id = openTool(trace, parentId, strField(e, "tool"), strField(e, "command"), at);
-    openTools.set(id, strField(e, "agentId"));
-    const touch = fileTouchFromTool(strField(e, "tool"), strField(e, "file_path"));
-    if (touch) trace.touchFile(id, touch);
-    drawLive($);
+    let id;
+    await beside($, async () => {
+      const parentId = agentNodes.get(strField(e, "parentAgentId") ?? "") ?? mainId;
+      const at = await $.clock.now();
+      id = openAgent(trace, parentId, strField(e, "subagentType"), strField(e, "description"), at);
+      drawLive($);
+    });
+    const settle = (agentId, reason) => beside($, async () => {
+      if (id === void 0) return;
+      if (agentId !== void 0) return void agentNodes.set(agentId, id);
+      const at = await $.clock.now();
+      trace.close(id, { status: "failed", note: redact(reason), at });
+    });
     try {
       const res = await next(e);
-      const failed = res.deny !== void 0 || res.isError === true;
-      trace.close(id, { status: failed ? "failed" : "completed", at: await $.clock.now() });
+      await settle(strField(res, "agentId"), strField(res, "deny") ?? "not started");
       return res;
     } catch (err) {
-      trace.close(id, { status: "failed", note: String(err), at: await $.clock.now() });
+      await settle(void 0, String(err));
       throw err;
-    } finally {
+    }
+  });
+  on("tool.call", async ($, e, next) => {
+    let id;
+    await beside($, async () => {
+      const at = await $.clock.now();
+      id = openCall(e, at);
+      drawLive($);
+    });
+    const close = (status, note) => beside($, async () => {
+      if (id === void 0) return;
+      const at = await $.clock.now();
+      trace.close(id, { status, at, ...note !== void 0 && { note: redact(note) } });
       openTools.delete(id);
       $.ui.invalidate("ui.render");
+    });
+    try {
+      const res = await next(e);
+      await close(res.deny !== void 0 || res.isError === true ? "failed" : "completed");
+      return res;
+    } catch (err) {
+      await close("failed", String(err));
+      throw err;
     }
   });
   on("turn.complete", async ($, e, next) => {
-    const at = await $.clock.now();
-    const agentId = strField(e, "agentId");
-    const agentNode = agentNodes.get(agentId ?? "");
-    if (agentNode) {
-      trace.close(agentNode, { status: "completed", at });
-      agentNodes.delete(agentId);
-    } else {
-      for (const [id, owner] of openTools) {
-        if (owner !== agentId) continue;
-        trace.close(id, { status: "cancelled", note: "open at turn.complete", at });
-        openTools.delete(id);
+    await beside($, async () => {
+      const at = await $.clock.now();
+      const agentId = strField(e, "agentId");
+      const agentNode = agentNodes.get(agentId ?? "");
+      if (agentNode) {
+        trace.close(agentNode, { status: "completed", at });
+        agentNodes.delete(agentId);
+      } else {
+        for (const [id, owner] of openTools) {
+          if (owner !== agentId) continue;
+          trace.close(id, { status: "cancelled", note: "open at turn.complete", at });
+          openTools.delete(id);
+        }
       }
-    }
-    $.ui.invalidate("ui.render");
+      $.ui.invalidate("ui.render");
+    });
     return next(e);
   });
   on("ui.render", { component: "Spinner" }, async (_$, e, next) => {

@@ -1,6 +1,42 @@
 // mods/rfe-explorer/src/register.tsx
 import { atom as atom3, read as read2, update as update3 } from "claude-code";
 
+// packages/core/src/log.ts
+var SECRET_PATTERNS = [
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+  /gh[pousr]_[A-Za-z0-9]{20,}/g,
+  /github_pat_[A-Za-z0-9_]{20,}/g,
+  /sk-[A-Za-z0-9_-]{16,}/g,
+  /AKIA[0-9A-Z]{16}/g,
+  /xox[baprs]-[A-Za-z0-9-]{10,}/g,
+  /Bearer\s+[A-Za-z0-9._~+/-]{16,}/gi,
+  /\b(api[_-]?key|access[_-]?token|secret|password|passwd)\b(\s*[:=]\s*)\S+/gi
+];
+function redact(text2) {
+  let out = text2;
+  for (const pattern of SECRET_PATTERNS) {
+    out = out.replace(pattern, (_match, ...rest) => {
+      const label = typeof rest[0] === "string" && rest[0].length < 40 ? rest[0] : "";
+      const separator = typeof rest[1] === "string" ? rest[1] : "";
+      return label.length > 0 ? `${label}${separator}[redacted]` : "[redacted]";
+    });
+  }
+  return out;
+}
+
+// packages/core/src/aside.ts
+async function aside(work, note) {
+  try {
+    return await work();
+  } catch (error) {
+    try {
+      note(redact(`drawing failed: ${String(error)}`));
+    } catch {
+    }
+    return void 0;
+  }
+}
+
 // packages/core/src/paths.ts
 var STATE_DIR = ".agentic-mods";
 function normalizePath(input) {
@@ -1204,6 +1240,9 @@ function renderEmpty(kit, state) {
   const [text2, hint] = state.status === "unavailable" ? [`No readable snapshot: ${state.reason ?? "unknown reason"}`, "/rfe saved to retry"] : EMPTY_TEXT[state.status] ?? IDLE_TEXT;
   return /* @__PURE__ */ h(Box, { flexDirection: "column" }, header(kit, { title: "RFE impact", badge: chip(kit, state.status, verdictLook("UNKNOWN")) }), empty(kit, text2, hint), state.status === "unavailable" ? mark(kit, "a snapshot is never shown unparsed", verdictLook("WARN")) : null);
 }
+function beside($, work) {
+  return aside(work, (text2) => $.ui.log(text2, { to: "debug" }));
+}
 async function openByItself($) {
   if (isOpening || await read2($, hasOpened) || await currentMode($) !== "auto") return;
   if (isOpening) return;
@@ -1263,22 +1302,22 @@ function register(on) {
       argumentHint: "[saved|search <query>|auto|manual|off]",
       immediate: true
     });
-    void refresh($).catch(() => void 0);
-    await startFollowing($, e.cwd);
+    void beside($, () => refresh($));
+    await beside($, () => startFollowing($, e.cwd));
     return next(e);
   });
   on("turn.start", async ($, e, next) => {
-    if (e.agentId === void 0) void afterTurnStart($).catch(() => void 0);
+    if (e.agentId === void 0) void beside($, () => afterTurnStart($));
     return next(e);
   });
   on("turn.complete", async ($, e, next) => {
-    if (e.agentId === void 0) void settleTurn($).catch(() => void 0);
+    if (e.agentId === void 0) void beside($, () => settleTurn($));
     return next(e);
   });
   on("tool.call", async ($, e, next) => {
     const result = await next(e);
     if (result.deny === void 0 && result.isError !== true)
-      void afterToolCall($, e.tool, e).catch(() => void 0);
+      void beside($, () => afterToolCall($, e.tool, e));
     return result;
   });
   on("command.run", { command: "rfe" }, async ($, e) => {

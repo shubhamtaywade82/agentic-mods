@@ -1,6 +1,12 @@
 // mods/workflow-conductor/src/register.tsx
 import { atom, read, update } from "claude-code";
 
+// packages/core/src/log.ts
+function truncate(text, max) {
+  if (text.length <= max) return text;
+  return `${text.slice(0, Math.max(0, max - 1))}…`;
+}
+
 // plugins/sdlc-guard/policies/heredoc.ts
 var DATA_CONSUMERS = /* @__PURE__ */ new Set(["cat", "gh"]);
 var SQL_CLIENTS = /* @__PURE__ */ new Set(["psql", "mysql", "sqlite3"]);
@@ -756,12 +762,6 @@ function checkKitVersion(exitCode, stdout, minVersion = KIT_CODE_MIN_VERSION, fe
     };
   }
   return { status: "ok", version };
-}
-
-// packages/core/src/log.ts
-function truncate(text, max) {
-  if (text.length <= max) return text;
-  return `${text.slice(0, Math.max(0, max - 1))}…`;
 }
 
 // mods/workflow-conductor/src/kit-run.ts

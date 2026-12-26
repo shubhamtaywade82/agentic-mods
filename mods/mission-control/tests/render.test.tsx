@@ -130,3 +130,33 @@ test('a band above the prompt shows while a subagent runs', async ($, on) => {
   expect((await ui.find({ type: 'Text', text: /1\/1 agents/ }))?.text).toContain('1/1 agents')
   await ui.unmount()
 })
+
+test('a subagent whose report was lost is closed as the engine lists it', async ($, on) => {
+  const clock = mock.clock(on)
+  stubEngine(on)
+  let status = 'running'
+  on('agent.list', () => ({ value: [{ id: 'a1', status }] }) as never)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await $.turn.start(start)
+  await $.agent.spawn(spawn)
+  await $.turn.complete(complete)
+  await clock.advance(600_000)
+  expect(await ui.find({ type: 'Text', text: /● Explore: List files/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^10m 00s$/ })).toBeDefined()
+
+  status = 'failed'
+  await clock.advance(1000)
+  expect(await ui.find({ type: 'Text', text: /✗ Explore: List files/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a token in a command is not drawn', async ($, on) => {
+  mock.clock(on)
+  stubEngine(on)
+  on('tool.call', () => ({ result: 'ok' }))
+  await $.tool.call({ tool: 'Bash', command: `curl ghp_${'a1B2'.repeat(9)}` })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /Bash: curl \[redacted\]/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /ghp_/ })).toBeUndefined()
+  await ui.unmount()
+})

@@ -251,6 +251,32 @@ try {
     check(turn !== 'late', 'the turn waited for the pane')
   })
 
+  await test('a failure in the pane never touches a tool call or a turn', async (check) => {
+    for (const outcome of [{ result: 'ok' }, { deny: 'no' }, new Error('boom')]) {
+      const s = await rails()
+      s.$.breakOps(true)
+      const call = { tool_use_id: 't', tool: 'Edit', file_path: `${CWD}/${STORY}` }
+      let runs = 0
+      const answer = async () => {
+        runs++
+        if (outcome instanceof Error) throw outcome
+        return outcome
+      }
+      const got = await s.fire('tool.call', call, answer).catch((error) => error)
+      check(got === outcome && runs === 1, `ran ${runs} times, answered ${String(got)}`)
+      for (const event of ['turn.start', 'turn.complete']) {
+        const turn = { turnId: '1' }
+        const passed = await s.fire(event, { reason: 'answer', turnId: '1' }, async () => turn)
+        check(passed === turn, `${event} was touched`)
+      }
+      await s.$.settle()
+      check(
+        s.$.seen.logs.every((line) => line.to === 'debug'),
+        'a failure was shown to the person',
+      )
+    }
+  })
+
   await test('it rests when nothing is due', async (check) => {
     const s = await rails()
     check(s.$.timers() === 0, 'a timer runs before any work')

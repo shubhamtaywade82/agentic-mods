@@ -9,6 +9,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 import {
+  aside,
   RFE_RUNS_DIR,
   RFE_SNAPSHOT_FILE,
   editedAfterSnapshot,
@@ -311,6 +312,11 @@ function renderEmpty(kit: Kit, state: RfeExplorerState) {
   )
 }
 
+/** Runs the pane's own work beside an event. A failure goes to the debug log, never to the event. */
+function beside($: EngineInterface, work: () => unknown): Promise<unknown> {
+  return aside(work, (text) => $.ui.log(text, { to: 'debug' }))
+}
+
 /** Opens the pane once per session, never taking focus. One the person closed stays closed. */
 async function openByItself($: EngineInterface): Promise<void> {
   if (isOpening || (await read($, hasOpened)) || (await currentMode($)) !== 'auto') return
@@ -381,26 +387,26 @@ export function register(on: On): void {
       argumentHint: '[saved|search <query>|auto|manual|off]',
       immediate: true,
     })
-    void refresh($).catch(() => undefined)
-    await startFollowing($, e.cwd)
+    void beside($, () => refresh($))
+    await beside($, () => startFollowing($, e.cwd))
     return next(e)
   })
 
   // Everything below runs in the background: neither a turn nor a tool call waits for it.
   on('turn.start', async ($, e, next) => {
-    if (e.agentId === undefined) void afterTurnStart($).catch(() => undefined)
+    if (e.agentId === undefined) void beside($, () => afterTurnStart($))
     return next(e)
   })
 
   on('turn.complete', async ($, e, next) => {
-    if (e.agentId === undefined) void settleTurn($).catch(() => undefined)
+    if (e.agentId === undefined) void beside($, () => settleTurn($))
     return next(e)
   })
 
   on('tool.call', async ($, e, next) => {
     const result = await next(e)
     if (result.deny === undefined && result.isError !== true)
-      void afterToolCall($, e.tool, e).catch(() => undefined)
+      void beside($, () => afterToolCall($, e.tool, e))
     return result
   })
 

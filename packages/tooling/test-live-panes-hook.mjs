@@ -30,6 +30,37 @@ async function test(mod, label, body) {
 const has = (text, pattern) => pattern.test(text)
 const show = (text) => `drew:\n${text.replace(/^/gm, '         ')}`
 
+const TOKEN = `ghp_${'a1B2'.repeat(9)}`
+
+/** Fails every engine op before, during and after a call: its own answer still comes back, once. */
+async function leavesCallsAlone(mod, check) {
+  const outcomes = { result: { result: 'ok' }, refusal: { deny: 'no' }, error: new Error('boom') }
+  for (const [name, outcome] of Object.entries(outcomes))
+    for (const phase of ['before', 'after', 'before and after']) {
+      const s = await session(mod)
+      let runs = 0
+      s.$.breakOps(phase !== 'after')
+      const got = await s
+        .fire(
+          'tool.call',
+          { tool_use_id: 't', tool: 'Read', file_path: `${CWD}/a.md` },
+          async () => {
+            runs++
+            s.$.breakOps(phase !== 'before')
+            if (outcome instanceof Error) throw outcome
+            return outcome
+          },
+        )
+        .catch((error) => error)
+      check(got === outcome, `${name}, fails ${phase}: answered ${got?.message ?? 'another value'}`)
+      check(runs === 1, `${name}, fails ${phase}: the call ran ${runs} times`)
+      check(
+        s.$.seen.logs.length > 0 && s.$.seen.logs.every((line) => line.to === 'debug'),
+        `${name}, fails ${phase}: ${s.$.seen.logs.length} lines in the debug log`,
+      )
+    }
+}
+
 const mission = (label, body) => test('mission-control', label, body)
 const trace = (label, body) => test('trace', label, body)
 
@@ -305,6 +336,159 @@ try {
     const s = await session('mission-control', { openFails: true })
     const answer = await (await s.begin({ tool: 'Bash', command: 'ls' }))()
     check(answer.result === 'ok', JSON.stringify(answer))
+  })
+
+  await mission('a failure in the pane never touches a tool call', (check) =>
+    leavesCallsAlone('mission-control', check),
+  )
+
+  await mission('a failure in the pane never touches a turn or a subagent', async (check) => {
+    const s = await session('mission-control')
+    s.$.breakOps(true)
+    for (const [event, e, answer] of [
+      ['turn.start', { text: 'go', turnId: '1' }, { turnId: '1' }],
+      ['agent.spawn', { subagentType: 'Explore', description: 'x' }, { agentId: 'a1', model: 'm' }],
+      ['agent.report', { agentId: 'a1', status: 'completed', text: 'done' }, { text: 'done' }],
+      ['turn.complete', { reason: 'answer', turnId: '1' }, { text: 'bye' }],
+    ]) {
+      let runs = 0
+      const got = await s
+        .fire(event, e, async () => (runs++, answer))
+        .catch((error) => error.message)
+      check(got === answer && runs === 1, `${event}: ran ${runs} times, answered ${show(`${got}`)}`)
+    }
+  })
+
+  await mission('a subagent whose end never arrived stops the clock', async (check) => {
+    for (const [status, glyph] of [
+      ['completed', '✓'],
+      ['idle', '✓'],
+      ['failed', '✗'],
+      ['killed', '⊘'],
+    ]) {
+      const s = await session('mission-control')
+      await s.fire('turn.start', { text: 'go', turnId: '1' })
+      await s.spawn('a1', 'job')
+      s.$.listed = [{ id: 'a1', status: 'running' }]
+      await s.fire('turn.complete', { reason: 'answer', turnId: '1' })
+      await s.$.advance(5000)
+      check(s.$.timers() === 1, 'the clock stopped while the agent worked')
+      // Its report is lost: the engine lists it as ended, and no event says so.
+      s.$.listed = [{ id: 'a1', status }]
+      await s.reload()
+      await s.$.advance(3000)
+      const text = await s.pane()
+      check(has(text, new RegExp(`${glyph} Explore: job`)), `${status}: ${show(text)}`)
+      check(s.$.timers() === 0, `${status}: the clock still runs`)
+    }
+  })
+
+  await mission('a subagent that works for hours keeps running', async (check) => {
+    const s = await session('mission-control')
+    await s.fire('turn.start', { text: 'go', turnId: '1' })
+    await s.spawn('a1', 'long job')
+    await s.fire('turn.complete', { reason: 'answer', turnId: '1' })
+    s.$.listed = [{ id: 'a1', status: 'running' }]
+    await s.$.advance(3_600_000)
+    s.$.listed = [{ id: 'a1', status: 'waiting' }]
+    await s.$.advance(3_600_000)
+    const text = await s.pane()
+    check(has(text, /● Explore: long job +120m 00s/), show(text))
+    check(s.$.timers() === 1, 'the clock stopped')
+  })
+
+  await mission('an agent the engine does not list is never called finished', async (check) => {
+    // A workflow's agent runs without being listed, so a missing entry proves nothing.
+    const s = await session('mission-control')
+    await s.fire('turn.start', { text: 'go', turnId: '1' })
+    await s.spawn('w1', 'workflow step')
+    await s.fire('turn.complete', { reason: 'answer', turnId: '1' })
+    await s.$.advance(5000)
+    check(s.$.timers() === 0, 'the clock runs with nothing known to run')
+    check(has(await s.pane(), /● Explore: workflow step/), show(await s.pane()))
+    const end = await s.begin({ tool: 'Bash', command: 'ls', agentId: 'w1' })
+    await s.$.advance(3000)
+    check(
+      has(await s.pane(), /● Bash: ls +3s/),
+      `its next call does not tick; ${show(await s.pane())}`,
+    )
+    await end()
+  })
+
+  await mission('no row shows a token', async (check) => {
+    const s = await session('mission-control')
+    await s.fire('turn.start', { text: `use ${TOKEN}`, turnId: '1' })
+    await s.spawn('a1', `call it with ${TOKEN}`)
+    for (const e of [
+      { tool: 'Bash', command: `curl -H "x: ${TOKEN}" https://example.test` },
+      { tool: 'Bash', command: 'ls', description: `list with ${TOKEN}` },
+      // The cut at 60 falls inside the token, which leaves too little of it to recognise.
+      { tool: 'Bash', command: `${'x'.repeat(48)} ${TOKEN}` },
+    ])
+      await (
+        await s.begin(e)
+      )()
+    const text = `${await s.pane()}\n${await s.band()}`
+    check(!has(text, /ghp_/), show(text))
+    check(has(text, /curl -H "x: \[redacted\]/), show(text))
+  })
+
+  await trace('a failure in the pane never touches a tool call', (check) =>
+    leavesCallsAlone('trace', check),
+  )
+
+  await trace('a subagent whose end never arrived stops the clock', async (check) => {
+    const s = await session('trace')
+    await s.spawn('a1', 'job')
+    s.$.listed = [{ id: 'a1', status: 'running' }]
+    await s.$.advance(3_600_000)
+    check(s.$.timers() === 1, 'the clock stopped while the agent worked')
+    s.$.listed = [{ id: 'a1', status: 'failed' }]
+    await s.$.advance(2000)
+    check(has(await s.pane(), /✗ Explore: job/), show(await s.pane()))
+    check(s.$.timers() === 0, 'the clock still runs')
+  })
+
+  await trace('a subagent that is slow to start still ticks, then and after', async (check) => {
+    const s = await session('trace')
+    let start
+    const spawned = s.fire('agent.spawn', { subagentType: 'Explore', description: 'job' }, () => {
+      return new Promise((resolve) => (start = () => resolve({ agentId: 'a1', model: 'm' })))
+    })
+    await s.$.settle()
+    await s.$.advance(5000)
+    check(has(await s.pane(), /● Explore: job +5s/), show(await s.pane()))
+    check(s.$.timers() === 1, 'the clock stopped before the agent started')
+    s.$.listed = [{ id: 'a1', status: 'running' }]
+    start()
+    await spawned
+    await s.$.advance(5000)
+    check(s.$.timers() === 1, 'the clock stopped after the agent started')
+  })
+
+  await trace('a subagent that never starts is failed, and stops the clock', async (check) => {
+    const s = await session('trace')
+    const input = { subagentType: 'Explore', description: 'job' }
+    const got = await s
+      .fire('agent.spawn', input, async () => {
+        throw new Error('no such type')
+      })
+      .catch((error) => error.message)
+    check(got === 'no such type', `answered ${got}`)
+    await s.$.advance(2000)
+    check(has(await s.pane(), /✗ Explore: job/), show(await s.pane()))
+    check(s.$.timers() === 0, 'the clock still runs')
+  })
+
+  await trace('no row shows a token', async (check) => {
+    const s = await session('trace')
+    await s.spawn('a1', `call it with ${TOKEN}`)
+    for (const command of [`curl ${TOKEN}`, `${'x'.repeat(48)} ${TOKEN}`])
+      await (
+        await s.begin({ tool: 'Bash', command }, new Error(`refused ${TOKEN}`))
+      )()
+    const { text } = await s.fire('command.run', { command: 'trace-tree', args: '' })
+    check(!has(`${text}${await s.pane()}`, /ghp_/), show(text))
   })
 
   await trace('a call is drawn while it runs, and its time ticks', async (check) => {

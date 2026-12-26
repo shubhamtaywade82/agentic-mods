@@ -5,13 +5,14 @@
 // No Claude Code imports here: the adapter passes raw event fields in, and
 // these helpers decide which InMemoryTrace method to call.
 
+import { redact } from '../../../../packages/core/src/log'
 import type { FileTouch, InMemoryTrace, NodeKind } from '../../../../packages/core/src/trace'
 
-/** Decide a tool node's label from the event. */
+/** Decide a tool node's label from the event. Secrets go before the cut, while they are whole. */
 export function toolLabel(tool: string | undefined, command: string | undefined): string {
   const t = typeof tool === 'string' && tool.length > 0 ? tool : 'unknown'
   if (typeof command === 'string' && command.length > 0) {
-    const head = command.split('\n')[0] ?? ''
+    const head = redact(command).split('\n')[0] ?? ''
     return `${t}: ${head.slice(0, 60)}`
   }
   return t
@@ -108,7 +109,7 @@ export function openAgent(
   const role = typeof subagentType === 'string' && subagentType.length > 0 ? subagentType : 'agent'
   const label =
     typeof description === 'string' && description.length > 0
-      ? `${role}: ${description.slice(0, 50)}`
+      ? `${role}: ${redact(description).slice(0, 50)}`
       : role
   return trace.open({
     kind: 'agent' satisfies NodeKind,

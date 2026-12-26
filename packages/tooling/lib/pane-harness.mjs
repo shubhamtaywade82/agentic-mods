@@ -40,7 +40,8 @@ function textOf(node) {
 
 /**
  * The stand-in engine. `isPlaced` answers `$.ui.open`; `kit` answers `$.process.run`; `times` holds
- * file times, `runs` the kit's saved runs, and a path in `files` with no time there reads as changed at 0.
+ * file times, `runs` the kit's saved runs, and a path in `files` with no time there reads as changed
+ * at 0.
  */
 function engine({
   files = {},
@@ -56,15 +57,31 @@ function engine({
   let timers = []
   let now = 1_700_000_000_000
   let reading = null
+  let isBroken = false
+  /** Every op the mod makes for its own drawing fails while the engine is broken. */
+  const op = () => {
+    if (isBroken) throw new Error('the engine op failed')
+  }
   let panes = []
-  const seen = { runs: [], toasts: [], redraws: 0, work: 0, opens: [], subscribed: new Set() }
+  const seen = {
+    runs: [],
+    toasts: [],
+    redraws: 0,
+    work: 0,
+    opens: [],
+    logs: [],
+    subscribed: new Set(),
+  }
   const keyOf = (a) => `${a.ref.plugin}.${a.ref.key}`
   const settle = async () => {
     for (let i = 0; i < 40; i++) await setImmediate()
   }
-  return {
+  const $ = {
     seen,
     settle,
+    breakOps: (value) => void (isBroken = value),
+    /** What `$.agent.list()` answers; a test sets the statuses. */
+    listed: [],
     timers: () => timers.length,
     /** The person closes the pane. */
     closePane: () => void (panes = []),
@@ -91,11 +108,13 @@ function engine({
     },
     state: {
       get: async (a) => {
+        op()
         seen.work++
         reading?.add(keyOf(a))
         return state.has(keyOf(a)) ? state.get(keyOf(a)) : a.initial
       },
       set: async (a, value) => {
+        op()
         seen.work++
         if (seen.subscribed.has(keyOf(a))) seen.redraws++
         state.set(keyOf(a), JSON.parse(JSON.stringify(value)))
@@ -103,11 +122,18 @@ function engine({
       },
     },
     clock: {
-      now: async () => now,
+      now: async () => (op(), now),
       every: (ms, fn) => {
+        op()
         const timer = { ms, fn, at: now + ms }
         timers.push(timer)
         return { cancel: () => void (timers = timers.filter((t) => t !== timer)) }
+      },
+    },
+    agent: {
+      async list() {
+        op()
+        return $.listed
       },
     },
     fs: {
@@ -129,6 +155,7 @@ function engine({
     },
     process: {
       run: async (argv) => {
+        op()
         seen.runs.push(argv)
         return { stdout: '', stderr: '', exitCode: 0, ...(await kit(argv)) }
       },
@@ -140,8 +167,9 @@ function engine({
     command: { register: async (spec) => void (seen.commands = [...(seen.commands ?? []), spec]) },
     ui: {
       toast: (text) => void seen.toasts.push(text),
-      panes: async () => panes,
-      invalidate: () => void (seen.work++, seen.redraws++),
+      panes: async () => (op(), panes),
+      invalidate: () => void (op(), seen.work++, seen.redraws++),
+      log: (text, options) => void seen.logs.push({ text, to: options?.to }),
       resolve: () => ({ Box: 'Box', Text: 'Text' }),
       open: async (pane) => {
         seen.opens.push(pane)
@@ -151,6 +179,7 @@ function engine({
       },
     },
   }
+  return $
 }
 
 const dir = mkdtempSync(join(tmpdir(), 'live-panes-hook-'))
