@@ -14,8 +14,9 @@
   configuration added. Breaking for a repository that had excepted a default file.
 - Mod commands that loosen a gate or settle a record (`/tdd-cycle exception`, `/contract
   allow|close|mode`, `/finding set <id> verify|reject|defer`, `/incident close`, `/lesson
-  approve|reject|retire`, `/change-plan contract`, `/lock capture` over a baseline) run only when
-  you type them, here or over the bridge. Another mod or an SDK run is refused.
+  approve|reject|retire`, `/change-plan contract`, and `/lock capture` or `/architecture scan` over a
+  baseline) run only when you type them, here or over the bridge. Another mod or an SDK run is
+  refused.
 - `mod-firewall` judges programs a mod starts through `$.process.spawn` (also `open` and `send`)
   by the same rules as `$.process.run`.
 - `mod-firewall` refuses a mod's write to the files that configure mods (`config.json`, `tdd.json`

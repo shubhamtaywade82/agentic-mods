@@ -572,6 +572,12 @@ function resolveRubyDependencies(fromFile, source, known, constantIndex = buildR
   return [...deps];
 }
 
+// packages/core/src/origin.ts
+function personOnly(origin, command) {
+  if (origin?.kind === "composer" || origin?.kind === "bridge") return null;
+  return `${command}: only you can run this, because it loosens a gate or settles a record. Type it yourself.`;
+}
+
 // packages/core/src/ui.tsx
 var VERDICTS = {
   PASS: { tone: "success", glyph: "✓" },
@@ -679,6 +685,13 @@ async function judge($, path, content) {
   }));
   return decision;
 }
+async function hasBaseline($) {
+  const config = (await loadConfig((p) => $.fs.read(p))).value.architecture;
+  return $.fs.read(stateRelativePath(config.baselineFile)).then(
+    () => true,
+    () => false
+  );
+}
 async function scan($) {
   const config = (await loadConfig((p) => $.fs.read(p))).value.architecture;
   if (config.layers.length === 0) return "No layers configured in .agentic-mods/config.json.";
@@ -723,7 +736,10 @@ function register(on) {
   });
   on("command.run", { command: "architecture" }, async ($, e) => {
     const subcommand = e.args.trim();
-    if (subcommand === "scan") return { text: await scan($) };
+    if (subcommand === "scan") {
+      const refusal = await hasBaseline($) ? personOnly(e.origin, "/architecture scan") : null;
+      return { text: refusal ?? await scan($) };
+    }
     const current = await read($, status);
     return {
       text: `architecture: ${current.verdict} · ${current.reason} · baseline ${current.baseline}`
