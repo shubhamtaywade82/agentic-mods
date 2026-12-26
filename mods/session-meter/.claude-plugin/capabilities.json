@@ -3,7 +3,7 @@
   "capabilities": {
     "filesystem": {
       "read": [
-        "mods/session-meter/**"
+        "**"
       ],
       "write": []
     },
@@ -14,8 +14,8 @@
       "access": false
     },
     "hooks": [
-      "tool.call",
-      "tool.check"
+      "session.measure",
+      "ui.render"
     ]
   },
   "permissions": {

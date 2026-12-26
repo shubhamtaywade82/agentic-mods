@@ -3,7 +3,7 @@
   "capabilities": {
     "filesystem": {
       "read": [
-        "mods/turn-replay/**"
+        "**"
       ],
       "write": []
     },
@@ -14,8 +14,11 @@
       "access": false
     },
     "hooks": [
+      "command.run",
+      "session.start",
       "tool.call",
-      "tool.check"
+      "turn.start",
+      "ui.render"
     ]
   },
   "permissions": {

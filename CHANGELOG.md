@@ -4,6 +4,17 @@
 
 ### Security
 
+- Git actions are recognised however a line spells them: a path (`/usr/bin/git`, `git.exe`),
+  `bash -c`, `eval`, subshells, braces, a single `&`, wrappers with option values (`sudo -u`,
+  `timeout`, `xargs`, `find -exec`), global options (`git --namespace`, `gh -R`), git and gh
+  aliases, and `gh api` writes. `evidence-gate` refuses a line that hides what it runs. With current
+  evidence it still wants the action written as itself, not through another shell or an alias.
+  Behaviour change: `command-guard` and `incident-timeline` now also see destructive commands behind
+  those spellings, so some lines that ran unprompted now ask or are refused. Not covered: scripts and
+  programs the line runs by file, and aliases from your shell profile or `GIT_CONFIG_*` variables.
+- An alias run on a line that supplies its own settings (`-c`, `--config-env`, `HOME=`, `GIT_DIR=`,
+  a write to a git config file) is refused, and so is interpreter code (`python3 -c`, `node -e`)
+  that may run a git action.
 - Breaking: `firewall.allowHosts`, `allowProcesses`, `allowEnv` and `allowSockets` are no longer read
   from `.agentic-mods/config.json`. List them in `~/.claude/settings.json` or managed policy, under
   `pluginConfigs["mod-firewall@agentic-mods"].options`. `/firewall` shows what is in effect.
@@ -34,6 +45,8 @@
 
 ### Fixed
 
+- Every mod's `capabilities.json` now states the events it hooks and the access its bundle uses.
+  `pnpm check` fails when they differ.
 - `evidence-gate` no longer approves a commit, push or pull request on a tree no check measured: an
   edit made while a check ran, a command earlier in the line that changes the tree, a git action
   aimed at another repository, a session started in a subdirectory, a changed file that cannot be
