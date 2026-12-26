@@ -4,6 +4,10 @@
 
 ### Security
 
+- Breaking: `firewall.allowHosts`, `allowProcesses`, `allowEnv` and `allowSockets` are no longer read
+  from `.agentic-mods/config.json`. List them in `~/.claude/settings.json` or managed policy, under
+  `pluginConfigs["mod-firewall@agentic-mods"].options`. `/firewall` shows what is in effect.
+- `mod-firewall` refuses a mod's write to a Claude Code settings file, in every mode.
 - `mod-firewall` judges the whole of `argv[0]`, so a path is no longer the program of the same name,
   and refuses extra environment variables and Unix sockets unless `firewall.allowEnv` or
   `firewall.allowSockets` lists them. In `enforce` mode redirects are not followed. Only the engine

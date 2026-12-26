@@ -16,6 +16,10 @@ import {
   truncate,
   registerCommand,
   stateWriteDenial,
+  settingsWriteDenial,
+  allowancesFrom,
+  ALLOWANCE_SETTING,
+  type Allowances,
 } from '@agentic-mods/core'
 
 const PLUGIN = 'mod-firewall'
@@ -55,6 +59,21 @@ async function firewallConfig($: EngineInterface): Promise<AgenticConfig> {
   return (await loadConfig((path) => $.fs.read(path))).value
 }
 
+/**
+ * What the person and managed policy allow, or null when their settings cannot be read. The
+ * repository's settings and config are never asked.
+ */
+async function allowances($: EngineInterface): Promise<Allowances | null> {
+  try {
+    return allowancesFrom([
+      await $.settings.read({ source: 'user' }),
+      await $.settings.read({ source: 'policy' }),
+    ])
+  } catch {
+    return null
+  }
+}
+
 /** A parsed operator file, or null when it is absent or not JSON. */
 async function operatorFile($: EngineInterface, name: string): Promise<unknown> {
   try {
@@ -91,7 +110,7 @@ async function rule(
 ): Promise<string | null> {
   await audit($, { plugin: PLUGIN, ...record, allowed: problem === null, mode })
   if (problem === null || mode === 'observe') return null
-  const message = `mod-firewall: ${record.origin} ${problem}. Allow it in .agentic-mods/config.json under firewall.`
+  const message = `mod-firewall: ${record.origin} ${problem}. To allow it, list it in ~/.claude/settings.json under ${ALLOWANCE_SETTING}.`
   if (mode === 'warn') {
     $.ui.toast(truncate(message, 180))
     return null
@@ -126,7 +145,8 @@ async function judgeLaunch(
     return `mod-firewall: ${policy.reason}`
   }
   const config = await firewallConfig($)
-  const { mode, allowEnv, allowProcesses } = config.firewall
+  const { mode } = config.firewall
+  const { allowEnv, allowProcesses } = (await allowances($)) ?? allowancesFrom([])
   const variables = Object.keys(env ?? {}).filter((name) => !allowEnv.includes(name))
   const allowed =
     allowProcesses.includes(target) || (await isGranted($, origin.plugin, argv, config))
@@ -144,10 +164,9 @@ async function judgeRequest(
   url: string,
   socketPath: string | undefined,
   mode: Mode,
-  allowHosts: readonly string[],
-  allowSockets: readonly string[],
 ): Promise<string | null> {
   const target = hostOf(url)
+  const { allowHosts, allowSockets } = (await allowances($)) ?? allowancesFrom([])
   let allowed = allowHosts.includes(target)
   if (!allowed && grantOf(origin.plugin).declaredHosts) {
     allowed = declaredHosts(await operatorFile($, 'observability.json')).includes(target)
@@ -159,38 +178,38 @@ async function judgeRequest(
   return rule($, mode, { kind: 'http', origin: origin.plugin, target }, problem)
 }
 
+function describeAllowances(found: Allowances | null): string {
+  if (found === null) return 'Your settings could not be read, so nothing beyond the grants is allowed.'
+  const listed = (values: readonly string[]): string => values.join(', ') || 'none'
+  return `Allowed by your settings: hosts ${listed(found.allowHosts)}; programs ${listed(found.allowProcesses)}; variables ${listed(found.allowEnv)}; sockets ${listed(found.allowSockets)}.`
+}
+
 export function register(on: On): void {
   on('session.start', async ($, e, next) => {
     await registerCommand($, {
       name: 'firewall',
-      description: 'Show recent network and process decisions made for other mods',
+      description: 'Show what your settings allow other mods, and recent decisions about them',
     })
     return next(e)
   })
 
   on('command.run', { command: 'firewall' }, async ($) => {
     const path = stateRelativePath('audit/firewall.jsonl')
+    const allowed = describeAllowances(await allowances($))
+    let decisions = ''
     try {
       const lines = (await $.fs.read(path)).split('\n').filter((line) => line.length > 0)
-      return { text: lines.slice(-20).join('\n') || 'No decisions recorded yet.' }
+      decisions = lines.slice(-20).join('\n')
     } catch {
-      return { text: 'No decisions recorded yet.' }
+      // no audit file yet
     }
+    return { text: `${allowed}\n${decisions || 'No decisions recorded yet.'}` }
   })
 
   on('http.fetch', async ($, e, next) => {
     if (isExemptOrigin(next.origin)) return next(e)
-    const { mode, allowHosts, allowSockets } = (await firewallConfig($)).firewall
-    const socketPath = e.init?.socketPath
-    const denial = await judgeRequest(
-      $,
-      next.origin,
-      e.url,
-      socketPath,
-      mode,
-      allowHosts,
-      allowSockets,
-    )
+    const { mode } = (await firewallConfig($)).firewall
+    const denial = await judgeRequest($, next.origin, e.url, e.init?.socketPath, mode)
     if (denial !== null) return { deny: denial }
     // A followed redirect is a request nothing judged. The mod gets the 3xx and asks again.
     return mode === 'enforce' ? next({ ...e, init: { ...e.init, redirect: 'manual' } }) : next(e)
@@ -219,7 +238,8 @@ export function register(on: On): void {
   // read: a write rule that the written file could switch off would protect nothing.
   on('fs.write', async ($, e, next) => {
     const origin = next.origin.plugin
-    const denial = stateWriteDenial(origin, e.path)
+    const configDir = await $.env.get('CLAUDE_CONFIG_DIR').catch(() => undefined)
+    const denial = stateWriteDenial(origin, e.path) ?? settingsWriteDenial(origin, e.path, configDir)
     if (denial === null) return next(e)
     // The refusal stands whether or not it can be recorded.
     try {
