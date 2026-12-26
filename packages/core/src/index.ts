@@ -66,4 +66,11 @@ export {
   parseStrengthVerdict,
   worstEvidenceVerdict,
 } from '@agentic-sdlc-kit/core/evidence'
-export type { EvidenceCheckRecord as CheckRecord } from '@agentic-sdlc-kit/contracts/evidence'
+import type {
+  EvidenceCheckRecord,
+  EvidenceCheckStatus,
+} from '@agentic-sdlc-kit/contracts/evidence'
+import type { CheckName } from './classify'
+
+export type CheckRecord = EvidenceCheckRecord<CheckName>
+export type CheckStatus = EvidenceCheckStatus<CheckName>

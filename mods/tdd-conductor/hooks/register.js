@@ -410,7 +410,12 @@ async function phaseOf($) {
   return value === "red" || value === "green" || value === "refactor" || value === "complete" ? value : "idle";
 }
 async function publish($, phase, verdict, reason) {
-  await update($, gate, () => ({ verdict, phase, reason: truncate(reason, 200), source: "kit" }));
+  await update($, gate, () => ({
+    verdict,
+    phase,
+    reason: truncate(reason, 200),
+    source: "kit"
+  }));
 }
 async function runTests($, testPath) {
   const command = await commandOf($);
