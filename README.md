@@ -4,7 +4,7 @@ Claude Code mods for engineering work: safety guards, verification evidence, gov
 checks, and delivery workflows. Each mod is an independent plugin built from one shared,
 dependency-free core library.
 
-**Status:** version 0.2.0, a production candidate. `pnpm check` runs the full release gate: strict
+**Status:** version 0.3.0, a production candidate. `pnpm check` runs the full release gate: strict
 typecheck, bundle build, lint, the engine validator, command-name checks and the registry. All 49 native mods plus 4 vendored Kit plugins (53 registry entries)
 and the 4 vendored plugins pass `claude plugin validate` and `claude plugin test`:
 every mod has tests that run its commands and pass an ordinary tool call through, and guardian, trace,
@@ -49,7 +49,9 @@ done
 Mods load when the next session starts (or after `/reload-plugins`). Keep them current with
 `claude plugin marketplace update agentic-mods` then `claude plugin update <mod>@agentic-mods`, and
 remove one with
-`claude plugin uninstall <mod>@agentic-mods`. Mods run with your permissions and are not sandboxed:
+`claude plugin uninstall <mod>@agentic-mods`. Claude Code leaves auto-update off for this marketplace
+unless you turn it on under `/plugin`, Marketplaces. Coming from 0.2.0, read "Upgrading from 0.2.0" in
+`CHANGELOG.md` first. Mods run with your permissions and are not sandboxed:
 `claude plugin validate mods/<mod>` lists what a mod hooks and calls.
 
 Try one without installing, from a clone:
