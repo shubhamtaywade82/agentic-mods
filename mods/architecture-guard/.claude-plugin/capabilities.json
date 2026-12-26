@@ -3,19 +3,23 @@
   "capabilities": {
     "filesystem": {
       "read": [
-        "mods/architecture-guard/**"
+        "**"
       ],
-      "write": []
+      "write": [
+        ".agentic-mods/**"
+      ]
     },
     "process": {
-      "execute": false
+      "execute": true
     },
     "network": {
       "access": false
     },
     "hooks": [
+      "command.run",
+      "session.start",
       "tool.call",
-      "tool.check"
+      "ui.render"
     ]
   },
   "permissions": {

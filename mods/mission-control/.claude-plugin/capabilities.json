@@ -2,9 +2,7 @@
   "name": "mission-control",
   "capabilities": {
     "filesystem": {
-      "read": [
-        "mods/mission-control/**"
-      ],
+      "read": [],
       "write": []
     },
     "process": {
@@ -14,8 +12,12 @@
       "access": false
     },
     "hooks": [
+      "agent.report",
+      "agent.spawn",
+      "command.run",
+      "session.start",
       "tool.call",
-      "tool.check"
+      "ui.render"
     ]
   },
   "permissions": {
