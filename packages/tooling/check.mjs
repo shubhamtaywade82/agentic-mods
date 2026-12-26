@@ -42,6 +42,10 @@ const steps = [
     'incident-timeline hook end to end (strict command profile)',
     ['node', 'packages/tooling/test-incident-hook.mjs'],
   ],
+  [
+    'mod behaviour end to end (spinner suffix, trace cancellation, Kit gate fallback)',
+    ['node', 'packages/tooling/test-mod-behaviour-hook.mjs'],
+  ],
   ['lint (JavaScript tooling)', ['./node_modules/.bin/eslint', '.']],
   [
     'validate (engine validator, command checks)',
