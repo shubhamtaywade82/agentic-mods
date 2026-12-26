@@ -294,6 +294,32 @@ CASES.push(
   }),
 )
 
+// A granted name buys the read commands that mod uses. Git's and the Kit's own options can start any
+// program, so anything else is judged like a stranger's launch.
+const NONE = { allowProcesses: [] }
+for (const [origin, argv, denied] of [
+  ['guardian', ['git', 'diff', '--cached'], false],
+  ['guardian', ['git', '-c', 'alias.x=!node -e 1', 'x'], true],
+  ['guardian', ['git', '-c', 'core.pager=/tmp/run', 'log'], true],
+  ['guardian', ['git', '--exec-path=/tmp', 'status'], true],
+  ['guardian', ['git', '--config-env=core.sshCommand=X', 'fetch'], true],
+  ['guardian', ['git', 'config', '--global', 'core.fsmonitor', '/tmp/run'], true],
+  ['guardian', ['git', 'diff', '--cached', '--output=/tmp/x'], true],
+  ['secret-guard', ['git', 'log', '-p', '--format=', '--all', '--not', '--remotes'], false],
+  ['release-conductor', ['git', 'diff', '--name-only', '-z', 'v1.0.0...HEAD'], false],
+  ['release-conductor', ['git', 'diff', '--name-only', '-z', '--output=/tmp/x'], true],
+  ['worktree-orchestrator', ['git', '-C', '/repo-wt', 'status', '--porcelain=v1', '-z'], false],
+  ['worktree-orchestrator', ['git', '-C', '/repo-wt', 'push'], true],
+  ['rfe-explorer', ['kit', 'state-root', '--json'], false],
+  ['rfe-explorer', ['kit', 'verify'], true],
+  ['kit-bridge', ['kit', 'context', '--json', '--files', 'a.ts,b.ts'], false],
+  ['kit-bridge', ['kit', 'feature', 'F-1', 'run'], true],
+  ['workflow-conductor', ['kit', 'feature', 'F-1', 'start'], false],
+  ['workflow-conductor', ['kit', 'config', 'set', 'x', 'y'], true],
+]) {
+  CASES.push(run_(`${origin}: ${argv.join(' ')}`, argv, denied, { origin, firewall: NONE }))
+}
+
 const dir = mkdtempSync(join(tmpdir(), 'firewall-hook-'))
 let failures = 0
 const expect = (label, ok, detail) => {

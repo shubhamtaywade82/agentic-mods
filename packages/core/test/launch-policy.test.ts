@@ -5,7 +5,12 @@ import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { kitContextArgv, CHANGED_FILES_ARGVS } from '../src/kit-context'
+import { kitStateRootArgv } from '../src/kit-state-root'
+import { kitTddGateArgv } from '../src/kit-tdd'
 import { NATIVE_MODS, VENDORED_PLUGINS } from '../src/native'
+import { kitReviewVerdictArgv } from '../src/review-status'
+import { kitCodeSearchArgv, kitVersionArgv } from '../src/rfe-live'
 import { declaredCommands, declaredHosts, grantCovers, grantOf } from '../src/launch-policy'
 
 function sourcesOf(folder: string): string {
@@ -25,7 +30,7 @@ test('every mod of this repository that starts or reaches something has a grant 
     const source = sourcesOf(folder)
     const grant = grantOf(mod)
     if (/\$\.process\.(run|spawn|open)\(/.test(source)) {
-      assert.ok(grant.programs !== undefined || grant.commandsIn !== undefined, `${mod} starts`)
+      assert.ok(grant.commands !== undefined || grant.commandsIn !== undefined, `${mod} starts`)
     }
     if (/\$\.http\.fetch\(/.test(source)) assert.ok(grant.declaredHosts, `${mod} reaches`)
   }
@@ -49,4 +54,35 @@ test('operator files are read by their own shapes, and bad ones declare nothing'
   assert.deepEqual(declaredHosts([{ url: 'https://a.test:8443/p' }, { url: 'no' }, 3]), [
     'a.test:8443',
   ])
+})
+
+test('each command the core builds for a mod is covered by its grant', () => {
+  const built: Array<readonly [string, readonly string[]]> = [
+    ...CHANGED_FILES_ARGVS.map((argv) => ['kit-bridge', argv] as const),
+    ['kit-bridge', kitContextArgv([])],
+    ['kit-bridge', kitContextArgv(['a.ts', 'b.ts'])],
+    ['kit-bridge', kitVersionArgv()],
+    ['kit-bridge', kitReviewVerdictArgv('R-1') ?? []],
+    ['rfe-explorer', kitVersionArgv()],
+    ['rfe-explorer', kitStateRootArgv()],
+    ['rfe-explorer', kitCodeSearchArgv('who calls "x" -y', '.')],
+    ['tdd-conductor', kitStateRootArgv()],
+    ['tdd-conductor', kitVersionArgv()],
+    ['tdd-conductor', kitTddGateArgv()],
+    ['tdd-conductor', kitTddGateArgv('lockdown')],
+  ]
+  for (const [mod, argv] of built) {
+    assert.equal(grantCovers(grantOf(mod), argv, []), true, `${mod}: ${argv.join(' ')}`)
+  }
+})
+
+test('a granted name buys no option that starts a program', () => {
+  for (const argv of [
+    ['git', '-c', 'alias.x=!sh', 'x'],
+    ['git', '--exec-path=/tmp', 'status'],
+    ['git', '-C', '-c', 'status'],
+    ['git', 'worktree', 'add', '/tmp/x'],
+  ]) {
+    assert.equal(grantCovers(grantOf('worktree-orchestrator'), argv, []), false, argv.join(' '))
+  }
 })
