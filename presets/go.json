@@ -1,6 +1,6 @@
 {
   "id": "go",
-  "description": "Go modules with test selection and dependency diffs.",
+  "description": "Go modules with dependency diffs.",
   "mods": [
     "evidence-gate",
     "change-contract",
