@@ -55,6 +55,10 @@ const steps = [
     ['node', 'packages/tooling/test-live-panes-hook.mjs'],
   ],
   [
+    'rfe pane end to end (follows edits, age of answers, setup steps, never delays a call)',
+    ['node', 'packages/tooling/test-rfe-pane-hook.mjs'],
+  ],
+  [
     'kit-bridge to pr-readiness end to end (constitution verdict)',
     ['node', 'packages/tooling/test-kit-bridge-hook.mjs'],
   ],

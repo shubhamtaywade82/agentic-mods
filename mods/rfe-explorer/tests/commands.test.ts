@@ -34,7 +34,7 @@ type ProcessOutput = { stdout: string; stderr: string; exitCode: number }
 type ProcessRunner = (argv: string[]) => ProcessOutput
 
 // The answer to `kit --version`. Every stub starts at a supported kit; a test may replace it after stubEngine.
-const SUPPORTED_KIT: ProcessOutput = { stdout: '1.14.0\n', stderr: '', exitCode: 0 }
+const SUPPORTED_KIT: ProcessOutput = { stdout: '2.17.0\n', stderr: '', exitCode: 0 }
 let kitVersion: ProcessOutput = SUPPORTED_KIT
 
 function stubEngine(
@@ -76,21 +76,33 @@ function stubEngine(
   })
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.toast', () => ({ value: undefined }))
+  on('ui.panes', () => ({ value: [] }))
 }
 
 const RUN = '.ai-kit/runs/FEAT-001/code-intelligence/impact-analysis.json'
 
-test('/rfe says RFE is off when the profile does not select it', async ($, on) => {
+test('/rfe names the one step left when the profile does not select RFE', async ($, on) => {
   stubEngine(on, { '.ai-kit/project.yml': 'name: shop\n' }, 'abc1234def')
   const answer = await $.command.run(input('rfe'))
-  expect(answer.text).toContain('not enabled')
-  // Nested YAML: a one-line "codeIntelligence: provider: ..." is invalid and gets pasted as-is.
-  expect(answer.text).toContain('codeIntelligence:\n  provider: rails-flow-explorer')
+  expect(answer.text).toContain('does not select Rails Flow Explorer')
+  expect(answer.text).toContain('Next: kit codeintel setup')
 })
 
-test('/rfe points at kit verify when no snapshot exists yet', async ($, on) => {
+test('/rfe names kit init when the project has no kit profile yet', async ($, on) => {
+  stubEngine(on, {}, 'abc1234def')
+  const answer = await $.command.run(input('rfe'))
+  expect(answer.text).toContain('Next: kit init .')
+})
+
+test('/rfe works with no saved snapshot: it waits for a file to follow', async ($, on) => {
   stubEngine(on, { '.ai-kit/project.yml': PROFILE }, 'abc1234def')
   const answer = await $.command.run(input('rfe'))
+  expect(answer.text).toContain('waiting for Claude to read or edit')
+})
+
+test('/rfe saved points at kit verify when no snapshot exists yet', async ($, on) => {
+  stubEngine(on, { '.ai-kit/project.yml': PROFILE }, 'abc1234def')
+  const answer = await $.command.run(input('rfe', 'saved'))
   expect(answer.text).toContain('kit feature <ID> verify')
 })
 

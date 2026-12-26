@@ -36,7 +36,13 @@ export type RfeExplorerState = {
 
 // The live search after `/rfe search <query>`: what `kit code search` answered, parsed strictly. A kit answer
 // with any other shape is an outcome of status 'failed' with its reason, never a list of matches.
-export type RfeLiveMatch = { id: string; kind: string; label: string; file?: string; matchedBy?: string }
+export type RfeLiveMatch = {
+  id: string
+  kind: string
+  label: string
+  file?: string
+  matchedBy?: string
+}
 
 export type RfeLiveSearch = {
   query: string
@@ -53,11 +59,55 @@ export type RfeLiveOutcome =
 
 export type RfeLiveState = { query: string | null; outcome: RfeLiveOutcome | null }
 
+// The live view: the Rails files of the session, each with the kit's last answer in compact form. `isOlder`
+// means the working tree changed after that answer. Mirrors packages/core/src/rfe-follow.ts.
+export type RfeFollowList = { count: number; rows: string[] }
+
+export type RfeFollowAnswer = {
+  revision: string
+  dirty: boolean
+  stale: boolean
+  symbols: RfeFollowList
+  direct: RfeFollowList
+  transitive: RfeFollowList
+  data: RfeFollowList
+  tests: RfeFollowList
+}
+
+export type RfeProblem = { text: string; step: string | null }
+
+export type RfeFollowedFile = {
+  path: string
+  changed: boolean
+  answer: RfeFollowAnswer | null
+  isOlder: boolean
+  isDue: boolean
+  problem: RfeProblem | null
+}
+
+export type RfeFollowState = {
+  files: RfeFollowedFile[]
+  asking: { path: string; since: number } | null
+  lastChangeAt: number
+  lastDoneAt: number
+  lastTookMs: number
+  isTurnOver: boolean
+}
+
+// 'blocked' until the person does the one step in `problem`.
+export type RfeSetup = { state: 'unchecked' | 'ok' | 'blocked'; problem: RfeProblem | null }
+
 declare module 'claude-code' {
   interface PluginState {
     'rfe-explorer': {
       view: Shaped<RfeExplorerState>
       live: Shaped<RfeLiveState>
+      follow: Shaped<RfeFollowState>
+      setup: Shaped<RfeSetup>
+      now: number
+      // Which view the pane shows, and whether it has opened by itself already.
+      shown: 'live' | 'saved'
+      hasOpened: boolean
     }
   }
 }
