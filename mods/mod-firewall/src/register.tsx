@@ -102,7 +102,10 @@ async function isGranted(
   return grantCovers(grant, argv, declared)
 }
 
-/** Records one decision about a mod and answers with the refusal, if the mode refuses. */
+/**
+ * Records one decision about a mod and answers with the refusal. Only `observe` lets a problem
+ * pass: `warn` refuses what `enforce` refuses and also says so on screen.
+ */
 async function rule(
   $: EngineInterface,
   mode: Mode,
@@ -112,10 +115,7 @@ async function rule(
   await audit($, { plugin: PLUGIN, ...record, allowed: problem === null, mode })
   if (problem === null || mode === 'observe') return null
   const message = `mod-firewall: ${record.origin} ${problem}. To allow it, list it in ~/.claude/settings.json under ${ALLOWANCE_SETTING}.`
-  if (mode === 'warn') {
-    $.ui.toast(truncate(message, 180))
-    return null
-  }
+  if (mode === 'warn') $.ui.toast(truncate(message, 180))
   return message
 }
 
@@ -213,7 +213,7 @@ export function register(on: On): void {
     const denial = await judgeRequest($, next.origin, e.url, e.init?.socketPath, mode)
     if (denial !== null) return { deny: denial }
     // A followed redirect is a request nothing judged. The mod gets the 3xx and asks again.
-    return mode === 'enforce' ? next({ ...e, init: { ...e.init, redirect: 'manual' } }) : next(e)
+    return mode === 'observe' ? next(e) : next({ ...e, init: { ...e.init, redirect: 'manual' } })
   }).catch((_$, e, next) =>
     next.called ? next(e) : { deny: 'mod-firewall failed closed on an outbound request.' },
   )
