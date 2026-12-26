@@ -237,7 +237,17 @@ test('an edit marks every answer older at once, keeps it, and asks only after ed
 
 test('the end of the turn settles edits', () => {
   const edited = markOlder(answered(touched(STORY), STORY, T0 + 10_000, 28_000), T0 + 100_000)
-  assert.equal(dueFile({ ...edited, isTurnOver: true }, T0 + 100_500), STORY)
+  const over = { ...edited, isTurnOver: true }
+  assert.equal(dueFile(over, T0 + 100_500), STORY)
+  // Once only: files that keep changing after the turn do not start one scan right after another.
+  const moved = settleAnswer(markAsking(over, STORY, T0 + 100_500), STORY, {
+    answer: answerFrom(impact()),
+    isOlder: true,
+    at: T0 + 128_500,
+    took: 28_000,
+  })
+  assert.equal(dueFile(moved, T0 + 129_000), null)
+  assert.equal(dueFile(moved, T0 + 142_500), STORY)
 })
 
 test('scans rest between each other, so reading many files does not keep a core busy', () => {

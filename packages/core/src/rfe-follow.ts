@@ -168,7 +168,7 @@ export function markOlder(state: FollowState, at: number): FollowState {
 }
 
 export function markAsking(state: FollowState, path: string, at: number): FollowState {
-  return { ...state, asking: { path, since: at } }
+  return { ...state, asking: { path, since: at }, isTurnOver: false }
 }
 
 type Settled = { at: number; took: number } & (

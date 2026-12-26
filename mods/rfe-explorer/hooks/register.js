@@ -492,7 +492,7 @@ function markOlder(state, at) {
   return { ...state, files, lastChangeAt: at };
 }
 function markAsking(state, path, at) {
-  return { ...state, asking: { path, since: at } };
+  return { ...state, asking: { path, since: at }, isTurnOver: false };
 }
 function settleAnswer(state, path, result) {
   const files = state.files.map((file) => {
