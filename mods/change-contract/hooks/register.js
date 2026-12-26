@@ -415,6 +415,12 @@ function contractDecision(contract, path) {
 // packages/core/src/hash.ts
 var encoder = new TextEncoder();
 
+// packages/core/src/origin.ts
+function personOnly(origin, command) {
+  if (origin?.kind === "composer" || origin?.kind === "bridge") return null;
+  return `${command}: only you can run this, because it loosens a gate or settles a record. Type it yourself.`;
+}
+
 // packages/core/src/ui.tsx
 function band(kit, name, segments) {
   const { Box, Text } = kit;
@@ -492,6 +498,9 @@ function register(on) {
   on("command.run", { command: "contract" }, async ($, e) => {
     const [subcommand = "show", ...rest] = e.args.trim().split(/\s+/).filter((word) => word.length > 0);
     const text = rest.join(" ");
+    const loosens = subcommand === "allow" || subcommand === "close" || subcommand === "mode" && rest[0] !== "enforce";
+    const refusal = loosens ? personOnly(e.origin, `/contract ${subcommand}`) : null;
+    if (refusal !== null) return { text: refusal };
     const spec = await loadContract($);
     switch (subcommand) {
       case "show":

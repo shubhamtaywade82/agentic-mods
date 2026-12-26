@@ -76,7 +76,8 @@ function matchesAnyGlob(path, globs) {
   return globs.some((glob) => globToRegExp(glob).test(normalized));
 }
 function isProtectedPath(path, protectedGlobs = DEFAULT_PROTECTED_GLOBS, exceptions = DEFAULT_PROTECTED_EXCEPTIONS) {
-  return matchesAnyGlob(path, protectedGlobs) && !matchesAnyGlob(path, exceptions);
+  const byDefault = matchesAnyGlob(path, DEFAULT_PROTECTED_GLOBS) && !matchesAnyGlob(path, DEFAULT_PROTECTED_EXCEPTIONS);
+  return byDefault || matchesAnyGlob(path, protectedGlobs) && !matchesAnyGlob(path, exceptions);
 }
 
 // packages/core/src/classify.ts
@@ -835,7 +836,7 @@ async function protectedDenial($, tool, path) {
   const config = await configOf($);
   if (!isProtectedPath(path, config.guard.protectedPaths, config.guard.protectedExceptions))
     return null;
-  const text = `command-guard: ${path} is a protected secret file. Change it yourself, or add an exception in .agentic-mods/config.json.`;
+  const text = `command-guard: ${path} is a protected secret file. Change it yourself.`;
   await recordBlock($, tool, text);
   return text;
 }
@@ -864,7 +865,7 @@ function register(on) {
       config.guard.protectedExceptions
     );
     if (reads.length > 0) {
-      const text = `command-guard: ${reads.join(", ")} is a protected secret file and this command would read it. Read it yourself, or add an exception in .agentic-mods/config.json.`;
+      const text = `command-guard: ${reads.join(", ")} is a protected secret file and this command would read it. Read it yourself.`;
       await recordBlock($, "Bash", text);
       return { deny: text };
     }

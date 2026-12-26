@@ -40,8 +40,9 @@ test('a second exception is appended to the log, not written over the first', as
     return { value: undefined }
   })
   on('clock.now', () => ({ value: 1_700_000_000_000 }))
-  await $.command.run(tddInput('exception spike for the parser'))
-  await $.command.run(tddInput('exception hotfix for prod'))
+  const typed = (args: string) => ({ ...tddInput(args), origin: { kind: 'composer' } as const })
+  await $.command.run(typed('exception spike for the parser'))
+  await $.command.run(typed('exception hotfix for prod'))
   expect(log).toContain('spike for the parser')
   expect(log).toContain('hotfix for prod')
 })

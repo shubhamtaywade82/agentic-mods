@@ -66,7 +66,8 @@ function matchesAnyGlob(path, globs) {
   return globs.some((glob) => globToRegExp(glob).test(normalized));
 }
 function isProtectedPath(path, protectedGlobs = DEFAULT_PROTECTED_GLOBS, exceptions = DEFAULT_PROTECTED_EXCEPTIONS) {
-  return matchesAnyGlob(path, protectedGlobs) && !matchesAnyGlob(path, exceptions);
+  const byDefault = matchesAnyGlob(path, DEFAULT_PROTECTED_GLOBS) && !matchesAnyGlob(path, DEFAULT_PROTECTED_EXCEPTIONS);
+  return byDefault || matchesAnyGlob(path, protectedGlobs) && !matchesAnyGlob(path, exceptions);
 }
 
 // packages/core/src/classify.ts

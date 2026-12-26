@@ -883,6 +883,12 @@ function auditLine(record, at) {
   return JSON.stringify(safe);
 }
 
+// packages/core/src/origin.ts
+function personOnly(origin, command) {
+  if (origin?.kind === "composer" || origin?.kind === "bridge") return null;
+  return `${command}: only you can run this, because it loosens a gate or settles a record. Type it yourself.`;
+}
+
 // packages/core/src/ui.tsx
 function band(kit, name, segments) {
   const { Box, Text } = kit;
@@ -1031,7 +1037,7 @@ function register(on) {
       case "recover":
         return { text: await appendRow($, "recovery", text) };
       case "close":
-        return { text: await closeIncident($) };
+        return { text: personOnly(e.origin, "/incident close") ?? await closeIncident($) };
       case "postmortem":
         return { text: await writePostmortem($) };
       default:
