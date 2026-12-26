@@ -17,6 +17,7 @@ export function liveClock(): LiveClock {
   let timer: Cancelable | undefined
   // Set by every start, so work that begins while a tick is finding none does not lose its clock.
   let isRenewed = false
+  let isTicking = false
 
   const stop = (): void => {
     timer?.cancel()
@@ -24,9 +25,15 @@ export function liveClock(): LiveClock {
   }
 
   const run = async (tick: () => boolean | Promise<boolean>): Promise<void> => {
+    if (isTicking) return // a slow tick is still answering
+    isTicking = true
     isRenewed = false
-    const isLive = await tick()
-    if (!isLive && !isRenewed) stop()
+    try {
+      const isLive = await tick()
+      if (!isLive && !isRenewed) stop()
+    } finally {
+      isTicking = false
+    }
   }
 
   return {

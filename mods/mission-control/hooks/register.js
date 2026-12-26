@@ -352,14 +352,21 @@ function buildRubyGraph(sources2) {
 function liveClock() {
   let timer;
   let isRenewed = false;
+  let isTicking = false;
   const stop = () => {
     timer?.cancel();
     timer = void 0;
   };
   const run = async (tick2) => {
+    if (isTicking) return;
+    isTicking = true;
     isRenewed = false;
-    const isLive = await tick2();
-    if (!isLive && !isRenewed) stop();
+    try {
+      const isLive = await tick2();
+      if (!isLive && !isRenewed) stop();
+    } finally {
+      isTicking = false;
+    }
   };
   return {
     stop,
