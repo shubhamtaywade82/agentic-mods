@@ -46,6 +46,10 @@ const steps = [
     'guard integrity hooks end to end (redaction failure, who may loosen a gate)',
     ['node', 'packages/tooling/test-guard-integrity-hook.mjs'],
   ],
+  [
+    'kit-bridge to pr-readiness end to end (constitution verdict)',
+    ['node', 'packages/tooling/test-kit-bridge-hook.mjs'],
+  ],
   ['lint (JavaScript tooling)', ['./node_modules/.bin/eslint', '.']],
   [
     'validate (engine validator, command checks)',
@@ -56,6 +60,10 @@ const steps = [
   [
     'README counts match the registry, README defines its terms',
     ['node', '--test', 'packages/tooling/readme-counts.test.mjs'],
+  ],
+  [
+    'docs and presets claim only what the code does',
+    ['node', '--test', 'packages/tooling/docs-claims.test.mjs'],
   ],
   ...(enforceDrift
     ? [['registry and READMEs match committed', () => noDrift('registry', 'mods')]]
