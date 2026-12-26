@@ -265,7 +265,7 @@ function empty(kit, text, hint) {
 function toolLabel(tool, command) {
   const t = typeof tool === "string" && tool.length > 0 ? tool : "unknown";
   if (typeof command === "string" && command.length > 0) {
-    const head = redact(command).split("\n")[0] ?? "";
+    const head = command.split("\n")[0] ?? "";
     return `${t}: ${head.slice(0, 60)}`;
   }
   return t;
@@ -318,7 +318,7 @@ function openTool(trace2, parentId, tool, command, at) {
 }
 function openAgent(trace2, parentId, subagentType, description, at) {
   const role = typeof subagentType === "string" && subagentType.length > 0 ? subagentType : "agent";
-  const label = typeof description === "string" && description.length > 0 ? `${role}: ${redact(description).slice(0, 50)}` : role;
+  const label = typeof description === "string" && description.length > 0 ? `${role}: ${description.slice(0, 50)}` : role;
   return trace2.open({
     kind: "agent",
     label,
@@ -338,6 +338,10 @@ function strField(e, key) {
   if (typeof e !== "object" || e === null) return void 0;
   const v = e[key];
   return typeof v === "string" && v.length > 0 ? v : void 0;
+}
+function shownField(e, key) {
+  const v = strField(e, key);
+  return v === void 0 ? void 0 : redact(v);
 }
 var clock = liveClock();
 function beside($, work) {
@@ -368,7 +372,7 @@ function openCall(e, at) {
   const agentId = strField(e, "agentId");
   const parentId = agentNodes.get(agentId ?? "") ?? mainId;
   const tool = strField(e, "tool");
-  const id = openTool(trace, parentId, tool, strField(e, "command"), at);
+  const id = openTool(trace, parentId, tool, shownField(e, "command"), at);
   openTools.set(id, agentId);
   const touch = fileTouchFromTool(tool, strField(e, "file_path"));
   if (touch) trace.touchFile(id, touch);
@@ -397,7 +401,7 @@ function register(on) {
     await beside($, async () => {
       const parentId = agentNodes.get(strField(e, "parentAgentId") ?? "") ?? mainId;
       const at = await $.clock.now();
-      id = openAgent(trace, parentId, strField(e, "subagentType"), strField(e, "description"), at);
+      id = openAgent(trace, parentId, strField(e, "subagentType"), shownField(e, "description"), at);
       drawLive($);
     });
     const settle = (agentId, reason) => beside($, async () => {

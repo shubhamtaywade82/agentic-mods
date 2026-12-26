@@ -34,6 +34,12 @@ function strField(e: unknown, key: string): string | undefined {
   return typeof v === 'string' && v.length > 0 ? v : undefined
 }
 
+/** A field a row shows, its secrets gone while they are still whole: the row cuts it to length. */
+function shownField(e: unknown, key: string): string | undefined {
+  const v = strField(e, key)
+  return v === undefined ? undefined : redact(v)
+}
+
 // Counts running times up while something runs. A reload starts over with none.
 const clock = liveClock()
 
@@ -78,7 +84,7 @@ function openCall(e: ToolCallInput, at: number): string {
   const agentId = strField(e, 'agentId')
   const parentId = agentNodes.get(agentId ?? '') ?? mainId
   const tool = strField(e, 'tool')
-  const id = openTool(trace, parentId, tool, strField(e, 'command'), at)
+  const id = openTool(trace, parentId, tool, shownField(e, 'command'), at)
   openTools.set(id, agentId)
   const touch = fileTouchFromTool(tool, strField(e, 'file_path'))
   if (touch) trace.touchFile(id, touch)
@@ -109,7 +115,7 @@ export function register(on: On): void {
     await beside($, async () => {
       const parentId = agentNodes.get(strField(e, 'parentAgentId') ?? '') ?? mainId
       const at = await $.clock.now()
-      id = openAgent(trace, parentId, strField(e, 'subagentType'), strField(e, 'description'), at)
+      id = openAgent(trace, parentId, strField(e, 'subagentType'), shownField(e, 'description'), at)
       drawLive($)
     })
     const settle = (agentId: string | undefined, reason: string) =>
