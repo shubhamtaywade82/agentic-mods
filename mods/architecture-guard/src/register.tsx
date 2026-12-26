@@ -18,6 +18,7 @@ import {
   resolveTypeScriptImport,
   stateRelativePath,
   registerCommand,
+  personOnly,
 } from '@agentic-mods/core'
 import type { ArchitectureStatus } from '../types'
 import { card, chip, header, verdictLook } from '../../../packages/core/src/ui'
@@ -106,6 +107,14 @@ async function judge($: EngineInterface, path: string, content: string): Promise
   return decision
 }
 
+async function hasBaseline($: EngineInterface): Promise<boolean> {
+  const config = (await loadConfig((p) => $.fs.read(p))).value.architecture
+  return $.fs.read(stateRelativePath(config.baselineFile)).then(
+    () => true,
+    () => false,
+  )
+}
+
 async function scan($: EngineInterface): Promise<string> {
   const config = (await loadConfig((p) => $.fs.read(p))).value.architecture
   if (config.layers.length === 0) return 'No layers configured in .agentic-mods/config.json.'
@@ -153,7 +162,11 @@ export function register(on: On): void {
 
   on('command.run', { command: 'architecture' }, async ($, e) => {
     const subcommand = e.args.trim()
-    if (subcommand === 'scan') return { text: await scan($) }
+    if (subcommand === 'scan') {
+      // Scanning over a baseline accepts every violation added since it.
+      const refusal = (await hasBaseline($)) ? personOnly(e.origin, '/architecture scan') : null
+      return { text: refusal ?? (await scan($)) }
+    }
     const current = await read($, status)
     return {
       text: `architecture: ${current.verdict} · ${current.reason} · baseline ${current.baseline}`,

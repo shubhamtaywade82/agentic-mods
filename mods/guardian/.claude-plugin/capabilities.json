@@ -2,18 +2,18 @@
   "name": "guardian",
   "capabilities": {
     "filesystem": {
-      "read": [
-        "mods/guardian/**"
-      ],
+      "read": [],
       "write": []
     },
     "process": {
-      "execute": false
+      "execute": true
     },
     "network": {
       "access": false
     },
     "hooks": [
+      "command.run",
+      "session.start",
       "tool.call",
       "tool.check"
     ]

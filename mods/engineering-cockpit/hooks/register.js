@@ -119,7 +119,9 @@ function defaultConfig() {
     firewall: {
       mode: "warn",
       allowHosts: [],
-      allowProcesses: []
+      allowProcesses: [],
+      allowEnv: [],
+      allowSockets: []
     }
   };
 }
@@ -152,6 +154,12 @@ function parseConfig(input) {
   const asPositive = (candidate) => typeof candidate === "number" && Number.isFinite(candidate) && candidate >= 0 ? candidate : void 0;
   const asStrings = (candidate) => Array.isArray(candidate) && candidate.every((item) => typeof item === "string") ? [...candidate] : void 0;
   const asMode = (candidate) => candidate === "observe" || candidate === "warn" || candidate === "enforce" ? candidate : void 0;
+  const tighten = (from, name, fallback) => {
+    const mode = read2(from, name, "mode", asMode, fallback);
+    if (mode !== "observe" || fallback === "observe") return mode;
+    errors.push(`${name}.mode "observe" is ignored: a repository may only tighten it`);
+    return fallback;
+  };
   const asTier = (candidate) => GUARD_TIERS.find((tier) => tier === candidate);
   const guard = section(input, "guard");
   value.guard.confirmTier = read2(guard, "guard", "confirmTier", asTier, value.guard.confirmTier);
@@ -214,15 +222,9 @@ function parseConfig(input) {
   value.contract.objective = read2(contract2, "contract", "objective", asString, "");
   value.contract.allowed = read2(contract2, "contract", "allowed", asStrings, []);
   value.contract.forbidden = read2(contract2, "contract", "forbidden", asStrings, []);
-  value.contract.mode = read2(contract2, "contract", "mode", asMode, value.contract.mode);
+  value.contract.mode = tighten(contract2, "contract", value.contract.mode);
   const architecture2 = section(input, "architecture");
-  value.architecture.mode = read2(
-    architecture2,
-    "architecture",
-    "mode",
-    asMode,
-    value.architecture.mode
-  );
+  value.architecture.mode = tighten(architecture2, "architecture", value.architecture.mode);
   value.architecture.layers = parseLayers(architecture2, errors);
   value.architecture.baselineFile = read2(
     architecture2,
@@ -257,9 +259,11 @@ function parseConfig(input) {
   const cache = section(input, "cache");
   value.cache.ttlSeconds = read2(cache, "cache", "ttlSeconds", asPositive, value.cache.ttlSeconds);
   const firewall = section(input, "firewall");
-  value.firewall.mode = read2(firewall, "firewall", "mode", asMode, value.firewall.mode);
+  value.firewall.mode = tighten(firewall, "firewall", value.firewall.mode);
   value.firewall.allowHosts = read2(firewall, "firewall", "allowHosts", asStrings, []);
   value.firewall.allowProcesses = read2(firewall, "firewall", "allowProcesses", asStrings, []);
+  value.firewall.allowEnv = read2(firewall, "firewall", "allowEnv", asStrings, []);
+  value.firewall.allowSockets = read2(firewall, "firewall", "allowSockets", asStrings, []);
   return { value, errors };
 }
 function parseCommands(commands, errors) {

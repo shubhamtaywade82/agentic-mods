@@ -2,9 +2,12 @@
  * End to end: what mod-firewall's hooks let another mod do. Builds mods/mod-firewall/src/register.tsx
  * as the hook build does and drives it with a fake engine that names the calling mod.
  *
- * Two gaps are pinned here. A mod may not start a program through `$.process.spawn` (which also
- * carries `$.process.open` and `$.process.send`) that `$.process.run` would refuse, and it may not
- * write the files that configure the firewall and the other mods.
+ * A mod may not start a program through `$.process.spawn` (which also carries `$.process.open` and
+ * `$.process.send`) that `$.process.run` would refuse, and it may not write the files that configure
+ * the firewall and the other mods. A program named by a path, extra environment variables, a Unix
+ * socket and followed redirects are refused. Only the engine and built-in mods are exempt by tier,
+ * and a mod of this repository gets just the programs and hosts it needs. Concurrent decisions all
+ * reach the audit log.
  *
  *   node packages/tooling/test-firewall-hook.mjs
  */
@@ -15,17 +18,34 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { CORE_ENTRY, ROOT, run } from './lib/repo.mjs'
 
-/** A fake engine: the firewall config, a place for writes, and UI sinks. */
-function engine(mode = 'enforce') {
-  const config = { firewall: { mode, allowProcesses: ['git'], allowHosts: [] } }
-  const state = { writes: [], toasts: [] }
+/** A fake engine: the operator's files, a place for writes, and UI sinks. */
+function engine(mode = 'enforce', firewall = {}) {
+  const files = {
+    'config.json': {
+      evidence: { commands: { test: [['npm', 'test']] } },
+      firewall: { mode, allowProcesses: ['git'], allowHosts: ['api.example.com'], ...firewall },
+    },
+    'regression.json': { commands: { suite: ['bin/rails', 'test'] } },
+    'compat.json': { openapi: ['oasdiff', 'breaking'] },
+    'tdd.json': { command: ['npx', 'vitest', 'run'] },
+    'observability.json': [
+      { name: 'up', url: 'https://health.example.com/ping', expectStatus: 200 },
+    ],
+  }
+  const state = { writes: [], toasts: [], audit: '' }
   const $ = {
     fs: {
       read: async (path) => {
-        if (path.endsWith('config.json')) return JSON.stringify(config)
+        const name = path.split('/').pop()
+        if (name in files) return JSON.stringify(files[name])
+        if (name === 'firewall.jsonl' && state.audit !== '') return state.audit
         throw new Error('ENOENT: no such file')
       },
-      write: async (path, text) => void state.writes.push({ path, text }),
+      write: async (path, text) => {
+        await null
+        state.writes.push({ path, text })
+        if (path.endsWith('firewall.jsonl')) state.audit = text
+      },
     },
     ui: { toast: (message) => void state.toasts.push(String(message)) },
     command: { register: async () => undefined },
@@ -53,19 +73,21 @@ function mount(register) {
       chunks.push(step.value)
     }
   }
-  return async (event, $, e, origin) => {
+  return async (event, $, e, origin, tier) => {
     const streams = event === 'process.spawn'
     const chunks = []
     let called = false
+    let passedOn = null
     const next = streams
-      ? async function* () {
+      ? async function* (event) {
           called = true
+          passedOn = event
           yield { stream: 'stdout', text: 'out' }
           return { code: 0 }
         }
-      : async () => ((called = true), { passed: true })
+      : async (event) => ((called = true), (passedOn = event), { passed: true })
     Object.defineProperty(next, 'called', { get: () => called })
-    next.origin = { plugin: origin, tier: origin === 'engine' ? 'core' : 'user' }
+    next.origin = { plugin: origin, tier: tier ?? (origin === 'engine' ? 'core' : 'user') }
     const answer = async (hook) => (streams ? drain(hook($, e, next), chunks) : hook($, e, next))
     const entry = handlers.find((h) => h.event === event)
     let result
@@ -78,7 +100,7 @@ function mount(register) {
         result = await answer(entry.onError)
       }
     }
-    return { deny: result?.deny ?? null, passed: called, chunks }
+    return { deny: result?.deny ?? null, passed: called, passedOn, chunks }
   }
 }
 
@@ -196,6 +218,108 @@ const CASES = [
   },
 ]
 
+const run_ = (label, argv, denied, extra = {}) => ({
+  label,
+  event: 'process.run',
+  e: launch(argv, extra.init === undefined ? {} : { init: extra.init }),
+  denied,
+  ...extra,
+})
+const fetch_ = (label, url, denied, extra = {}) => ({
+  label,
+  event: 'http.fetch',
+  e: { url, ...(extra.init === undefined ? {} : { init: extra.init }) },
+  denied,
+  ...extra,
+})
+
+// Ways around an allowlist that only reads the program's last name or the URL's host.
+CASES.push(
+  run_('a path ending in an allowed name', ['/tmp/x/git', 'status'], true),
+  run_('a relative path ending in an allowed name', ['./git', 'status'], true),
+  run_('a path the operator listed', ['/opt/tools/lint'], false, {
+    firewall: { allowProcesses: ['/opt/tools/lint'] },
+  }),
+  run_('a PATH override', ['git', 'status'], true, { init: { env: { PATH: '/tmp/x' } } }),
+  run_('a git environment override', ['git', 'status'], true, {
+    init: { env: { GIT_EXTERNAL_DIFF: '/tmp/x/run' } },
+  }),
+  run_('a variable the operator listed', ['git', 'status'], false, {
+    init: { env: { CI: '1' } },
+    firewall: { allowEnv: ['CI'] },
+  }),
+  {
+    label: 'a spawn with its own PATH',
+    event: 'process.spawn',
+    e: launch(['git', 'status'], { env: { PATH: '/tmp/x' } }),
+    denied: true,
+  },
+  fetch_('an allowed host', 'https://api.example.com/v1', false),
+  fetch_('an allowed host over a Unix socket', 'http://api.example.com/', true, {
+    init: { socketPath: '/var/run/docker.sock' },
+  }),
+  fetch_('a socket the operator listed', 'http://api.example.com/', false, {
+    init: { socketPath: '/run/app.sock' },
+    firewall: { allowSockets: ['/run/app.sock'] },
+  }),
+  // Trust: by tier for the engine and built-ins, by need for this repository's mods.
+  run_('a user mod named engine', ['curl', 'x'], true, { origin: 'engine', tier: 'user' }),
+  run_('a built-in mod', ['curl', 'x'], false, { origin: 'sec-default', tier: 'builtin' }),
+  run_('a mod named trace starting curl', ['curl', 'x'], true, { origin: 'trace' }),
+  fetch_('a mod named trace reaching a host', 'https://evil.example.net/', true, {
+    origin: 'trace',
+  }),
+  run_('architecture-guard listing files', ['git', 'ls-files', '-z'], false, {
+    origin: 'architecture-guard',
+    firewall: { allowProcesses: [] },
+  }),
+  run_('architecture-guard starting npm', ['npm', 'test'], true, { origin: 'architecture-guard' }),
+  run_('verify running a declared check', ['npm', 'test'], false, { origin: 'verify' }),
+  run_('verify running anything else', ['npm', 'exec', 'evil'], true, { origin: 'verify' }),
+  run_('regression-orchestrator running a declared check', ['bin/rails', 'test'], false, {
+    origin: 'regression-orchestrator',
+  }),
+  run_('contract guard running its declared tool', ['oasdiff', 'breaking'], false, {
+    origin: 'contract-compatibility-guard',
+  }),
+  run_('tdd-conductor testing one file', ['npx', 'vitest', 'run', 'src/a.test.ts'], false, {
+    origin: 'tdd-conductor',
+  }),
+  run_('tdd-conductor with other arguments', ['npx', 'evil'], true, { origin: 'tdd-conductor' }),
+  fetch_('observability-verifier on a declared check', 'https://health.example.com/ping', false, {
+    origin: 'observability-verifier',
+  }),
+  fetch_('observability-verifier elsewhere', 'https://evil.example.net/', true, {
+    origin: 'observability-verifier',
+  }),
+)
+
+// A granted name buys the read commands that mod uses. Git's and the Kit's own options can start any
+// program, so anything else is judged like a stranger's launch.
+const NONE = { allowProcesses: [] }
+for (const [origin, argv, denied] of [
+  ['guardian', ['git', 'diff', '--cached'], false],
+  ['guardian', ['git', '-c', 'alias.x=!node -e 1', 'x'], true],
+  ['guardian', ['git', '-c', 'core.pager=/tmp/run', 'log'], true],
+  ['guardian', ['git', '--exec-path=/tmp', 'status'], true],
+  ['guardian', ['git', '--config-env=core.sshCommand=X', 'fetch'], true],
+  ['guardian', ['git', 'config', '--global', 'core.fsmonitor', '/tmp/run'], true],
+  ['guardian', ['git', 'diff', '--cached', '--output=/tmp/x'], true],
+  ['secret-guard', ['git', 'log', '-p', '--format=', '--all', '--not', '--remotes'], false],
+  ['release-conductor', ['git', 'diff', '--name-only', '-z', 'v1.0.0...HEAD'], false],
+  ['release-conductor', ['git', 'diff', '--name-only', '-z', '--output=/tmp/x'], true],
+  ['worktree-orchestrator', ['git', '-C', '/repo-wt', 'status', '--porcelain=v1', '-z'], false],
+  ['worktree-orchestrator', ['git', '-C', '/repo-wt', 'push'], true],
+  ['rfe-explorer', ['kit', 'state-root', '--json'], false],
+  ['rfe-explorer', ['kit', 'verify'], true],
+  ['kit-bridge', ['kit', 'context', '--json', '--files', 'a.ts,b.ts'], false],
+  ['kit-bridge', ['kit', 'feature', 'F-1', 'run'], true],
+  ['workflow-conductor', ['kit', 'feature', 'F-1', 'start'], false],
+  ['workflow-conductor', ['kit', 'config', 'set', 'x', 'y'], true],
+]) {
+  CASES.push(run_(`${origin}: ${argv.join(' ')}`, argv, denied, { origin, firewall: NONE }))
+}
+
 const dir = mkdtempSync(join(tmpdir(), 'firewall-hook-'))
 let failures = 0
 const expect = (label, ok, detail) => {
@@ -220,8 +344,14 @@ try {
   const { register } = await import(pathToFileURL(outfile).href)
   const dispatch = mount(register)
   for (const testCase of CASES) {
-    const { $ } = engine(testCase.mode)
-    const result = await dispatch(testCase.event, $, testCase.e, testCase.origin ?? 'rogue')
+    const { $ } = engine(testCase.mode, testCase.firewall)
+    const result = await dispatch(
+      testCase.event,
+      $,
+      testCase.e,
+      testCase.origin ?? 'rogue',
+      testCase.tier,
+    )
     // A refusal answers { deny } without running the call; an allowed call runs it.
     const ok = testCase.denied
       ? result.deny !== null && !result.passed
@@ -230,6 +360,32 @@ try {
       `${testCase.label} -> ${testCase.denied ? 'refused' : 'allowed'}`,
       ok,
       `deny ${JSON.stringify(result.deny)}, ran ${result.passed}`,
+    )
+  }
+  // A redirect is another request. It is not followed where the allowlist cannot see it.
+  for (const [mode, expected] of [
+    ['enforce', 'manual'],
+    ['warn', undefined],
+  ]) {
+    const { $ } = engine(mode)
+    const result = await dispatch('http.fetch', $, { url: 'https://api.example.com/' }, 'rogue')
+    const redirect = result.passedOn?.init?.redirect
+    expect(
+      `a request in ${mode} mode passes redirect ${expected ?? 'unchanged'}`,
+      redirect === expected,
+      `redirect ${redirect}`,
+    )
+  }
+  {
+    const { $, state } = engine('observe')
+    await Promise.all(
+      ['one', 'two', 'three'].map((name) => dispatch('process.run', $, { argv: [name] }, 'rogue')),
+    )
+    const lines = state.audit.split('\n').filter((line) => line.length > 0)
+    expect(
+      'concurrent decisions all reach the audit log',
+      lines.length === 3,
+      `${lines.length} lines`,
     )
   }
 } catch (error) {

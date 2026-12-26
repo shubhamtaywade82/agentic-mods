@@ -12,6 +12,37 @@
 
 ### Security
 
+- Git actions are recognised however a line spells them: a path (`/usr/bin/git`, `git.exe`),
+  `bash -c`, `eval`, subshells, braces, a single `&`, wrappers with option values (`sudo -u`,
+  `timeout`, `xargs`, `find -exec`), global options (`git --namespace`, `gh -R`), git and gh
+  aliases, and `gh api` writes. `evidence-gate` refuses a line that hides what it runs. With current
+  evidence it still wants the action written as itself, not through another shell or an alias.
+  Behaviour change: `command-guard` and `incident-timeline` now also see destructive commands behind
+  those spellings, so some lines that ran unprompted now ask or are refused. Not covered: scripts and
+  programs the line runs by file, and aliases from your shell profile or `GIT_CONFIG_*` variables.
+- An alias run on a line that supplies its own settings (`-c`, `--config-env`, `HOME=`, `GIT_DIR=`,
+  a write to a git config file) is refused, and so is interpreter code (`python3 -c`, `node -e`)
+  that may run a git action.
+- `mod-firewall` judges the whole of `argv[0]`, so a path is no longer the program of the same name,
+  and refuses extra environment variables and Unix sockets unless `firewall.allowEnv` or
+  `firewall.allowSockets` lists them. In `enforce` mode redirects are not followed. Only the engine
+  and built-in mods are exempt, by tier; a mod of this repository gets the exact git, gh and Kit
+  commands and the hosts it needs, plus the commands the operator files declare, instead of
+  everything. A borrowed name buys no `git -c`, `--exec-path` or other Kit subcommand.
+  Behaviour change: list a path in `allowProcesses` as the mod spells it.
+- `mod-firewall` no longer loses audit lines when a session decides several calls at once.
+- `.agentic-mods/config.json` cannot quieten `mod-firewall`, `architecture-guard` or the change
+  contract: `mode` `observe` is ignored and reported by `/agentic doctor`, and `warn` stays the
+  default. Breaking for repositories that set `observe`.
+- `guardian` withholds a tool result it cannot check for secrets instead of passing it on.
+- The default secret files stay protected whatever `.agentic-mods/config.json` says:
+  `guard.protectedPaths` only adds to them, and `guard.protectedExceptions` releases only what the
+  configuration added. Breaking for a repository that had excepted a default file.
+- Mod commands that loosen a gate or settle a record (`/tdd-cycle exception`, `/contract
+  allow|close|mode`, `/finding set <id> verify|reject|defer`, `/incident close`, `/lesson
+  approve|reject|retire`, `/change-plan contract`, and `/lock capture` or `/architecture scan` over a
+  baseline) run only when you type them, here or over the bridge. Another mod or an SDK run is
+  refused.
 - `mod-firewall` judges programs a mod starts through `$.process.spawn` (also `open` and `send`)
   by the same rules as `$.process.run`.
 - `mod-firewall` refuses a mod's write to the files that configure mods (`config.json`, `tdd.json`
@@ -30,6 +61,8 @@
 
 ### Fixed
 
+- Every mod's `capabilities.json` now states the events it hooks and the access its bundle uses.
+  `pnpm check` fails when they differ.
 - `evidence-gate` no longer approves a commit, push or pull request on a tree no check measured: an
   edit made while a check ran, a command earlier in the line that changes the tree, a git action
   aimed at another repository, a session started in a subdirectory, a changed file that cannot be
