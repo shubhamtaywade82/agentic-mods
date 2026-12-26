@@ -1,34 +1,3 @@
-// packages/core/src/paths.ts
-var STATE_DIR = ".agentic-mods";
-var DEFAULT_PROTECTED_GLOBS = [
-  "**/.env",
-  "**/.env.*",
-  "**/*.pem",
-  "**/*.key",
-  "**/*.p12",
-  "**/*.pfx",
-  "**/*.keystore",
-  "**/id_rsa",
-  "**/id_rsa.*",
-  "**/id_ed25519",
-  "**/id_ed25519.*",
-  "**/.npmrc",
-  "**/.netrc",
-  "**/credentials",
-  "**/credentials.*"
-];
-var DEFAULT_PROTECTED_EXCEPTIONS = [
-  "**/.env.example",
-  "**/.env.sample",
-  "**/.env.template"
-];
-
-// packages/core/src/classify.ts
-var CHECKS = ["build", "test", "lint", "typecheck", "security"];
-function isCheckName(value) {
-  return typeof value === "string" && CHECKS.includes(value);
-}
-
 // plugins/sdlc-guard/policies/heredoc.ts
 var DATA_CONSUMERS = /* @__PURE__ */ new Set(["cat", "gh"]);
 var SQL_CLIENTS = /* @__PURE__ */ new Set(["psql", "mysql", "sqlite3"]);
@@ -209,6 +178,37 @@ function parseCommand(input) {
   return commands;
 }
 
+// packages/core/src/paths.ts
+var STATE_DIR = ".agentic-mods";
+var DEFAULT_PROTECTED_GLOBS = [
+  "**/.env",
+  "**/.env.*",
+  "**/*.pem",
+  "**/*.key",
+  "**/*.p12",
+  "**/*.pfx",
+  "**/*.keystore",
+  "**/id_rsa",
+  "**/id_rsa.*",
+  "**/id_ed25519",
+  "**/id_ed25519.*",
+  "**/.npmrc",
+  "**/.netrc",
+  "**/credentials",
+  "**/credentials.*"
+];
+var DEFAULT_PROTECTED_EXCEPTIONS = [
+  "**/.env.example",
+  "**/.env.sample",
+  "**/.env.template"
+];
+
+// packages/core/src/classify.ts
+var CHECKS = ["build", "test", "lint", "typecheck", "security"];
+function isCheckName(value) {
+  return typeof value === "string" && CHECKS.includes(value);
+}
+
 // plugins/sdlc-guard/policies/classify.ts
 var WRAPPERS = /* @__PURE__ */ new Set(["sudo", "doas", "env", "time", "nohup", "nice", "command", "exec", "builtin", "timeout"]);
 var SHELLS = /* @__PURE__ */ new Set(["sh", "bash", "zsh", "dash", "ksh"]);
@@ -228,7 +228,7 @@ function baseName(program) {
 function isAssignment(token) {
   return /^[A-Za-z_][A-Za-z0-9_]*=/.test(token);
 }
-function unwrap(argv) {
+function unwrap2(argv) {
   let rest = argv;
   let production = false;
   for (; ; ) {
@@ -246,7 +246,7 @@ function unwrap(argv) {
   }
 }
 function classifySimple(cmd, depth) {
-  const { argv, production } = unwrap(cmd.argv);
+  const { argv, production } = unwrap2(cmd.argv);
   const [program, ...args] = argv;
   if (program === void 0) return [];
   const name = baseName(program);

@@ -2,9 +2,7 @@
   "name": "session-wrapped",
   "capabilities": {
     "filesystem": {
-      "read": [
-        "mods/session-wrapped/**"
-      ],
+      "read": [],
       "write": []
     },
     "process": {
@@ -14,8 +12,10 @@
       "access": false
     },
     "hooks": [
+      "command.run",
+      "session.start",
       "tool.call",
-      "tool.check"
+      "turn.start"
     ]
   },
   "permissions": {
