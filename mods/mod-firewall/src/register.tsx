@@ -17,6 +17,7 @@ import {
   registerCommand,
   stateWriteDenial,
   settingsWriteDenial,
+  gitWriteDenial,
   allowancesFrom,
   ALLOWANCE_SETTING,
   type Allowances,
@@ -239,7 +240,10 @@ export function register(on: On): void {
   on('fs.write', async ($, e, next) => {
     const origin = next.origin.plugin
     const configDir = await $.env.get('CLAUDE_CONFIG_DIR').catch(() => undefined)
-    const denial = stateWriteDenial(origin, e.path) ?? settingsWriteDenial(origin, e.path, configDir)
+    const denial =
+      stateWriteDenial(origin, e.path) ??
+      settingsWriteDenial(origin, e.path, configDir) ??
+      gitWriteDenial(origin, e.path)
     if (denial === null) return next(e)
     // The refusal stands whether or not it can be recorded.
     try {

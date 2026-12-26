@@ -383,6 +383,22 @@ CASES.push(
   }),
 )
 
+// Git runs programs its own files name, so those are nobody's to write.
+for (const [path, denied] of [
+  ['.git/config', true],
+  ['/repo/.git/hooks/pre-commit', true],
+  ['/home/u/.gitconfig', true],
+  ['.gitignore', false],
+]) {
+  CASES.push(settingsWrite(`a mod writing ${path}`, path, denied))
+}
+CASES.push(
+  settingsWrite('a native mod writing .git/config in observe mode', '.git/config', true, {
+    origin: 'change-planner',
+    mode: 'observe',
+  }),
+)
+
 const dir = mkdtempSync(join(tmpdir(), 'firewall-hook-'))
 let failures = 0
 const expect = (label, ok, detail) => {

@@ -23,6 +23,8 @@
 - An alias run on a line that supplies its own settings (`-c`, `--config-env`, `HOME=`, `GIT_DIR=`,
   a write to a git config file) is refused, and so is interpreter code (`python3 -c`, `node -e`)
   that may run a git action.
+- Breaking: `mod-firewall` refuses a mod's write inside a `.git` folder or to your global git
+  config, in every mode. Git runs programs those files name.
 - Breaking: `firewall.allowHosts`, `allowProcesses`, `allowEnv` and `allowSockets` are no longer read
   from `.agentic-mods/config.json`. List them in `~/.claude/settings.json` or managed policy, under
   `pluginConfigs["mod-firewall@agentic-mods"].options`. `/firewall` shows what is in effect.

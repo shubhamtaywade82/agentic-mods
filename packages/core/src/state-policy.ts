@@ -51,6 +51,21 @@ export function settingsWriteDenial(
 }
 
 /**
+ * Why `origin` may not write `path`, a file git takes programs from: anything in a `.git` folder
+ * (or the `.git` file that points to one) and the person's global git config. A written
+ * `core.fsmonitor` or hook would run on the next git command of a mod that may run git.
+ */
+export function gitWriteDenial(origin: string, path: string): string | null {
+  if (origin === 'engine') return null
+  const segments = segmentsOf(path)
+  const global =
+    segments.at(-1) === '.gitconfig' || segments.slice(-3).join('/') === '.config/git/config'
+  return global || segments.includes('.git')
+    ? `${origin} may not write ${path}: git runs programs its own files name. Edit it yourself.`
+    : null
+}
+
+/**
  * The part of `path` below a `.agentic-mods` folder ('' for the folder itself), or null when the
  * path is not in one. `.` and `..` are resolved, and case is ignored as on macOS and Windows.
  */
