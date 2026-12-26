@@ -86,7 +86,7 @@ async function publishKit(
   featureId: string,
   state: KitState,
 ): Promise<void> {
-  await update($, conductor, () => {
+  await update($, conductor, (): ConductorState => {
     if (!state.ok) {
       return {
         active: true,
