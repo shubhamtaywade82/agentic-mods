@@ -55,7 +55,7 @@ This repository is the Claude Code distribution and UX layer. Dependency directi
 depends on this repository.
 
 What is vendored today (`plugins/`, pinned in `plugins/PROVENANCE.json`, synced by
-`packages/tooling/sync-sdlc-kit.mjs`):
+`scripts/sync-vendored-plugins.mjs --update <vX.Y.Z>`):
 
 - `sdlc-guard` — destructive-command governance (fail-closed approval).
 - `secret-guard` — secret detection in writes, staged diffs and tool output.

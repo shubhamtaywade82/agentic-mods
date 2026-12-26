@@ -3,7 +3,7 @@
   "capabilities": {
     "filesystem": {
       "read": [
-        "mods/cache-clock/**"
+        "**"
       ],
       "write": []
     },
@@ -14,8 +14,10 @@
       "access": false
     },
     "hooks": [
-      "tool.call",
-      "tool.check"
+      "session.end",
+      "session.start",
+      "turn.complete",
+      "ui.render"
     ]
   },
   "permissions": {

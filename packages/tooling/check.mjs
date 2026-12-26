@@ -42,16 +42,28 @@ const steps = [
     'incident-timeline hook end to end (strict command profile)',
     ['node', 'packages/tooling/test-incident-hook.mjs'],
   ],
+  [
+    'kit-bridge to pr-readiness end to end (constitution verdict)',
+    ['node', 'packages/tooling/test-kit-bridge-hook.mjs'],
+  ],
   ['lint (JavaScript tooling)', ['./node_modules/.bin/eslint', '.']],
   [
     'validate (engine validator, command checks)',
     ['node', 'packages/tooling/validate-mods.mjs', ...(offline ? ['--offline'] : [])],
   ],
   ['validate (capability manifests)', ['node', 'scripts/validate-capabilities.mjs']],
+  [
+    'capability manifests match the hooks bundles',
+    ['node', '--test', 'packages/tooling/capability-manifests.test.mjs'],
+  ],
   ['registry, marketplace and READMEs', ['node', 'packages/tooling/generate-registry.mjs']],
   [
     'README counts match the registry, README defines its terms',
     ['node', '--test', 'packages/tooling/readme-counts.test.mjs'],
+  ],
+  [
+    'docs and presets claim only what the code does',
+    ['node', '--test', 'packages/tooling/docs-claims.test.mjs'],
   ],
   ...(enforceDrift
     ? [['registry and READMEs match committed', () => noDrift('registry', 'mods')]]

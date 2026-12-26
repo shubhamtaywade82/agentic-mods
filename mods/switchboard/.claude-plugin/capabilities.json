@@ -2,9 +2,7 @@
   "name": "switchboard",
   "capabilities": {
     "filesystem": {
-      "read": [
-        "mods/switchboard/**"
-      ],
+      "read": [],
       "write": []
     },
     "process": {
@@ -14,8 +12,9 @@
       "access": false
     },
     "hooks": [
-      "tool.call",
-      "tool.check"
+      "command.run",
+      "session.start",
+      "tool.call"
     ]
   },
   "permissions": {
