@@ -7,6 +7,7 @@ export default tseslint.config(
     ignores: [
       '**/node_modules/**',
       '**/dist/**',
+      '.worktrees/**',
       'mods/*/hooks/register.js',
       'packages/tooling/engine-types/**',
       '**/.claude-plugin/types/**',

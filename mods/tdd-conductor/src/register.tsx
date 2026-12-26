@@ -74,7 +74,12 @@ async function publish(
 ): Promise<void> {
   // The gate atom is the single host store for the TDD phase. The legacy `phase` key is
   // read only as a historical fallback; it is no longer written by this mod.
-  await update($, gate, () => ({ verdict, phase, reason: truncate(reason, 200), source: 'kit' }))
+  await update($, gate, () => ({
+    verdict,
+    phase,
+    reason: truncate(reason, 200),
+    source: 'kit' as const,
+  }))
 }
 
 /** Runs the configured test command for one file. Output is returned for classification. */
