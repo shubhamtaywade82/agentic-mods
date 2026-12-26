@@ -1,6 +1,7 @@
 /**
- * Every mod this repository builds. Native mods are reviewed here, so the firewall trusts them
- * and polices the rest. `pnpm validate` fails if a mod folder is missing from this list.
+ * Every mod this repository builds. They are reviewed here, so the firewall lets them write the
+ * mods' shared state. What each may start is its grant in launch-policy.ts. `pnpm validate` fails
+ * if a mod folder is missing from this list.
  */
 export const NATIVE_MODS: readonly string[] = [
   // safety and boundary
@@ -8,14 +9,11 @@ export const NATIVE_MODS: readonly string[] = [
   'mod-firewall',
   // visibility and orientation
   'session-meter',
-  'cache-clock',
   'task-orientation',
   'mission-control',
-  'turn-replay',
   'markdown-preview',
   'switchboard',
   'response-modes',
-  'next-steps',
   // verification and governance
   'evidence-gate',
   'change-contract',
@@ -35,7 +33,6 @@ export const NATIVE_MODS: readonly string[] = [
   // presentation
   'boss-fight',
   'code-pet',
-  'session-wrapped',
   'commentary',
   // incident
   'incident-timeline',
@@ -55,7 +52,6 @@ export const NATIVE_MODS: readonly string[] = [
   'design-patterns',
   'guardian',
   'mod-template',
-  'pulse',
   'sdlc',
   'trace',
   'verify',

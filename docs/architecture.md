@@ -44,7 +44,8 @@ says so. A kit run has no deferrals.
 - **Gates attach to actions.** A turn's completion cannot be refused, so the gate sits on
   `git commit`, `git push` and `gh pr create`.
 - **Fail closed.** Guards register `.catch` handlers that deny when a judgement does not complete.
-- **Native mods are trusted; others are checked.** The firewall consults `NATIVE_MODS`.
+- **A mod's name buys a fixed grant, not a pass.** The firewall checks every mod. One of this
+  repository may start only the commands `GRANTS` lists for it, and may write shared state.
 - **Readiness has one definition.** `assessReadiness` in core is used by pr-readiness,
   release-conductor and the cockpit.
 

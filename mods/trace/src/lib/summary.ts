@@ -1,11 +1,11 @@
-// Pure helpers for the trace mod. The ExecutionTrace store itself lives in
-// packages/core (so it is reusable by other runtimes); this file holds the
-// event->store mapping helpers and the summary rendering used by /trace.
+// Pure helpers for the trace mod. The tree itself lives in packages/core, which
+// mission-control draws from too; this file holds the event->store mapping
+// helpers and the summary rendering used by /trace-summary.
 //
 // No Claude Code imports here: the adapter passes raw event fields in, and
-// these helpers decide which ExecutionTrace method to call.
+// these helpers decide which InMemoryTrace method to call.
 
-import type { ExecutionTrace, FileTouch, NodeKind } from './trace'
+import type { FileTouch, InMemoryTrace, NodeKind } from '../../../../packages/core/src/trace'
 
 /** Decide a tool node's label from the event. */
 export function toolLabel(tool: string | undefined, command: string | undefined): string {
@@ -42,7 +42,7 @@ export interface TraceSummary {
   filesTouched: number
 }
 
-export function summarize(trace: ExecutionTrace): TraceSummary {
+export function summarize(trace: InMemoryTrace): TraceSummary {
   const snap = trace.snapshot()
   let running = 0
   let completed = 0
@@ -82,25 +82,38 @@ export function traceSpinnerSuffix(s: TraceSummary): string {
  * new node id so the adapter can close it on tool.result.
  */
 export function openTool(
-  trace: ExecutionTrace,
+  trace: InMemoryTrace,
   parentId: string,
   tool: string | undefined,
   command: string | undefined,
+  at?: number,
 ): string {
-  return trace.open({ kind: 'tool' satisfies NodeKind, label: toolLabel(tool, command), parentId })
+  const label = toolLabel(tool, command)
+  return trace.open({
+    kind: 'tool' satisfies NodeKind,
+    label,
+    parentId,
+    ...(at !== undefined && { at }),
+  })
 }
 
 /** Adapter helper: open a subagent node from an agent.spawn event. */
 export function openAgent(
-  trace: ExecutionTrace,
+  trace: InMemoryTrace,
   parentId: string,
   subagentType: string | undefined,
   description: string | undefined,
+  at?: number,
 ): string {
   const role = typeof subagentType === 'string' && subagentType.length > 0 ? subagentType : 'agent'
   const label =
     typeof description === 'string' && description.length > 0
       ? `${role}: ${description.slice(0, 50)}`
       : role
-  return trace.open({ kind: 'agent' satisfies NodeKind, label, parentId })
+  return trace.open({
+    kind: 'agent' satisfies NodeKind,
+    label,
+    parentId,
+    ...(at !== undefined && { at }),
+  })
 }

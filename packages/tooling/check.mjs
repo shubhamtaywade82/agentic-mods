@@ -55,6 +55,10 @@ const steps = [
     ['node', '--test', 'packages/tooling/engine-floor.test.mjs'],
   ],
   [
+    'live panes end to end (running calls, clock, files, opening by itself)',
+    ['node', 'packages/tooling/test-live-panes-hook.mjs'],
+  ],
+  [
     'kit-bridge to pr-readiness end to end (constitution verdict)',
     ['node', 'packages/tooling/test-kit-bridge-hook.mjs'],
   ],
@@ -76,6 +80,10 @@ const steps = [
   [
     'docs and presets claim only what the code does',
     ['node', '--test', 'packages/tooling/docs-claims.test.mjs'],
+  ],
+  [
+    'retired mods leave nothing behind',
+    ['node', '--test', 'packages/tooling/retired-mods.test.mjs'],
   ],
   ...(enforceDrift
     ? [['registry and READMEs match committed', () => noDrift('registry', 'mods')]]

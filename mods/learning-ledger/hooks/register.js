@@ -1,3 +1,9 @@
+// packages/core/src/log.ts
+function truncate(text, max) {
+  if (text.length <= max) return text;
+  return `${text.slice(0, Math.max(0, max - 1))}…`;
+}
+
 // packages/core/src/paths.ts
 var STATE_DIR = ".agentic-mods";
 var PathGuardError = class extends Error {
@@ -53,12 +59,6 @@ async function sha256Hex(text) {
     hex += byte.toString(16).padStart(2, "0");
   }
   return hex;
-}
-
-// packages/core/src/log.ts
-function truncate(text, max) {
-  if (text.length <= max) return text;
-  return `${text.slice(0, Math.max(0, max - 1))}…`;
 }
 
 // packages/core/src/origin.ts

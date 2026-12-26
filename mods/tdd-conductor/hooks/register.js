@@ -1,6 +1,12 @@
 // mods/tdd-conductor/src/register.tsx
 import { atom, update } from "claude-code";
 
+// packages/core/src/log.ts
+function truncate(text, max) {
+  if (text.length <= max) return text;
+  return `${text.slice(0, Math.max(0, max - 1))}…`;
+}
+
 // packages/core/src/paths.ts
 var STATE_DIR = ".agentic-mods";
 var PathGuardError = class extends Error {
@@ -85,12 +91,6 @@ function checkKitVersion(exitCode, stdout, minVersion = KIT_CODE_MIN_VERSION, fe
     };
   }
   return { status: "ok", version };
-}
-
-// packages/core/src/log.ts
-function truncate(text, max) {
-  if (text.length <= max) return text;
-  return `${text.slice(0, Math.max(0, max - 1))}…`;
 }
 
 // packages/core/src/origin.ts
@@ -240,12 +240,16 @@ function featureRunIsActive(text) {
 }
 
 // packages/core/src/tdd.ts
-var ENVIRONMENT = /Cannot find module|MODULE_NOT_FOUND|ModuleNotFoundError|ImportError|SyntaxError|error TS\d+|Could not resolve|command not found|ENOENT|ECONNREFUSED|compilation failed|cannot find symbol|undefined reference/i;
+var COMPILE_OR_LOAD_ERROR = /Cannot find module|MODULE_NOT_FOUND|ModuleNotFoundError|ImportError|SyntaxError|error TS\d+|Could not resolve|compilation failed|cannot find symbol|undefined reference/i;
+var RUNTIME_ENV_ERROR = /command not found|ENOENT|ECONNREFUSED/i;
+var ASSERTION_ERROR = /\bAssertionError\b|\bAssertionFailed\b/i;
 var BEHAVIORAL = /AssertionError|AssertionFailed|expect\(|toBe\(|toEqual\(|Expected|Received|assert(ion)?\s|\bFAIL\b|\d+ failed|failures?:\s*[1-9]/i;
 function classifyFailure(stdout, stderr) {
   const text = `${stdout}
 ${stderr}`;
-  if (ENVIRONMENT.test(text)) return "environment";
+  if (COMPILE_OR_LOAD_ERROR.test(text)) return "environment";
+  if (ASSERTION_ERROR.test(text)) return "behavioral";
+  if (RUNTIME_ENV_ERROR.test(text)) return "environment";
   if (BEHAVIORAL.test(text)) return "behavioral";
   return "unknown";
 }

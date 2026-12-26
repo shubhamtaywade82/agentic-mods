@@ -10,11 +10,14 @@ function commandInput(command: string) {
 }
 
 // An empty workspace: no stored values, no files, git and shell commands print nothing.
-function stubEngine(on: Parameters<Parameters<typeof test>[1]>[1]): void {
+function stubEngine(
+  on: Parameters<Parameters<typeof test>[1]>[1],
+  storeGet?: () => { value: unknown },
+): void {
   const missing = (): never => {
     throw new Error('ENOENT: no such file')
   }
-  on('store.get', () => ({ value: undefined }))
+  on('store.get', () => (storeGet ? storeGet() : { value: undefined }))
   on('store.set', () => ({ value: undefined }))
   on('store.delete', () => ({ value: undefined }))
   on('clock.now', () => ({ value: 1_700_000_000_000 }))
@@ -41,4 +44,20 @@ test('switchboard lets a harmless Bash call through', async ($, on) => {
     () => 'denied',
   )
   expect(outcome).toBe('allowed')
+})
+
+test('switchboard fails closed when the Edit hook throws (T1.5m)', async ($, on) => {
+  stubEngine(on, () => {
+    throw new Error('simulated crash')
+  })
+  let ran = false
+  on('tool.call', () => {
+    ran = true
+    return { result: 'ok' }
+  })
+  const res = (await $.tool
+    .call({ tool: 'Edit', file_path: 'src/app.ts', old_string: 'a', new_string: 'b' })
+    .catch((r: unknown) => r)) as { deny?: string }
+  expect(res?.deny).toContain('switchboard failed')
+  expect(ran).toBe(false)
 })

@@ -11,6 +11,7 @@ declare module 'claude-code/testing' {
     toContain(expected: string): void
     toMatch(pattern: RegExp): void
     toBeNull(): void
+    toBeDefined(): void
     toBeUndefined(): void
     toBeTruthy(): void
     toBeFalsy(): void
@@ -29,6 +30,15 @@ declare module 'claude-code/testing' {
   }
 
   export function expect(actual: unknown): Expectation
+
+  /** Answers `$.clock` from a clock that moves only when the test moves it. */
+  export const mock: {
+    clock(on: TestOn): {
+      advance(ms: number): Promise<void>
+      settle(): Promise<void>
+      now(): number
+    }
+  }
 
   interface CommandRunInput {
     command: string

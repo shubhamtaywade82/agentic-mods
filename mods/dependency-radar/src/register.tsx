@@ -108,7 +108,7 @@ export function register(on: On): void {
     const ran = await next(e)
     if (ran.deny === undefined) await analyse($, path, before, await readOrNull($, path))
     return ran
-  })
+  }).catch(() => ({ deny: 'dependency-radar failed; refusing this call' }))
 
   on('tool.call', { tool: 'Write' }, async ($, e, next) => {
     const path = normalizePath(e.file_path)
@@ -117,5 +117,5 @@ export function register(on: On): void {
     const ran = await next(e)
     if (ran.deny === undefined) await analyse($, path, before, await readOrNull($, path))
     return ran
-  })
+  }).catch(() => ({ deny: 'dependency-radar failed; refusing this call' }))
 }

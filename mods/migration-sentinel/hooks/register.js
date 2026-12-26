@@ -1,6 +1,12 @@
 // mods/migration-sentinel/src/register.tsx
 import { atom, update } from "claude-code";
 
+// packages/core/src/log.ts
+function truncate(text, max) {
+  if (text.length <= max) return text;
+  return `${text.slice(0, Math.max(0, max - 1))}…`;
+}
+
 // packages/core/src/paths.ts
 var STATE_DIR = ".agentic-mods";
 function normalizePath(input) {
@@ -30,12 +36,6 @@ var CONFIG_PATH = `${STATE_DIR}/config.json`;
 
 // packages/core/src/hash.ts
 var encoder = new TextEncoder();
-
-// packages/core/src/log.ts
-function truncate(text, max) {
-  if (text.length <= max) return text;
-  return `${text.slice(0, Math.max(0, max - 1))}…`;
-}
 
 // packages/core/src/migrations.ts
 var RULES = [
@@ -167,13 +167,13 @@ function register(on) {
       await publish($, e.file_path, classifyMigrationSql(e.new_string));
     }
     return next(e);
-  });
+  }).catch(() => ({ deny: "migration-sentinel failed; refusing this call" }));
   on("tool.call", { tool: "Write" }, async ($, e, next) => {
     if (MIGRATION_PATH.test(e.file_path)) {
       await publish($, e.file_path, classifyMigrationSql(e.content));
     }
     return next(e);
-  });
+  }).catch(() => ({ deny: "migration-sentinel failed; refusing this call" }));
 }
 export {
   register

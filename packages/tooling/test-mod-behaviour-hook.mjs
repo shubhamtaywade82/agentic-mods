@@ -44,7 +44,7 @@ function engine({ kit = () => ({ exitCode: 127, stdout: '' }), runFiles = {}, st
       set: async (key, value) => void store.set(key, value),
       delete: async (key) => void store.delete(key),
     },
-    clock: { now: async () => now },
+    clock: { now: async () => now, every: () => ({ cancel: () => undefined }) },
     process: { run: async (argv) => ({ stderr: '', ...kit(argv) }) },
     session: { usage: async () => ({ context: { tokens: 10, window: 100 } }) },
     command: { register: async () => undefined },
@@ -104,7 +104,7 @@ try {
   }
 
   // Spinner suffix.
-  for (const mod of ['pulse', 'trace', 'mod-template']) {
+  for (const mod of ['trace', 'mod-template']) {
     const call = await load(mod)
     let seen
     await call(
