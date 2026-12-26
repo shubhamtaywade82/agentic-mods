@@ -791,25 +791,96 @@ async function loadConfig(read) {
 var encoder = new TextEncoder();
 
 // packages/core/src/launch-policy.ts
-var GIT = ["git"];
+var HEAD = "git rev-parse HEAD";
+var STATUS = "git status --porcelain=v1 -z --untracked-files=all";
+var KIT_VERSION = "kit --version";
+var STATE_ROOT = "kit state-root --json";
 var GRANTS = {
-  "architecture-guard": { programs: GIT },
+  "architecture-guard": { commands: ["git ls-files -z"] },
   "contract-compatibility-guard": { commandsIn: "compat.json" },
-  // `gh` reads its aliases.
-  "evidence-gate": { programs: ["git", "gh", "kit"], commandsIn: "config.json" },
-  guardian: { programs: GIT },
-  "kit-bridge": { programs: ["git", "kit"] },
+  "evidence-gate": {
+    commands: [
+      HEAD,
+      STATUS,
+      "git [-C] rev-parse --show-toplevel",
+      "git [-C] hash-object -- <paths>",
+      // Aliases are read so a gate can follow them.
+      "git [-C] config --get <alias>",
+      "gh alias list",
+      "kit verify --strength --json"
+    ],
+    commandsIn: "config.json"
+  },
+  guardian: { commands: ["git diff --cached"] },
+  "kit-bridge": {
+    commands: [
+      "git diff --name-only HEAD",
+      "git ls-files --others --exclude-standard",
+      KIT_VERSION,
+      "kit context --json",
+      "kit context --json --files <word>",
+      "kit review <word> verdict --json"
+    ]
+  },
   "observability-verifier": { declaredHosts: true },
-  "regression-orchestrator": { programs: GIT, commandsIn: "regression.json" },
-  "release-conductor": { programs: GIT },
-  "rfe-explorer": { programs: ["git", "kit"] },
-  "secret-guard": { programs: GIT },
-  "tdd-conductor": { programs: ["kit"], commandsIn: "tdd.json" },
-  "test-impact": { programs: GIT },
+  "regression-orchestrator": { commands: [STATUS], commandsIn: "regression.json" },
+  "release-conductor": {
+    commands: [STATUS, "git describe --tags --abbrev=0", "git diff --name-only -z <word>"]
+  },
+  "rfe-explorer": {
+    commands: [HEAD, KIT_VERSION, STATE_ROOT, "kit code search --args <value> --project <word>"]
+  },
+  "secret-guard": {
+    commands: [
+      "git diff",
+      "git diff --cached",
+      "git log -p --format= --all --not --remotes"
+    ]
+  },
+  "tdd-conductor": {
+    commands: [
+      KIT_VERSION,
+      STATE_ROOT,
+      "kit tdd-gate status --json",
+      "kit tdd-gate status --json --host-strictness <word>"
+    ],
+    commandsIn: "tdd.json"
+  },
+  "test-impact": { commands: [STATUS, "git ls-files -z"] },
   verify: { commandsIn: "config.json" },
-  "workflow-conductor": { programs: ["kit"] },
-  "worktree-orchestrator": { programs: GIT }
+  "workflow-conductor": {
+    commands: [
+      KIT_VERSION,
+      "kit next <word> --json",
+      "kit feature|fix <word> start|verify|run",
+      "kit feature|fix <word> red|green|refactor <word>",
+      "kit work route <word> --json",
+      "kit work orchestrate <word> --json"
+    ]
+  },
+  "worktree-orchestrator": {
+    commands: ["git worktree list --porcelain", "git [-C] status --porcelain=v1 -z"]
+  }
 };
+var isWord = (word) => word !== "" && !word.startsWith("-");
+function matches(shape, argv) {
+  let at = 0;
+  for (const part of shape.split(" ")) {
+    if (part === "[-C]") {
+      while (argv[at] === "-C" && isWord(argv[at + 1] ?? "")) at += 2;
+      continue;
+    }
+    if (part === "<paths>") return at < argv.length;
+    const word = argv[at++];
+    if (word === void 0) return false;
+    if (part === "<word>") {
+      if (!isWord(word)) return false;
+    } else if (part === "<alias>") {
+      if (!word.startsWith("alias.")) return false;
+    } else if (part !== "<value>" && !part.split("|").includes(word)) return false;
+  }
+  return at === argv.length;
+}
 function grantOf(mod) {
   return Object.hasOwn(GRANTS, mod) ? GRANTS[mod] ?? {} : {};
 }
@@ -839,7 +910,7 @@ function declaredHosts(parsed) {
   });
 }
 function grantCovers(grant, argv, declared) {
-  if (grant.programs?.includes(argv[0] ?? "")) return true;
+  if (grant.commands?.some((shape) => matches(shape, argv))) return true;
   const extra = grant.commandsIn === "tdd.json" ? 1 : 0;
   return declared.some(
     (command) => argv.length === command.length + extra && command.every((word, index) => argv[index] === word) && (extra === 0 || !(argv[command.length] ?? "").startsWith("-"))

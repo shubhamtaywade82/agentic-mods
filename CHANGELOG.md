@@ -7,8 +7,9 @@
 - `mod-firewall` judges the whole of `argv[0]`, so a path is no longer the program of the same name,
   and refuses extra environment variables and Unix sockets unless `firewall.allowEnv` or
   `firewall.allowSockets` lists them. In `enforce` mode redirects are not followed. Only the engine
-  and built-in mods are exempt, by tier; a mod of this repository gets the programs and hosts it
-  needs, including the commands the operator files declare, instead of everything.
+  and built-in mods are exempt, by tier; a mod of this repository gets the exact git, gh and Kit
+  commands and the hosts it needs, plus the commands the operator files declare, instead of
+  everything. A borrowed name buys no `git -c`, `--exec-path` or other Kit subcommand.
   Behaviour change: list a path in `allowProcesses` as the mod spells it.
 - `mod-firewall` no longer loses audit lines when a session decides several calls at once.
 - `mod-firewall` judges programs a mod starts through `$.process.spawn` (also `open` and `send`)
