@@ -1,5 +1,6 @@
 {
   "extends": "./tsconfig.base.json",
+  "files": ["./packages/tooling/tool-inputs.d.ts"],
   "compilerOptions": {
     "jsx": "react",
     "jsxFactory": "h",

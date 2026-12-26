@@ -9,7 +9,6 @@ import {
   CHECKS,
   type CheckName,
   type CheckRecord,
-  type CheckStatus,
   currentHead,
   describeDecision,
   evaluateEvidenceChecks,
@@ -56,7 +55,7 @@ const status = atom({ plugin: 'evidence-gate', key: 'status' } as const, IDLE, {
 type Snapshot = {
   config: AgenticConfig
   configured: boolean
-  statuses: CheckStatus[]
+  statuses: ReturnType<typeof evaluateEvidenceChecks>
   overall: Verdict
   fingerprint: string | null
 }
@@ -156,7 +155,7 @@ async function storedRecords($: EngineInterface): Promise<CheckRecord[]> {
 
 function latestByCheck(records: readonly CheckRecord[]): Map<CheckName, CheckRecord> {
   const latest = new Map<CheckName, CheckRecord>()
-  for (const record of records) latest.set(record.check, record)
+  for (const record of records) latest.set(record.check as CheckName, record)
   return latest
 }
 
