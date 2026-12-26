@@ -1140,6 +1140,10 @@ function sortDangers(dangers) {
   );
 }
 
+// packages/core/src/firewall-allowances.ts
+var ALLOWANCE_KEYS = ["allowHosts", "allowProcesses", "allowEnv", "allowSockets"];
+var ALLOWANCE_SETTING = 'pluginConfigs["mod-firewall@agentic-mods"].options';
+
 // packages/core/src/util.ts
 function errorMessage(error) {
   if (error instanceof Error) return error.message;
@@ -1345,10 +1349,13 @@ function parseConfig(input) {
   value.cache.ttlSeconds = read(cache, "cache", "ttlSeconds", asPositive, value.cache.ttlSeconds);
   const firewall = section(input, "firewall");
   value.firewall.mode = tighten(firewall, "firewall", value.firewall.mode);
-  value.firewall.allowHosts = read(firewall, "firewall", "allowHosts", asStrings, []);
-  value.firewall.allowProcesses = read(firewall, "firewall", "allowProcesses", asStrings, []);
-  value.firewall.allowEnv = read(firewall, "firewall", "allowEnv", asStrings, []);
-  value.firewall.allowSockets = read(firewall, "firewall", "allowSockets", asStrings, []);
+  for (const key of ALLOWANCE_KEYS) {
+    const listed = firewall[key];
+    if (listed === void 0 || Array.isArray(listed) && listed.length === 0) continue;
+    errors.push(
+      `firewall.${key} in repository config is ignored: add it to your own Claude settings, under ${ALLOWANCE_SETTING}`
+    );
+  }
   return { value, errors };
 }
 function parseCommands(commands, errors) {

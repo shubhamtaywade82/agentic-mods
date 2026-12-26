@@ -170,11 +170,27 @@ and their defaults used.
   },
   "contract": { "mode": "warn" },
   "architecture": { "mode": "warn", "layers": [] },
-  "firewall": { "mode": "warn", "allowHosts": [], "allowProcesses": ["git"], "allowEnv": [], "allowSockets": [] }
+  "firewall": { "mode": "warn" }
 }
 ```
 
 With `evidence.strength.required` set to `true`, a git commit, push or pull request is gated on the latest `/evidence-strength` run: it must be PASS, measured on the repository state it is checked against, and no older than `maxAgeMinutes`. A run that is incomplete, stale, or from a changed tree is refused with its reason. The mutation threshold belongs to the kit (`verification.strength` in the project profile). The gate always enforces: `gateMode` `warn` or `observe` in a repository is ignored, because a repository may tighten the gate and never loosen it. `maxAgeMinutes` may only lower the 30 minute default.
+
+What `mod-firewall` lets another mod reach or start beyond its grant is yours to list, in
+`~/.claude/settings.json` or managed policy. A repository cannot add to it:
+
+```json
+{
+  "pluginConfigs": {
+    "mod-firewall@agentic-mods": {
+      "options": { "allowHosts": [], "allowProcesses": ["git"], "allowEnv": [], "allowSockets": [] }
+    }
+  }
+}
+```
+
+A repository's `evidence.commands`, `tdd.json`, `regression.json`, `compat.json` and
+`observability.json` still let the mod that runs each of them use exactly what it declares.
 
 Commands are argv arrays and run without a shell. Other state files live under `.agentic-mods/`
 (see `docs/architecture.md`).

@@ -1,3 +1,4 @@
+import { ALLOWANCE_KEYS, ALLOWANCE_SETTING } from './firewall-allowances'
 import { CHECKS, type CheckName, isCheckName } from './classify'
 import { DEFAULT_PROTECTED_EXCEPTIONS, DEFAULT_PROTECTED_GLOBS, STATE_DIR } from './paths'
 import type { Mode } from './policy'
@@ -283,10 +284,14 @@ export function parseConfig(input: unknown): ConfigParse {
 
   const firewall = section(input, 'firewall')
   value.firewall.mode = tighten(firewall, 'firewall', value.firewall.mode)
-  value.firewall.allowHosts = read(firewall, 'firewall', 'allowHosts', asStrings, [])
-  value.firewall.allowProcesses = read(firewall, 'firewall', 'allowProcesses', asStrings, [])
-  value.firewall.allowEnv = read(firewall, 'firewall', 'allowEnv', asStrings, [])
-  value.firewall.allowSockets = read(firewall, 'firewall', 'allowSockets', asStrings, [])
+  // The allow lists are not read from a repository: they stay empty here.
+  for (const key of ALLOWANCE_KEYS) {
+    const listed = firewall[key]
+    if (listed === undefined || (Array.isArray(listed) && listed.length === 0)) continue
+    errors.push(
+      `firewall.${key} in repository config is ignored: add it to your own Claude settings, under ${ALLOWANCE_SETTING}`,
+    )
+  }
 
   return { value, errors }
 }

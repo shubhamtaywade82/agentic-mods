@@ -516,6 +516,31 @@ function decideProcess(argv) {
   return decideBash(quoteArgv(argv), { interactive: false });
 }
 
+// packages/core/src/firewall-allowances.ts
+var ALLOWANCE_KEYS = ["allowHosts", "allowProcesses", "allowEnv", "allowSockets"];
+var PLUGIN_KEYS = ["mod-firewall@agentic-mods", "mod-firewall", "mod-firewall@inline"];
+var ALLOWANCE_SETTING = 'pluginConfigs["mod-firewall@agentic-mods"].options';
+var record = (value) => typeof value === "object" && value !== null ? value : {};
+function allowancesFrom(layers) {
+  const found = { allowHosts: [], allowProcesses: [], allowEnv: [], allowSockets: [] };
+  for (const layer of layers) {
+    const plugins = record(record(layer)["pluginConfigs"]);
+    for (const plugin of PLUGIN_KEYS) {
+      const options = record(record(plugins[plugin])["options"]);
+      for (const key of ALLOWANCE_KEYS) {
+        const list = options[key];
+        if (!Array.isArray(list)) continue;
+        for (const item of list) {
+          if (typeof item === "string" && item !== "" && !found[key].includes(item)) {
+            found[key].push(item);
+          }
+        }
+      }
+    }
+  }
+  return found;
+}
+
 // packages/core/src/util.ts
 function errorMessage(error) {
   if (error instanceof Error) return error.message;
@@ -721,10 +746,13 @@ function parseConfig(input) {
   value.cache.ttlSeconds = read(cache, "cache", "ttlSeconds", asPositive, value.cache.ttlSeconds);
   const firewall = section(input, "firewall");
   value.firewall.mode = tighten(firewall, "firewall", value.firewall.mode);
-  value.firewall.allowHosts = read(firewall, "firewall", "allowHosts", asStrings, []);
-  value.firewall.allowProcesses = read(firewall, "firewall", "allowProcesses", asStrings, []);
-  value.firewall.allowEnv = read(firewall, "firewall", "allowEnv", asStrings, []);
-  value.firewall.allowSockets = read(firewall, "firewall", "allowSockets", asStrings, []);
+  for (const key of ALLOWANCE_KEYS) {
+    const listed = firewall[key];
+    if (listed === void 0 || Array.isArray(listed) && listed.length === 0) continue;
+    errors.push(
+      `firewall.${key} in repository config is ignored: add it to your own Claude settings, under ${ALLOWANCE_SETTING}`
+    );
+  }
   return { value, errors };
 }
 function parseCommands(commands, errors) {
@@ -892,18 +920,18 @@ function argvList(values) {
     (value) => Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === "string")
   );
 }
-var record = (value) => typeof value === "object" && value !== null ? value : {};
+var record2 = (value) => typeof value === "object" && value !== null ? value : {};
 function declaredCommands(file, parsed) {
   if (file === "config.json") return [];
-  if (file === "tdd.json") return argvList([record(parsed)["command"]]);
-  const commands = file === "compat.json" ? parsed : record(parsed)["commands"];
-  return argvList(Object.values(record(commands)));
+  if (file === "tdd.json") return argvList([record2(parsed)["command"]]);
+  const commands = file === "compat.json" ? parsed : record2(parsed)["commands"];
+  return argvList(Object.values(record2(commands)));
 }
 function declaredHosts(parsed) {
   if (!Array.isArray(parsed)) return [];
   return parsed.flatMap((check) => {
     try {
-      return [new URL(String(record(check)["url"])).host];
+      return [new URL(String(record2(check)["url"])).host];
     } catch {
       return [];
     }
@@ -950,9 +978,9 @@ function appendJsonLine(existing, line, cap) {
   return `${kept.join("\n")}
 `;
 }
-function auditLine(record2, at) {
+function auditLine(record3, at) {
   const safe = { at: new Date(at).toISOString() };
-  for (const [key, value] of Object.entries(record2)) {
+  for (const [key, value] of Object.entries(record3)) {
     safe[key] = typeof value === "string" ? truncate(redact(value), 2e3) : value;
   }
   return JSON.stringify(safe);
@@ -1041,12 +1069,26 @@ var OPERATOR_FILES = /* @__PURE__ */ new Set([
   "release.json",
   "tdd.json"
 ]);
-function insideStateDir(path) {
+function segmentsOf(path) {
   const segments = [];
   for (const segment of path.replace(/\\/g, "/").toLowerCase().split("/")) {
     if (segment === "..") segments.pop();
     else if (segment !== "" && segment !== ".") segments.push(segment);
   }
+  return segments;
+}
+var SETTINGS_FILES = /* @__PURE__ */ new Set(["settings.json", "settings.local.json"]);
+function settingsWriteDenial(origin, path, configDir) {
+  if (origin === "engine") return null;
+  const segments = segmentsOf(path);
+  const name = segments.at(-1) ?? "";
+  if (!SETTINGS_FILES.has(name)) return null;
+  const inClaudeFolder = segments.at(-2) === ".claude";
+  const inConfigDir = configDir !== void 0 && configDir !== "" && segments.join("/") === [...segmentsOf(configDir), name].join("/");
+  return inClaudeFolder || inConfigDir ? `${origin} may not write ${name}: it is a Claude Code settings file. Edit it yourself.` : null;
+}
+function insideStateDir(path) {
+  const segments = segmentsOf(path);
   const at = segments.lastIndexOf(STATE_DIR);
   return at === -1 ? null : segments.slice(at + 1).join("/");
 }
@@ -1070,7 +1112,7 @@ function hostOf(url) {
     return "";
   }
 }
-async function appendAudit($, record2) {
+async function appendAudit($, record3) {
   const path = stateRelativePath("audit/firewall.jsonl");
   let existing;
   try {
@@ -1078,16 +1120,26 @@ async function appendAudit($, record2) {
   } catch {
     existing = "";
   }
-  await $.fs.write(path, appendJsonLine(existing, auditLine(record2, Date.now()), AUDIT_CAP));
+  await $.fs.write(path, appendJsonLine(existing, auditLine(record3, Date.now()), AUDIT_CAP));
 }
 var lastAudit = Promise.resolve();
-async function audit($, record2) {
-  const write = lastAudit.then(() => appendAudit($, record2));
+async function audit($, record3) {
+  const write = lastAudit.then(() => appendAudit($, record3));
   lastAudit = write.catch(() => void 0);
   await write;
 }
 async function firewallConfig($) {
   return (await loadConfig((path) => $.fs.read(path))).value;
+}
+async function allowances($) {
+  try {
+    return allowancesFrom([
+      await $.settings.read({ source: "user" }),
+      await $.settings.read({ source: "policy" })
+    ]);
+  } catch {
+    return null;
+  }
 }
 async function operatorFile($, name) {
   try {
@@ -1107,10 +1159,10 @@ async function isGranted($, origin, argv, config) {
   }
   return grantCovers(grant, argv, declared);
 }
-async function rule($, mode, record2, problem) {
-  await audit($, { plugin: PLUGIN, ...record2, allowed: problem === null, mode });
+async function rule($, mode, record3, problem) {
+  await audit($, { plugin: PLUGIN, ...record3, allowed: problem === null, mode });
   if (problem === null || mode === "observe") return null;
-  const message = `mod-firewall: ${record2.origin} ${problem}. Allow it in .agentic-mods/config.json under firewall.`;
+  const message = `mod-firewall: ${record3.origin} ${problem}. To allow it, list it in ~/.claude/settings.json under ${ALLOWANCE_SETTING}.`;
   if (mode === "warn") {
     $.ui.toast(truncate(message, 180));
     return null;
@@ -1134,7 +1186,8 @@ async function judgeLaunch($, origin, argv, env) {
     return `mod-firewall: ${policy.reason}`;
   }
   const config = await firewallConfig($);
-  const { mode, allowEnv, allowProcesses } = config.firewall;
+  const { mode } = config.firewall;
+  const { allowEnv, allowProcesses } = await allowances($) ?? allowancesFrom([]);
   const variables = Object.keys(env ?? {}).filter((name) => !allowEnv.includes(name));
   const allowed2 = allowProcesses.includes(target) || await isGranted($, origin.plugin, argv, config);
   let problem = allowed2 ? null : `may not start ${target}`;
@@ -1143,8 +1196,9 @@ async function judgeLaunch($, origin, argv, env) {
   }
   return rule($, mode, { kind: "process", origin: origin.plugin, target }, problem);
 }
-async function judgeRequest($, origin, url, socketPath, mode, allowHosts, allowSockets) {
+async function judgeRequest($, origin, url, socketPath, mode) {
   const target = hostOf(url);
+  const { allowHosts, allowSockets } = await allowances($) ?? allowancesFrom([]);
   let allowed2 = allowHosts.includes(target);
   if (!allowed2 && grantOf(origin.plugin).declaredHosts) {
     allowed2 = declaredHosts(await operatorFile($, "observability.json")).includes(target);
@@ -1155,36 +1209,35 @@ async function judgeRequest($, origin, url, socketPath, mode, allowHosts, allowS
   }
   return rule($, mode, { kind: "http", origin: origin.plugin, target }, problem);
 }
+function describeAllowances(found) {
+  if (found === null) return "Your settings could not be read, so nothing beyond the grants is allowed.";
+  const listed = (values) => values.join(", ") || "none";
+  return `Allowed by your settings: hosts ${listed(found.allowHosts)}; programs ${listed(found.allowProcesses)}; variables ${listed(found.allowEnv)}; sockets ${listed(found.allowSockets)}.`;
+}
 function register(on) {
   on("session.start", async ($, e, next) => {
     await registerCommand($, {
       name: "firewall",
-      description: "Show recent network and process decisions made for other mods"
+      description: "Show what your settings allow other mods, and recent decisions about them"
     });
     return next(e);
   });
   on("command.run", { command: "firewall" }, async ($) => {
     const path = stateRelativePath("audit/firewall.jsonl");
+    const allowed2 = describeAllowances(await allowances($));
+    let decisions = "";
     try {
       const lines = (await $.fs.read(path)).split("\n").filter((line) => line.length > 0);
-      return { text: lines.slice(-20).join("\n") || "No decisions recorded yet." };
+      decisions = lines.slice(-20).join("\n");
     } catch {
-      return { text: "No decisions recorded yet." };
     }
+    return { text: `${allowed2}
+${decisions || "No decisions recorded yet."}` };
   });
   on("http.fetch", async ($, e, next) => {
     if (isExemptOrigin(next.origin)) return next(e);
-    const { mode, allowHosts, allowSockets } = (await firewallConfig($)).firewall;
-    const socketPath = e.init?.socketPath;
-    const denial = await judgeRequest(
-      $,
-      next.origin,
-      e.url,
-      socketPath,
-      mode,
-      allowHosts,
-      allowSockets
-    );
+    const { mode } = (await firewallConfig($)).firewall;
+    const denial = await judgeRequest($, next.origin, e.url, e.init?.socketPath, mode);
     if (denial !== null) return { deny: denial };
     return mode === "enforce" ? next({ ...e, init: { ...e.init, redirect: "manual" } }) : next(e);
   }).catch(
@@ -1206,7 +1259,8 @@ function register(on) {
   });
   on("fs.write", async ($, e, next) => {
     const origin = next.origin.plugin;
-    const denial = stateWriteDenial(origin, e.path);
+    const configDir = await $.env.get("CLAUDE_CONFIG_DIR").catch(() => void 0);
+    const denial = stateWriteDenial(origin, e.path) ?? settingsWriteDenial(origin, e.path, configDir);
     if (denial === null) return next(e);
     try {
       await audit($, { plugin: PLUGIN, kind: "write", origin, target: e.path, allowed: false });
