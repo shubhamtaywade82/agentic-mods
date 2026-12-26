@@ -16,7 +16,8 @@
   a write to a git config file) is refused, and so is interpreter code (`python3 -c`, `node -e`)
   that may run a git action.
 - Breaking: `mod-firewall` in `warn` mode, the default, now refuses what `enforce` refuses and
-  also shows a notice. A mod that only drew a warning is now stopped until you allow it.
+  also shows a notice. A mod that only drew a warning is now stopped until you allow it. No
+  setting brings back watching without refusing.
 - Breaking: `mod-firewall` refuses a mod's write inside a `.git` folder or to your global git
   config, in every mode. Git runs programs those files name.
 - Breaking: `firewall.allowHosts`, `allowProcesses`, `allowEnv` and `allowSockets` are no longer read
