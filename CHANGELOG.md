@@ -22,6 +22,8 @@
 
 ### Fixed
 
+- Every mod's `capabilities.json` now states the events it hooks and the access its bundle uses.
+  `pnpm check` fails when they differ.
 - `evidence-gate` no longer approves a commit, push or pull request on a tree no check measured: an
   edit made while a check ran, a command earlier in the line that changes the tree, a git action
   aimed at another repository, a session started in a subdirectory, a changed file that cannot be

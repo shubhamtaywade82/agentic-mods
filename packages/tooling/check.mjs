@@ -52,6 +52,10 @@ const steps = [
     ['node', 'packages/tooling/validate-mods.mjs', ...(offline ? ['--offline'] : [])],
   ],
   ['validate (capability manifests)', ['node', 'scripts/validate-capabilities.mjs']],
+  [
+    'capability manifests match the hooks bundles',
+    ['node', '--test', 'packages/tooling/capability-manifests.test.mjs'],
+  ],
   ['registry, marketplace and READMEs', ['node', 'packages/tooling/generate-registry.mjs']],
   [
     'README counts match the registry, README defines its terms',

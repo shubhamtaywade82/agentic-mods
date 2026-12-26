@@ -3,19 +3,22 @@
   "capabilities": {
     "filesystem": {
       "read": [
-        "mods/rfe-explorer/**"
+        "**"
       ],
       "write": []
     },
     "process": {
-      "execute": false
+      "execute": true
     },
     "network": {
       "access": false
     },
     "hooks": [
+      "command.run",
+      "session.start",
       "tool.call",
-      "tool.check"
+      "turn.start",
+      "ui.render"
     ]
   },
   "permissions": {
