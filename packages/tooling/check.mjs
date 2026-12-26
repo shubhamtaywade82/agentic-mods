@@ -42,6 +42,10 @@ const steps = [
     'incident-timeline hook end to end (strict command profile)',
     ['node', 'packages/tooling/test-incident-hook.mjs'],
   ],
+  [
+    'kit-bridge to pr-readiness end to end (constitution verdict)',
+    ['node', 'packages/tooling/test-kit-bridge-hook.mjs'],
+  ],
   ['lint (JavaScript tooling)', ['./node_modules/.bin/eslint', '.']],
   [
     'validate (engine validator, command checks)',
