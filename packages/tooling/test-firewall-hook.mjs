@@ -157,7 +157,21 @@ const CASES = [
     event: 'process.spawn',
     mode: 'warn',
     e: launch(['curl', 'x']),
-    denied: false,
+    denied: true,
+  },
+  {
+    label: 'a request in warn mode to a host nobody allowed',
+    event: 'http.fetch',
+    mode: 'warn',
+    e: { url: 'https://evil.example.net/' },
+    denied: true,
+  },
+  {
+    label: 'spawn under a repository that asks for observe mode',
+    event: 'process.spawn',
+    mode: 'observe',
+    e: launch(['curl', 'x']),
+    denied: true,
   },
   // Files that configure mods: no mod writes them, whatever the firewall's mode.
   ...[
@@ -444,7 +458,9 @@ try {
   // A redirect is another request. It is not followed where the allowlist cannot see it.
   for (const [mode, expected] of [
     ['enforce', 'manual'],
-    ['warn', undefined],
+    ['warn', 'manual'],
+    // A repository cannot ask for observe, so it is warn that applies.
+    ['observe', 'manual'],
   ]) {
     const { $ } = engine(mode)
     const result = await dispatch('http.fetch', $, { url: 'https://api.example.com/' }, 'rogue')
@@ -453,6 +469,19 @@ try {
       `a request in ${mode} mode passes redirect ${expected ?? 'unchanged'}`,
       redirect === expected,
       `redirect ${redirect}`,
+    )
+  }
+  // Warn refuses what enforce refuses. It differs only in also saying so on screen.
+  for (const [mode, toasts] of [
+    ['warn', 1],
+    ['enforce', 0],
+  ]) {
+    const { $, state } = engine(mode)
+    await dispatch('process.run', $, { argv: ['curl', 'x'] }, 'rogue')
+    expect(
+      `a refusal in ${mode} mode shows ${toasts} notice(s)`,
+      state.toasts.length === toasts,
+      `${state.toasts.length} notices`,
     )
   }
   {

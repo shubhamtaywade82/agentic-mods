@@ -1169,10 +1169,7 @@ async function rule($, mode, record3, problem) {
   await audit($, { plugin: PLUGIN, ...record3, allowed: problem === null, mode });
   if (problem === null || mode === "observe") return null;
   const message = `mod-firewall: ${record3.origin} ${problem}. To allow it, list it in ~/.claude/settings.json under ${ALLOWANCE_SETTING}.`;
-  if (mode === "warn") {
-    $.ui.toast(truncate(message, 180));
-    return null;
-  }
+  if (mode === "warn") $.ui.toast(truncate(message, 180));
   return message;
 }
 async function judgeLaunch($, origin, argv, env) {
@@ -1245,7 +1242,7 @@ ${decisions || "No decisions recorded yet."}` };
     const { mode } = (await firewallConfig($)).firewall;
     const denial = await judgeRequest($, next.origin, e.url, e.init?.socketPath, mode);
     if (denial !== null) return { deny: denial };
-    return mode === "enforce" ? next({ ...e, init: { ...e.init, redirect: "manual" } }) : next(e);
+    return mode === "observe" ? next(e) : next({ ...e, init: { ...e.init, redirect: "manual" } });
   }).catch(
     (_$, e, next) => next.called ? next(e) : { deny: "mod-firewall failed closed on an outbound request." }
   );
