@@ -226,7 +226,7 @@ var encoder = new TextEncoder();
 // mods/trace/src/register.tsx
 var PANE = "trace";
 var trace = new InMemoryTrace();
-var openTools = /* @__PURE__ */ new Set();
+var openTools = /* @__PURE__ */ new Map();
 var agentNodes = /* @__PURE__ */ new Map();
 var mainId = trace.open({ kind: "main", label: "main", parentId: null });
 function strField(e, key) {
@@ -262,7 +262,7 @@ function register(on) {
   on("tool.call", async ($, e, next) => {
     const parentId = agentNodes.get(strField(e, "agentId") ?? "") ?? mainId;
     const id = openTool(trace, parentId, strField(e, "tool"), strField(e, "command"));
-    openTools.add(id);
+    openTools.set(id, strField(e, "agentId"));
     const touch = fileTouchFromTool(strField(e, "tool"), strField(e, "file_path"));
     if (touch) trace.touchFile(id, touch);
     try {
@@ -285,15 +285,18 @@ function register(on) {
       trace.close(agentNode, { status: "completed" });
       agentNodes.delete(agentId);
     } else {
-      for (const id of openTools)
+      for (const [id, owner] of openTools) {
+        if (owner !== agentId) continue;
         trace.close(id, { status: "cancelled", note: "open at turn.complete" });
-      openTools.clear();
+        openTools.delete(id);
+      }
     }
     $.ui.invalidate("ui.render");
     return next(e);
   });
   on("ui.render", { component: "Spinner" }, async (_$, e, next) => {
-    return next({ ...e, props: { ...e.props, suffix: traceSpinnerSuffix(summarize(trace)) } });
+    const suffix = `${e.props.suffix ?? ""}${traceSpinnerSuffix(summarize(trace))}`;
+    return next({ ...e, props: { ...e.props, suffix } });
   });
   on("command.run", { command: "trace-tree" }, async ($) => {
     if (!trace.get("main")) {

@@ -155,7 +155,8 @@ try {
   const answers = (mode) => (argv) => {
     if (argv[1] === '--version') return { exitCode: 0, stdout: '2.15.0\n' }
     if (argv[1] === 'tdd-gate') {
-      const stdout = JSON.stringify({ mode, governedRunActive: false, source: 'default', ignored: [] })
+      const strictness = { mode, source: 'default', ignored: [] }
+      const stdout = JSON.stringify({ schemaVersion: 1, strictness, governedRunActive: false })
       return { exitCode: 0, stdout }
     }
     return { exitCode: 1, stdout: '' }
@@ -175,7 +176,7 @@ try {
   }
   for (const [label, mode, blocked] of [
     ['after the Kit set lockdown -> write denied', 'lockdown', true],
-    ['after the Kit answered a looser mode -> local rules', 'standard', false],
+    ['after the Kit answered a looser mode -> local rules', 'enforced', false],
   ]) {
     const call = await load('tdd-conductor')
     const store = new Map()
