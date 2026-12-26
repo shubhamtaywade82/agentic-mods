@@ -589,6 +589,12 @@ function parseConfig(input) {
   const asPositive = (candidate) => typeof candidate === "number" && Number.isFinite(candidate) && candidate >= 0 ? candidate : void 0;
   const asStrings = (candidate) => Array.isArray(candidate) && candidate.every((item) => typeof item === "string") ? [...candidate] : void 0;
   const asMode = (candidate) => candidate === "observe" || candidate === "warn" || candidate === "enforce" ? candidate : void 0;
+  const tighten = (from, name, fallback) => {
+    const mode = read(from, name, "mode", asMode, fallback);
+    if (mode !== "observe" || fallback === "observe") return mode;
+    errors.push(`${name}.mode "observe" is ignored: a repository may only tighten it`);
+    return fallback;
+  };
   const asTier = (candidate) => GUARD_TIERS.find((tier) => tier === candidate);
   const guard = section(input, "guard");
   value.guard.confirmTier = read(guard, "guard", "confirmTier", asTier, value.guard.confirmTier);
@@ -651,15 +657,9 @@ function parseConfig(input) {
   value.contract.objective = read(contract, "contract", "objective", asString, "");
   value.contract.allowed = read(contract, "contract", "allowed", asStrings, []);
   value.contract.forbidden = read(contract, "contract", "forbidden", asStrings, []);
-  value.contract.mode = read(contract, "contract", "mode", asMode, value.contract.mode);
+  value.contract.mode = tighten(contract, "contract", value.contract.mode);
   const architecture = section(input, "architecture");
-  value.architecture.mode = read(
-    architecture,
-    "architecture",
-    "mode",
-    asMode,
-    value.architecture.mode
-  );
+  value.architecture.mode = tighten(architecture, "architecture", value.architecture.mode);
   value.architecture.layers = parseLayers(architecture, errors);
   value.architecture.baselineFile = read(
     architecture,
@@ -694,7 +694,7 @@ function parseConfig(input) {
   const cache = section(input, "cache");
   value.cache.ttlSeconds = read(cache, "cache", "ttlSeconds", asPositive, value.cache.ttlSeconds);
   const firewall = section(input, "firewall");
-  value.firewall.mode = read(firewall, "firewall", "mode", asMode, value.firewall.mode);
+  value.firewall.mode = tighten(firewall, "firewall", value.firewall.mode);
   value.firewall.allowHosts = read(firewall, "firewall", "allowHosts", asStrings, []);
   value.firewall.allowProcesses = read(firewall, "firewall", "allowProcesses", asStrings, []);
   return { value, errors };

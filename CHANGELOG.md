@@ -4,6 +4,10 @@
 
 ### Security
 
+- `.agentic-mods/config.json` cannot quieten `mod-firewall`, `architecture-guard` or the change
+  contract: `mode` `observe` is ignored and reported by `/agentic doctor`, and `warn` stays the
+  default. Breaking for repositories that set `observe`.
+
 - `guardian` withholds a tool result it cannot check for secrets instead of passing it on.
 - The default secret files stay protected whatever `.agentic-mods/config.json` says:
   `guard.protectedPaths` only adds to them, and `guard.protectedExceptions` releases only what the
