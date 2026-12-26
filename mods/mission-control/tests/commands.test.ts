@@ -42,3 +42,16 @@ test('mission-control lets a harmless Bash call through', async ($, on) => {
   )
   expect(outcome).toBe('allowed')
 })
+
+test('/subagents off is remembered, and an unknown word says how to use it', async ($, on) => {
+  const saved: unknown[] = []
+  on('store.set', (_$, e) => {
+    saved.push([e.key, e.value])
+    return { value: undefined }
+  })
+  const off = await $.command.run({ ...commandInput('subagents'), args: 'off' })
+  expect(off.text).toContain('no longer opens by itself')
+  expect(saved).toEqual([['open', 'off']])
+  const usage = await $.command.run({ ...commandInput('subagents'), args: 'nope' })
+  expect(usage.text).toContain('Usage')
+})

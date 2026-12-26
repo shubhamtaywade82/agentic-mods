@@ -19,6 +19,28 @@
 - The `backend`, `frontend` and `node-typescript` presets no longer list `turn-replay` and
   `next-steps`.
 
+### Changed
+
+- `mission-control` 0.4.0 is a live pane. It shows the main agent, its subagents and every tool call
+  from the moment each starts, with times that count up each second, and the files Claude is reading
+  and editing, each under the file that imports it. Before, it listed subagents only and redrew only
+  on their events. The clock runs only while something does, and no model is called.
+- `mission-control` now opens its pane by itself, once per session, at the first tool call or
+  subagent. It never takes focus, and a pane you close stays closed. `/subagents off` stops it from
+  opening by itself, in later sessions too, and `/subagents auto` turns it back on. Claude Code gives
+  a pane nobody asked for room only from 144 terminal columns, or 110 once you have opened it
+  yourself. In a narrower terminal the line above the prompt shows the running call instead.
+- `mission-control` shows the current turn. Subagents still at work carry over to the next one. For
+  the whole session, use `/trace-tree`.
+- `/subagents` and `/trace-tree` open their pane while Claude is working. They used to wait for the
+  turn to end.
+
+### Fixed
+
+- `trace` 0.3.0 draws a tool call and a subagent when they start, and counts their time up. It used
+  to draw a call only after it had finished.
+- `trace` marks a tool call that ended in an error as failed. It used to show it as completed.
+
 ## 0.3.0
 
 Every native mod has a new version, so Claude Code now offers installed copies the changes below.

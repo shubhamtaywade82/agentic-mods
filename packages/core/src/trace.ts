@@ -1,14 +1,12 @@
-// Execution trace contracts for the agentic-mods SDK.
+// The execution tree of an agentic run: main agent -> subagents -> tool calls, with parent/child
+// links, per-node status and time, and the files each node touched.
 //
-// A bounded, hierarchical record of what happened during an agentic run:
-// main agent -> subagents -> tool calls, with parent/child links, per-node
-// status, and files touched. Inspired by Mission Control, but extracted as a
-// pure data + store contract independent of Claude Code's reactive UI layer,
-// so any runtime can feed it and any UI can render it.
+// The tree is a plain list of nodes changed only by the pure functions here, so a holder can keep
+// it wherever its host keeps values. `InMemoryTrace` holds one in memory (the trace mod);
+// mission-control keeps one in the engine's session state, where it survives a hot reload.
 //
-// State is BOUNDED: the store caps the number of tracked nodes (default 500)
-// and drops the oldest leaf-first, mirroring the "cap history, don't retain
-// unlimited" design rule from the reference analysis.
+// It is BOUNDED: past the cap (default 500) the oldest leaves are dropped, never the main agent
+// and never a node with children.
 
 /** Status of a node in the execution tree. */
 export type NodeStatus = 'running' | 'completed' | 'failed' | 'cancelled'
@@ -31,15 +29,15 @@ export interface TraceNode {
   readonly parentId: string | null
   /** Tool name for tool nodes, agent role for agent nodes. */
   readonly label: string
-  status: NodeStatus
+  readonly status: NodeStatus
   /** Wall-clock ms, filled when the node completes. */
-  durationMs: number
+  readonly durationMs: number
   /** Files this node touched (agents aggregate their children's touches). */
-  files: FileTouch[]
+  readonly files: FileTouch[]
   /** Free-form detail (denial reason, error message, etc.). */
-  note: string
-  /** When the node started, for ordering and TTL. */
-  startedAt: number
+  readonly note: string
+  /** When the node started, for ordering and running time. */
+  readonly startedAt: number
 }
 
 /** A point-in-time snapshot of the trace, safe to render or serialize. */
@@ -48,156 +46,210 @@ export interface TraceSnapshot {
   readonly edges: ReadonlyArray<{ from: string; to: string }>
 }
 
-/**
- * Bounded store of TraceNodes. The host adapter pushes events as they arrive;
- * readers (commands, UIs) pull snapshots. All mutation goes through `update`
- * so a future host-backed reactive layer can observe it.
- */
-export interface ExecutionTrace {
-  /** Open a new node under `parentId` (or root when null). Returns its id. */
-  open(input: { kind: NodeKind; label: string; parentId?: string | null }): string
-  /** Mark a node complete, failed, or cancelled and record duration + note. */
-  close(id: string, close: { status: NodeStatus; note?: string; durationMs?: number }): void
-  /** Attach a file touch to a node (and bubble to its agent ancestor). */
-  touchFile(id: string, touch: FileTouch): void
-  /** Read a defensive snapshot. */
-  snapshot(): TraceSnapshot
-  /** Look up a single node by id. */
-  get(id: string): TraceNode | undefined
-  /** Reset the store (e.g. on session start). */
-  reset(): void
-}
-
 /** Default cap; older leaves are dropped past this to bound memory. */
 export const DEFAULT_MAX_NODES = 500
 
+export type OpenNode = {
+  readonly id: string
+  readonly kind: NodeKind
+  readonly parentId: string | null
+  readonly label: string
+  readonly at: number
+  readonly files?: FileTouch[]
+}
+
+export type CloseNode = {
+  readonly status: Exclude<NodeStatus, 'running'>
+  readonly at: number
+  readonly note?: string
+}
+
+/** Adds a running node. An id that is there already (a resumed agent) runs again in its place. */
+export function openNode(
+  nodes: readonly TraceNode[],
+  input: OpenNode,
+  maxNodes = DEFAULT_MAX_NODES,
+): TraceNode[] {
+  const node: TraceNode = {
+    id: input.id,
+    kind: input.kind,
+    parentId: input.parentId,
+    label: input.label,
+    status: 'running',
+    durationMs: 0,
+    files: input.files ?? [],
+    note: '',
+    startedAt: input.at,
+  }
+  if (nodes.some((n) => n.id === node.id)) return nodes.map((n) => (n.id === node.id ? node : n))
+  return evict([...nodes, node], maxNodes)
+}
+
+/** Ends a running node. One that has ended keeps the status and time it ended with. */
+export function closeNode(nodes: readonly TraceNode[], id: string, end: CloseNode): TraceNode[] {
+  return nodes.map((n) =>
+    n.id !== id || n.status !== 'running'
+      ? n
+      : {
+          ...n,
+          status: end.status,
+          note: end.note ?? n.note,
+          durationMs: Math.max(0, end.at - n.startedAt),
+        },
+  )
+}
+
+/** Adds a file to a node and to every agent above it, the main agent included. */
+function touchNode(nodes: readonly TraceNode[], id: string, touch: FileTouch): TraceNode[] {
+  const byId = new Map(nodes.map((n) => [n.id, n]))
+  const touched = new Set<string>()
+  let at = byId.get(id)
+  while (at !== undefined && !touched.has(at.id)) {
+    touched.add(at.id)
+    at = byId.get(at.parentId ?? '')
+  }
+  return nodes.map((n) => (touched.has(n.id) ? { ...n, files: [...n.files, touch] } : n))
+}
+
+/** Drops the oldest leaves first once past the cap, never the main node. */
+function evict(nodes: TraceNode[], maxNodes: number): TraceNode[] {
+  const kept = [...nodes]
+  while (kept.length > maxNodes) {
+    const parents = new Set(kept.map((n) => n.parentId))
+    const victim = kept.findIndex((n) => n.kind !== 'main' && !parents.has(n.id))
+    if (victim < 0) break
+    kept.splice(victim, 1)
+  }
+  return kept
+}
+
 /**
- * In-memory reference implementation of ExecutionTrace. Pure TypeScript, no
- * host imports. Nodes are kept in insertion order; the tree is reconstructed
- * from `parentId` on snapshot so the store stays a flat list.
+ * The nodes worth drawing in `max` rows, in order: running ones with the agents above them, then
+ * the newest agents, then the newest tool calls.
  */
-export class InMemoryTrace implements ExecutionTrace {
-  private readonly nodes = new Map<string, TraceNode>()
-  private order: string[] = []
-  private readonly maxNodes: number
+export function fitNodes(nodes: readonly TraceNode[], max: number): TraceNode[] {
+  if (nodes.length <= max) return [...nodes]
+  const byId = new Map(nodes.map((n) => [n.id, n]))
+  const kept = new Set<string>()
+  const keep = (node: TraceNode): void => {
+    const missing: string[] = []
+    let at: TraceNode | undefined = node
+    while (at !== undefined && !kept.has(at.id) && !missing.includes(at.id)) {
+      missing.push(at.id)
+      at = byId.get(at.parentId ?? '')
+    }
+    if (kept.size + missing.length <= max) for (const id of missing) kept.add(id)
+  }
+  const newest = [...nodes].reverse()
+  for (const n of newest) if (n.kind === 'main') keep(n)
+  for (const n of newest) if (n.status === 'running') keep(n)
+  for (const n of newest) if (n.kind === 'agent') keep(n)
+  for (const n of newest) keep(n)
+  return nodes.filter((n) => kept.has(n.id))
+}
+
+/** One tree held in memory. `at` is the caller's clock; left out, the wall clock. */
+export class InMemoryTrace {
+  private nodes: TraceNode[] = []
   private seq = 0
 
-  constructor(maxNodes = DEFAULT_MAX_NODES) {
-    this.maxNodes = maxNodes
-  }
+  constructor(private readonly maxNodes = DEFAULT_MAX_NODES) {}
 
-  open(input: { kind: NodeKind; label: string; parentId?: string | null }): string {
+  /** Open a new node under `parentId` (or root when null). Returns its id. */
+  open(input: { kind: NodeKind; label: string; parentId?: string | null; at?: number }): string {
     const id = input.kind === 'main' ? 'main' : `n${(this.seq += 1)}`
-    const node: TraceNode = {
-      id,
-      kind: input.kind,
-      parentId: input.parentId ?? null,
-      label: input.label,
-      status: 'running',
-      durationMs: 0,
-      files: [],
-      note: '',
-      startedAt: Date.now(),
-    }
-    this.nodes.set(id, node)
-    this.order.push(id)
-    this.evict()
+    this.nodes = openNode(
+      this.nodes,
+      { ...input, id, parentId: input.parentId ?? null, at: input.at ?? Date.now() },
+      this.maxNodes,
+    )
     return id
   }
 
-  close(id: string, close: { status: NodeStatus; note?: string; durationMs?: number }): void {
-    const n = this.nodes.get(id)
-    if (!n) return
-    n.status = close.status
-    if (close.note !== undefined) n.note = close.note
-    n.durationMs = close.durationMs ?? n.durationMs
+  /** Mark a node complete, failed, or cancelled and record duration + note. */
+  close(id: string, end: Omit<CloseNode, 'at'> & { at?: number }): void {
+    this.nodes = closeNode(this.nodes, id, { ...end, at: end.at ?? Date.now() })
   }
 
+  /** Attach a file touch to a node (and bubble to its agent ancestors). */
   touchFile(id: string, touch: FileTouch): void {
-    const n = this.nodes.get(id)
-    if (!n) return
-    n.files = [...n.files, touch]
-    // Bubble up to the nearest agent ancestor (the main agent counts).
-    let parentId = n.parentId
-    while (parentId) {
-      const p = this.nodes.get(parentId)
-      if (!p) break
-      p.files = [...p.files, touch]
-      parentId = p.parentId
-    }
+    this.nodes = touchNode(this.nodes, id, touch)
   }
 
   snapshot(): TraceSnapshot {
-    const nodes = this.order.map((id) => this.nodes.get(id)).filter((n): n is TraceNode => !!n)
-    const edges = nodes
-      .filter((n) => n.parentId !== null)
-      .map((n) => ({ from: n.parentId as string, to: n.id }))
-    return { nodes, edges }
+    const edges = this.nodes.flatMap((n) =>
+      n.parentId === null ? [] : [{ from: n.parentId, to: n.id }],
+    )
+    return { nodes: this.nodes, edges }
   }
 
   get(id: string): TraceNode | undefined {
-    return this.nodes.get(id)
+    return this.nodes.find((n) => n.id === id)
   }
 
+  /** Reset the store (e.g. on session start). */
   reset(): void {
-    this.nodes.clear()
-    this.order = []
+    this.nodes = []
     this.seq = 0
-  }
-
-  /** Drop oldest leaf-first once we exceed the cap. Never evicts the main node. */
-  private evict(): void {
-    while (this.order.length > this.maxNodes) {
-      const victimId = this.order.find((id) => id !== 'main' && !this.hasChildren(id))
-      if (!victimId) break
-      const idx = this.order.indexOf(victimId)
-      this.order.splice(idx, 1)
-      this.nodes.delete(victimId)
-    }
-  }
-
-  private hasChildren(id: string): boolean {
-    for (const n of this.nodes.values()) if (n.parentId === id) return true
-    return false
   }
 }
 
-/** Render a trace snapshot as an indented tree string (for /trace commands). */
-export function renderTree(snap: TraceSnapshot): string {
-  if (snap.nodes.length === 0) return 'trace: (empty)'
+export type TreeLine = { prefix: string; node: TraceNode }
+
+/** The nodes as tree rows in draw order, each with its ├─ / └─ connector prefix. */
+export function treeLines(snap: Pick<TraceSnapshot, 'nodes'>): TreeLine[] {
+  const ids = new Set(snap.nodes.map((n) => n.id))
   const byParent = new Map<string | null, TraceNode[]>()
   for (const n of snap.nodes) {
-    const list = byParent.get(n.parentId) ?? []
-    list.push(n)
-    byParent.set(n.parentId, list)
+    // A node whose parent was dropped is drawn at the root rather than nowhere.
+    const parent = n.parentId !== null && ids.has(n.parentId) ? n.parentId : null
+    byParent.set(parent, [...(byParent.get(parent) ?? []), n])
   }
-  const lines: string[] = ['trace:']
-  const render = (parentId: string | null, depth: number): void => {
+  const lines: TreeLine[] = []
+  const walk = (parentId: string | null, indent: string, isRoot: boolean): void => {
     const children = byParent.get(parentId) ?? []
-    for (const c of children) {
-      const indent = '  '.repeat(depth)
-      const icon = iconFor(c.status)
-      const files = c.files.length > 0 ? ` · ${c.files.length} file(s)` : ''
-      const note = c.note ? ` — ${c.note}` : ''
-      lines.push(
-        `${indent}${icon} ${c.label} [${c.status}${c.durationMs ? ` ${c.durationMs}ms` : ''}]${files}${note}`,
-      )
-      render(c.id, depth + 1)
-    }
+    children.forEach((node, index) => {
+      const isLast = index === children.length - 1
+      lines.push({ prefix: isRoot ? '' : `${indent}${isLast ? '└─ ' : '├─ '}`, node })
+      walk(node.id, isRoot ? '' : `${indent}${isLast ? '   ' : '│  '}`, false)
+    })
   }
-  render(null, 0)
-  return lines.join('\n')
+  walk(null, '', true)
+  return lines
+}
+
+/** How long a node took. A running one counts up to `now` in whole seconds, or says nothing. */
+export function durationLabel(node: TraceNode, now?: number): string {
+  const isRunning = node.status === 'running'
+  if (isRunning ? now === undefined : node.durationMs === 0) return ''
+  const seconds = (isRunning ? Math.max(0, (now ?? 0) - node.startedAt) : node.durationMs) / 1000
+  if (seconds >= 60)
+    return `${Math.floor(seconds / 60)}m ${String(Math.floor(seconds % 60)).padStart(2, '0')}s`
+  return isRunning ? `${Math.floor(seconds)}s` : `${seconds.toFixed(1)}s`
+}
+
+/** Render a trace snapshot as a connector-drawn tree (for /trace-tree in plain text). */
+export function renderTree(snap: TraceSnapshot): string {
+  if (snap.nodes.length === 0) return '(empty)'
+  return treeLines(snap)
+    .map(({ prefix, node }) => {
+      const files = node.files.length > 0 ? ` · ${node.files.length} file(s)` : ''
+      const note = node.note ? ` — ${node.note}` : ''
+      const duration = durationLabel(node)
+      return `${prefix}${iconFor(node.status)} ${node.label}  ${node.status}${duration ? ` ${duration}` : ''}${files}${note}`
+    })
+    .join('\n')
 }
 
 function iconFor(status: NodeStatus): string {
   switch (status) {
     case 'running':
-      return '▸'
+      return '●'
     case 'completed':
       return '✓'
     case 'failed':
       return '✗'
     case 'cancelled':
-      return '·'
+      return '⊘'
   }
 }

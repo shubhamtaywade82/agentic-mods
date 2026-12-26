@@ -6,17 +6,17 @@ A flat counter shows how many calls ran; `trace` records the _shape_ of the run,
 
 ## Commands
 
-- `/trace-tree` — full indented execution tree for the session
+- `/trace-tree` — full indented execution tree for the session, in a live pane; it also opens while Claude is working
 - `/trace-summary` — one-line counts (running/completed/failed, agents, tools, files touched)
 - Spinner suffix shows `running / total nodes (agents, tools)` live
 
 ## Architecture
 
-- `src/lib/trace.ts` — the `ExecutionTrace` contract + `InMemoryTrace` store (pure, runtime-agnostic, bounded to 500 nodes by default with leaf-first eviction)
+- `packages/core/src/trace.ts` — the tree itself (pure, runtime-agnostic, bounded to 500 nodes by default with leaf-first eviction). `mission-control` draws from the same one
 - `src/lib/summary.ts` — event→store mapping helpers + summary stats (pure)
 - `src/register.tsx` — thin adapter wiring host events to the store
 
-The store is pure TypeScript with no `claude-code` import, so the same contract can feed a future developer dashboard (Mission Control style) or any other runtime (Nexum, etc.).
+The pane draws a call or subagent the moment it starts and counts its time up each second. The clock runs only while something does. `mission-control` shows the current turn; `trace` keeps the whole session.
 
 ## Bound memory
 

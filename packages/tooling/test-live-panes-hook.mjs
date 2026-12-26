@@ -21,7 +21,11 @@ export async function update($, a, fn) { return $.state.set(a, fn(await $.state.
 `
 const CWD = '/repo'
 
-globalThis.h = (type, props, ...children) => ({ type, props: props ?? {}, children: children.flat(9) })
+globalThis.h = (type, props, ...children) => ({
+  type,
+  props: props ?? {},
+  children: children.flat(9),
+})
 globalThis.Fragment = 'Fragment'
 
 /** What a drawn tree reads as, one line per row. */
@@ -141,7 +145,9 @@ async function load(mod) {
   const { register } = await import(pathToFileURL(outfile).href)
   register((event, filter, handler) => {
     handlers.push(
-      typeof filter === 'function' ? { event, filter: {}, handler: filter } : { event, filter, handler },
+      typeof filter === 'function'
+        ? { event, filter: {}, handler: filter }
+        : { event, filter, handler },
     )
     return chain
   })
@@ -221,7 +227,9 @@ async function test(mod, label, body) {
     problems.push(`threw ${error instanceof Error ? error.message : String(error)}`)
   }
   if (problems.length > 0) failures.push(label)
-  run(`${mod}: ${label}${problems.map((p) => `\n       ${p}`).join('')}`, { ok: problems.length === 0 })
+  run(`${mod}: ${label}${problems.map((p) => `\n       ${p}`).join('')}`, {
+    ok: problems.length === 0,
+  })
 }
 const has = (text, pattern) => pattern.test(text)
 const show = (text) => `drew:\n${text.replace(/^/gm, '         ')}`
@@ -255,28 +263,36 @@ try {
     await end()
   })
 
-  await mission('a finished, a failed and a refused call say so and keep their time', async (check) => {
-    const s = await session('mission-control')
-    await s.fire('turn.start', { text: 'go', turnId: '1' })
-    const good = await s.begin({ tool: 'Bash', command: 'ls' })
-    const bad = await s.begin({ tool: 'Bash', command: 'false' }, { isError: true, result: 'x' })
-    const refused = await s.begin({ tool: 'Bash', command: 'rm' }, { deny: 'no' })
-    const thrown = await s.begin({ tool: 'Bash', command: 'boom' }, new Error('boom'))
-    await s.$.advance(2000)
-    for (const end of [good, bad, refused]) await end()
-    check((await thrown()).message === 'boom', 'the error did not reach the caller')
-    await s.$.advance(5000)
-    const text = await s.pane()
-    check(has(text, /✓ Bash: ls +2\.0s/), show(text))
-    for (const name of ['false', 'rm', 'boom'])
-      check(has(text, new RegExp(`✗ Bash: ${name} +2\\.0s`)), `${name} is not failed; ${show(text)}`)
-  })
+  await mission(
+    'a finished, a failed and a refused call say so and keep their time',
+    async (check) => {
+      const s = await session('mission-control')
+      await s.fire('turn.start', { text: 'go', turnId: '1' })
+      const good = await s.begin({ tool: 'Bash', command: 'ls' })
+      const bad = await s.begin({ tool: 'Bash', command: 'false' }, { isError: true, result: 'x' })
+      const refused = await s.begin({ tool: 'Bash', command: 'rm' }, { deny: 'no' })
+      const thrown = await s.begin({ tool: 'Bash', command: 'boom' }, new Error('boom'))
+      await s.$.advance(2000)
+      for (const end of [good, bad, refused]) await end()
+      check((await thrown()).message === 'boom', 'the error did not reach the caller')
+      await s.$.advance(5000)
+      const text = await s.pane()
+      check(has(text, /✓ Bash: ls +2\.0s/), show(text))
+      for (const name of ['false', 'rm', 'boom'])
+        check(
+          has(text, new RegExp(`✗ Bash: ${name} +2\\.0s`)),
+          `${name} is not failed; ${show(text)}`,
+        )
+    },
+  )
 
   await mission('the clock rests when nothing runs', async (check) => {
     const s = await session('mission-control')
     check(s.$.timers() === 0, 'a timer runs before any work')
     await s.fire('turn.start', { text: 'go', turnId: '1' })
-    await (await s.begin({ tool: 'Bash', command: 'ls' }))()
+    await (
+      await s.begin({ tool: 'Bash', command: 'ls' })
+    )()
     check(s.$.timers() === 1, `${s.$.timers()} timers while the turn runs`)
     await s.fire('turn.complete', { reason: 'answer', turnId: '1' })
     await s.$.advance(2000)
@@ -302,7 +318,10 @@ try {
     await s.$.advance(4000)
     check(has(await s.pane(), /● Bash: npm test +4s/), show(await s.pane()))
     await end()
-    check(has(await s.pane(), /✓ Bash: npm test +4\.0s/), `the call from before the reload never closed; ${show(await s.pane())}`)
+    check(
+      has(await s.pane(), /✓ Bash: npm test +4\.0s/),
+      `the call from before the reload never closed; ${show(await s.pane())}`,
+    )
   })
 
   await mission('subagents and their calls nest under whoever started them', async (check) => {
@@ -383,8 +402,15 @@ try {
       },
     })
     await s.fire('turn.start', { text: 'go', turnId: '1' })
-    for (const file of ['src/auth/session.ts', 'src/login.ts', 'app/services/signup.rb', 'app/models/user.rb'])
-      await (await s.begin({ tool: 'Read', file_path: `${CWD}/${file}` }))()
+    for (const file of [
+      'src/auth/session.ts',
+      'src/login.ts',
+      'app/services/signup.rb',
+      'app/models/user.rb',
+    ])
+      await (
+        await s.begin({ tool: 'Read', file_path: `${CWD}/${file}` })
+      )()
     const text = await s.pane()
     check(has(text, /login\.ts.*\n.*└─▶ .*session\.ts/), show(text))
     check(has(text, /signup\.rb.*\n.*└─▶ .*user\.rb/), show(text))
@@ -395,7 +421,9 @@ try {
     await s.fire('turn.start', { text: 'go', turnId: '1' })
     const old = await s.begin({ tool: 'Bash', command: 'server' })
     for (let i = 0; i < 80; i++)
-      await (await s.begin({ tool: 'Read', file_path: `${CWD}/f${i}.md` }))()
+      await (
+        await s.begin({ tool: 'Read', file_path: `${CWD}/f${i}.md` })
+      )()
     const text = await s.pane(24)
     check(text.split('\n').length <= 24, `${text.split('\n').length} rows in a 24-row pane`)
     check(has(text, /● Bash: server/), `the running call scrolled away; ${show(text)}`)
@@ -409,33 +437,51 @@ try {
     await s.fire('turn.start', { text: 'hello', turnId: '1' })
     await s.$.settle()
     check(s.$.seen.opens.length === 0, 'opened for a turn that did no work')
-    await (await s.begin({ tool: 'Bash', command: 'ls' }))()
+    await (
+      await s.begin({ tool: 'Bash', command: 'ls' })
+    )()
     check(s.$.seen.opens.length === 1, `opened ${s.$.seen.opens.length} times`)
     check(s.$.seen.opens[0]?.id === 'mission-control', 'opened another pane')
     check(!('focus' in (s.$.seen.opens[0] ?? {})), 'took focus')
     // The person closes it: nothing tells the mod to open it again.
-    await (await s.begin({ tool: 'Bash', command: 'ls' }))()
+    await (
+      await s.begin({ tool: 'Bash', command: 'ls' })
+    )()
     await s.fire('turn.start', { text: 'more', turnId: '2' })
     await s.spawn('a1', 'job')
     await s.reload()
-    await (await s.begin({ tool: 'Bash', command: 'ls' }))()
+    await (
+      await s.begin({ tool: 'Bash', command: 'ls' })
+    )()
     check(s.$.seen.opens.length === 1, 'opened again after the person closed it')
     await s.fire('command.run', { command: 'subagents', args: '' })
     check(s.$.seen.opens.length === 2, '/subagents did not open it')
+    const early = await session('mission-control')
+    await early.fire('command.run', { command: 'subagents', args: '' })
+    await (
+      await early.begin({ tool: 'Bash', command: 'ls' })
+    )()
+    check(early.$.seen.opens.length === 1, 'opened again after the person had opened it')
   })
 
   await mission('/subagents off keeps it closed, and auto turns it back on', async (check) => {
     const s = await session('mission-control')
     const off = await s.fire('command.run', { command: 'subagents', args: 'off' })
     check(/off|by itself/i.test(off.text) && s.$.seen.opens.length === 0, 'off opened the pane')
-    await (await s.begin({ tool: 'Bash', command: 'ls' }))()
+    await (
+      await s.begin({ tool: 'Bash', command: 'ls' })
+    )()
     await s.spawn('a1', 'job')
     check(s.$.seen.opens.length === 0, 'opened although it is off')
     const later = await session('mission-control', { stored: { open: 'off' } })
-    await (await later.begin({ tool: 'Bash', command: 'ls' }))()
+    await (
+      await later.begin({ tool: 'Bash', command: 'ls' })
+    )()
     check(later.$.seen.opens.length === 0, 'a later session forgot the choice')
     await s.fire('command.run', { command: 'subagents', args: 'auto' })
-    await (await s.begin({ tool: 'Bash', command: 'ls' }))()
+    await (
+      await s.begin({ tool: 'Bash', command: 'ls' })
+    )()
     check(s.$.seen.opens.length === 1, 'auto did not turn it back on')
     const usage = await s.fire('command.run', { command: 'subagents', args: 'nope' })
     check(/usage/i.test(usage.text), `an unknown word answered: ${usage.text}`)
@@ -493,7 +539,10 @@ try {
   await trace('one clock, and none when idle', async (check) => {
     const s = await session('trace')
     check(s.$.timers() === 0, 'a timer runs before any work')
-    const ends = [await s.begin({ tool: 'Bash', command: 'a' }), await s.begin({ tool: 'Bash', command: 'b' })]
+    const ends = [
+      await s.begin({ tool: 'Bash', command: 'a' }),
+      await s.begin({ tool: 'Bash', command: 'b' }),
+    ]
     check(s.$.timers() === 1, `${s.$.timers()} timers for two calls`)
     await s.reload()
     ends.push(await s.begin({ tool: 'Bash', command: 'c' }))

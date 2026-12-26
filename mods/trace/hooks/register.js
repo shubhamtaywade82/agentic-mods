@@ -1,84 +1,121 @@
-// mods/trace/src/lib/trace.ts
+// packages/core/src/paths.ts
+var STATE_DIR = ".agentic-mods";
+
+// packages/core/src/util.ts
+function errorMessage(error) {
+  if (error instanceof Error) return error.message;
+  if (typeof error === "string") return error;
+  return "unknown error";
+}
+async function registerCommand(host, spec) {
+  try {
+    await host.command.register(spec);
+    return true;
+  } catch (error) {
+    host.ui.toast(`/${spec.name} is unavailable: ${errorMessage(error)}`);
+    return false;
+  }
+}
+
+// packages/core/src/config.ts
+var CONFIG_PATH = `${STATE_DIR}/config.json`;
+
+// packages/core/src/hash.ts
+var encoder = new TextEncoder();
+
+// packages/core/src/trace.ts
 var DEFAULT_MAX_NODES = 500;
+function openNode(nodes, input, maxNodes = DEFAULT_MAX_NODES) {
+  const node = {
+    id: input.id,
+    kind: input.kind,
+    parentId: input.parentId,
+    label: input.label,
+    status: "running",
+    durationMs: 0,
+    files: input.files ?? [],
+    note: "",
+    startedAt: input.at
+  };
+  if (nodes.some((n) => n.id === node.id)) return nodes.map((n) => n.id === node.id ? node : n);
+  return evict([...nodes, node], maxNodes);
+}
+function closeNode(nodes, id, end) {
+  return nodes.map(
+    (n) => n.id !== id || n.status !== "running" ? n : {
+      ...n,
+      status: end.status,
+      note: end.note ?? n.note,
+      durationMs: Math.max(0, end.at - n.startedAt)
+    }
+  );
+}
+function touchNode(nodes, id, touch) {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const touched = /* @__PURE__ */ new Set();
+  let at = byId.get(id);
+  while (at !== void 0 && !touched.has(at.id)) {
+    touched.add(at.id);
+    at = byId.get(at.parentId ?? "");
+  }
+  return nodes.map((n) => touched.has(n.id) ? { ...n, files: [...n.files, touch] } : n);
+}
+function evict(nodes, maxNodes) {
+  const kept = [...nodes];
+  while (kept.length > maxNodes) {
+    const parents = new Set(kept.map((n) => n.parentId));
+    const victim = kept.findIndex((n) => n.kind !== "main" && !parents.has(n.id));
+    if (victim < 0) break;
+    kept.splice(victim, 1);
+  }
+  return kept;
+}
 var InMemoryTrace = class {
-  nodes = /* @__PURE__ */ new Map();
-  order = [];
-  maxNodes;
-  seq = 0;
   constructor(maxNodes = DEFAULT_MAX_NODES) {
     this.maxNodes = maxNodes;
   }
+  maxNodes;
+  nodes = [];
+  seq = 0;
+  /** Open a new node under `parentId` (or root when null). Returns its id. */
   open(input) {
     const id = input.kind === "main" ? "main" : `n${this.seq += 1}`;
-    const node = {
-      id,
-      kind: input.kind,
-      parentId: input.parentId ?? null,
-      label: input.label,
-      status: "running",
-      durationMs: 0,
-      files: [],
-      note: "",
-      startedAt: Date.now()
-    };
-    this.nodes.set(id, node);
-    this.order.push(id);
-    this.evict();
+    this.nodes = openNode(
+      this.nodes,
+      { ...input, id, parentId: input.parentId ?? null, at: input.at ?? Date.now() },
+      this.maxNodes
+    );
     return id;
   }
-  close(id, close) {
-    const n = this.nodes.get(id);
-    if (!n || n.status !== "running") return;
-    n.status = close.status;
-    if (close.note !== void 0) n.note = close.note;
-    n.durationMs = close.durationMs ?? Date.now() - n.startedAt;
+  /** Mark a node complete, failed, or cancelled and record duration + note. */
+  close(id, end) {
+    this.nodes = closeNode(this.nodes, id, { ...end, at: end.at ?? Date.now() });
   }
+  /** Attach a file touch to a node (and bubble to its agent ancestors). */
   touchFile(id, touch) {
-    const n = this.nodes.get(id);
-    if (!n) return;
-    n.files = [...n.files, touch];
-    let parentId = n.parentId;
-    while (parentId) {
-      const p = this.nodes.get(parentId);
-      if (!p) break;
-      p.files = [...p.files, touch];
-      parentId = p.parentId;
-    }
+    this.nodes = touchNode(this.nodes, id, touch);
   }
   snapshot() {
-    const nodes = this.order.map((id) => this.nodes.get(id)).filter((n) => !!n);
-    const edges = nodes.filter((n) => n.parentId !== null).map((n) => ({ from: n.parentId, to: n.id }));
-    return { nodes, edges };
+    const edges = this.nodes.flatMap(
+      (n) => n.parentId === null ? [] : [{ from: n.parentId, to: n.id }]
+    );
+    return { nodes: this.nodes, edges };
   }
   get(id) {
-    return this.nodes.get(id);
+    return this.nodes.find((n) => n.id === id);
   }
+  /** Reset the store (e.g. on session start). */
   reset() {
-    this.nodes.clear();
-    this.order = [];
+    this.nodes = [];
     this.seq = 0;
-  }
-  /** Drop oldest leaf-first once we exceed the cap. Never evicts the main node. */
-  evict() {
-    while (this.order.length > this.maxNodes) {
-      const victimId = this.order.find((id) => id !== "main" && !this.hasChildren(id));
-      if (!victimId) break;
-      const idx = this.order.indexOf(victimId);
-      this.order.splice(idx, 1);
-      this.nodes.delete(victimId);
-    }
-  }
-  hasChildren(id) {
-    for (const n of this.nodes.values()) if (n.parentId === id) return true;
-    return false;
   }
 };
 function treeLines(snap) {
+  const ids = new Set(snap.nodes.map((n) => n.id));
   const byParent = /* @__PURE__ */ new Map();
   for (const n of snap.nodes) {
-    const list = byParent.get(n.parentId) ?? [];
-    list.push(n);
-    byParent.set(n.parentId, list);
+    const parent = n.parentId !== null && ids.has(n.parentId) ? n.parentId : null;
+    byParent.set(parent, [...byParent.get(parent) ?? [], n]);
   }
   const lines = [];
   const walk = (parentId, indent, isRoot) => {
@@ -92,9 +129,13 @@ function treeLines(snap) {
   walk(null, "", true);
   return lines;
 }
-function durationLabel(node) {
-  if (node.status === "running" || node.durationMs === 0) return "";
-  return `${(node.durationMs / 1e3).toFixed(1)}s`;
+function durationLabel(node, now) {
+  const isRunning = node.status === "running";
+  if (isRunning ? now === void 0 : node.durationMs === 0) return "";
+  const seconds = (isRunning ? Math.max(0, (now ?? 0) - node.startedAt) : node.durationMs) / 1e3;
+  if (seconds >= 60)
+    return `${Math.floor(seconds / 60)}m ${String(Math.floor(seconds % 60)).padStart(2, "0")}s`;
+  return isRunning ? `${Math.floor(seconds)}s` : `${seconds.toFixed(1)}s`;
 }
 function renderTree(snap) {
   if (snap.nodes.length === 0) return "(empty)";
@@ -189,42 +230,29 @@ function summarize(trace2) {
 function traceSpinnerSuffix(s) {
   return ` · trace: ${s.running} running / ${s.total} nodes (${s.agents} agents, ${s.tools} tools)`;
 }
-function openTool(trace2, parentId, tool, command) {
-  return trace2.open({ kind: "tool", label: toolLabel(tool, command), parentId });
+function openTool(trace2, parentId, tool, command, at) {
+  const label = toolLabel(tool, command);
+  return trace2.open({
+    kind: "tool",
+    label,
+    parentId,
+    ...at !== void 0 && { at }
+  });
 }
-function openAgent(trace2, parentId, subagentType, description) {
+function openAgent(trace2, parentId, subagentType, description, at) {
   const role = typeof subagentType === "string" && subagentType.length > 0 ? subagentType : "agent";
   const label = typeof description === "string" && description.length > 0 ? `${role}: ${description.slice(0, 50)}` : role;
-  return trace2.open({ kind: "agent", label, parentId });
+  return trace2.open({
+    kind: "agent",
+    label,
+    parentId,
+    ...at !== void 0 && { at }
+  });
 }
-
-// packages/core/src/paths.ts
-var STATE_DIR = ".agentic-mods";
-
-// packages/core/src/util.ts
-function errorMessage(error) {
-  if (error instanceof Error) return error.message;
-  if (typeof error === "string") return error;
-  return "unknown error";
-}
-async function registerCommand(host, spec) {
-  try {
-    await host.command.register(spec);
-    return true;
-  } catch (error) {
-    host.ui.toast(`/${spec.name} is unavailable: ${errorMessage(error)}`);
-    return false;
-  }
-}
-
-// packages/core/src/config.ts
-var CONFIG_PATH = `${STATE_DIR}/config.json`;
-
-// packages/core/src/hash.ts
-var encoder = new TextEncoder();
 
 // mods/trace/src/register.tsx
 var PANE = "trace";
+var TICK_MS = 1e3;
 var trace = new InMemoryTrace();
 var openTools = /* @__PURE__ */ new Map();
 var agentNodes = /* @__PURE__ */ new Map();
@@ -234,44 +262,73 @@ function strField(e, key) {
   const v = e[key];
   return typeof v === "string" && v.length > 0 ? v : void 0;
 }
+var ticker;
+function isWorking() {
+  return trace.snapshot().nodes.some((node) => node.kind !== "main" && node.status === "running");
+}
+function stopClock() {
+  ticker?.cancel();
+  ticker = void 0;
+}
+function drawLive($) {
+  $.ui.invalidate("ui.render");
+  ticker ??= $.clock.every(TICK_MS, () => {
+    if (!isWorking()) return stopClock();
+    $.ui.invalidate("ui.render");
+  });
+}
 function register(on) {
   on("session.start", async ($, e, next) => {
     await registerCommand($, {
       name: "trace-tree",
-      description: "Show the hierarchical execution tree for this session"
+      description: "Show the hierarchical execution tree for this session",
+      immediate: true
     });
     await registerCommand($, {
       name: "trace-summary",
       description: "One-line summary of the execution tree (counts, running nodes)"
     });
+    stopClock();
     trace.reset();
     openTools.clear();
     agentNodes.clear();
     mainId = trace.open({ kind: "main", label: "main", parentId: null });
     return next(e);
   });
-  on("agent.spawn", async (_$, e, next) => {
+  on("agent.spawn", async ($, e, next) => {
     const parentId = agentNodes.get(strField(e, "parentAgentId") ?? "") ?? mainId;
-    const id = openAgent(trace, parentId, strField(e, "subagentType"), strField(e, "description"));
+    const id = openAgent(
+      trace,
+      parentId,
+      strField(e, "subagentType"),
+      strField(e, "description"),
+      await $.clock.now()
+    );
+    drawLive($);
     const res = await next(e);
     const agentId = strField(res, "agentId");
     if (agentId) agentNodes.set(agentId, id);
-    else trace.close(id, { status: "failed", note: strField(res, "deny") ?? "not started" });
+    else {
+      const note = strField(res, "deny") ?? "not started";
+      trace.close(id, { status: "failed", note, at: await $.clock.now() });
+    }
     return res;
   });
   on("tool.call", async ($, e, next) => {
     const parentId = agentNodes.get(strField(e, "agentId") ?? "") ?? mainId;
-    const id = openTool(trace, parentId, strField(e, "tool"), strField(e, "command"));
+    const at = await $.clock.now();
+    const id = openTool(trace, parentId, strField(e, "tool"), strField(e, "command"), at);
     openTools.set(id, strField(e, "agentId"));
     const touch = fileTouchFromTool(strField(e, "tool"), strField(e, "file_path"));
     if (touch) trace.touchFile(id, touch);
+    drawLive($);
     try {
       const res = await next(e);
-      const failed = typeof res === "object" && res !== null && ("error" in res || "deny" in res);
-      trace.close(id, { status: failed ? "failed" : "completed" });
+      const failed = res.deny !== void 0 || res.isError === true;
+      trace.close(id, { status: failed ? "failed" : "completed", at: await $.clock.now() });
       return res;
     } catch (err) {
-      trace.close(id, { status: "failed", note: String(err) });
+      trace.close(id, { status: "failed", note: String(err), at: await $.clock.now() });
       throw err;
     } finally {
       openTools.delete(id);
@@ -279,15 +336,16 @@ function register(on) {
     }
   });
   on("turn.complete", async ($, e, next) => {
+    const at = await $.clock.now();
     const agentId = strField(e, "agentId");
     const agentNode = agentNodes.get(agentId ?? "");
     if (agentNode) {
-      trace.close(agentNode, { status: "completed" });
+      trace.close(agentNode, { status: "completed", at });
       agentNodes.delete(agentId);
     } else {
       for (const [id, owner] of openTools) {
         if (owner !== agentId) continue;
-        trace.close(id, { status: "cancelled", note: "open at turn.complete" });
+        trace.close(id, { status: "cancelled", note: "open at turn.complete", at });
         openTools.delete(id);
       }
     }
@@ -312,6 +370,7 @@ function register(on) {
     if (lines.length === 0)
       return empty(kit, "Nothing has run yet.", "work in the session, then /trace-tree");
     const s = summarize(trace);
+    const now = await $.clock.now();
     return /* @__PURE__ */ h(Box, { flexDirection: "column" }, header(kit, {
       title: "Trace",
       meta: `${s.agents} agent(s) · ${s.tools} tool(s)`,
@@ -322,7 +381,7 @@ function register(on) {
       )
     }), lines.map(({ prefix, node }) => {
       const look = statusLook(node.status);
-      return /* @__PURE__ */ h(Box, { key: node.id, flexDirection: "row", justifyContent: "space-between" }, /* @__PURE__ */ h(Text, { wrap: "truncate-end" }, /* @__PURE__ */ h(Text, { dimColor: true }, prefix), /* @__PURE__ */ h(Text, { color: look.tone }, look.glyph, " "), /* @__PURE__ */ h(Text, { weight: node.kind === "tool" ? "regular" : "bold" }, node.label), node.files.length > 0 ? /* @__PURE__ */ h(Text, { dimColor: true }, `  ${node.files.length} file(s)`) : null), /* @__PURE__ */ h(Text, { dimColor: true }, durationLabel(node)));
+      return /* @__PURE__ */ h(Box, { key: node.id, flexDirection: "row", justifyContent: "space-between" }, /* @__PURE__ */ h(Text, { wrap: "truncate-end" }, /* @__PURE__ */ h(Text, { dimColor: true }, prefix), /* @__PURE__ */ h(Text, { color: look.tone }, look.glyph, " "), /* @__PURE__ */ h(Text, { weight: node.kind === "tool" ? "regular" : "bold" }, node.label), node.files.length > 0 ? /* @__PURE__ */ h(Text, { dimColor: true }, `  ${node.files.length} file(s)`) : null), /* @__PURE__ */ h(Text, { dimColor: true }, durationLabel(node, node.kind === "main" ? void 0 : now)));
     }));
   });
   on("command.run", { command: "trace-summary" }, async () => {

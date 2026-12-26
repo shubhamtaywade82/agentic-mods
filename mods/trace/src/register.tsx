@@ -1,5 +1,11 @@
-import type { On } from 'claude-code'
-import { InMemoryTrace, durationLabel, renderTree, treeLines } from './lib/trace'
+import type { EngineInterface, On, Timer } from 'claude-code'
+import {
+  InMemoryTrace,
+  durationLabel,
+  registerCommand,
+  renderTree,
+  treeLines,
+} from '@agentic-mods/core'
 import { chip, empty, header, statusLook } from '../../../packages/core/src/ui'
 import {
   openAgent,
@@ -8,9 +14,9 @@ import {
   traceSpinnerSuffix,
   fileTouchFromTool,
 } from './lib/summary'
-import { registerCommand } from '@agentic-mods/core'
 
 const PANE = 'trace'
+const TICK_MS = 1000
 const trace = new InMemoryTrace()
 // Open tool node -> the subagent running it; undefined for the main agent.
 const openTools = new Map<string, string | undefined>()
@@ -24,16 +30,40 @@ function strField(e: unknown, key: string): string | undefined {
   return typeof v === 'string' && v.length > 0 ? v : undefined
 }
 
+// Counts running times up. It is there only while something runs; a reload drops it.
+let ticker: Timer | undefined
+
+/** True while a tool or a subagent runs. The main node stays open for the whole session. */
+function isWorking(): boolean {
+  return trace.snapshot().nodes.some((node) => node.kind !== 'main' && node.status === 'running')
+}
+
+function stopClock(): void {
+  ticker?.cancel()
+  ticker = undefined
+}
+
+/** Draws what just started, and again each second until nothing runs. */
+function drawLive($: EngineInterface): void {
+  $.ui.invalidate('ui.render')
+  ticker ??= $.clock.every(TICK_MS, () => {
+    if (!isWorking()) return stopClock()
+    $.ui.invalidate('ui.render')
+  })
+}
+
 export function register(on: On): void {
   on('session.start', async ($, e, next) => {
     await registerCommand($, {
       name: 'trace-tree',
       description: 'Show the hierarchical execution tree for this session',
+      immediate: true,
     })
     await registerCommand($, {
       name: 'trace-summary',
       description: 'One-line summary of the execution tree (counts, running nodes)',
     })
+    stopClock()
     trace.reset()
     openTools.clear()
     agentNodes.clear()
@@ -41,29 +71,41 @@ export function register(on: On): void {
     return next(e)
   })
 
-  on('agent.spawn', async (_$, e, next) => {
+  on('agent.spawn', async ($, e, next) => {
     const parentId = agentNodes.get(strField(e, 'parentAgentId') ?? '') ?? mainId
-    const id = openAgent(trace, parentId, strField(e, 'subagentType'), strField(e, 'description'))
+    const id = openAgent(
+      trace,
+      parentId,
+      strField(e, 'subagentType'),
+      strField(e, 'description'),
+      await $.clock.now(),
+    )
+    drawLive($)
     const res = await next(e)
     const agentId = strField(res, 'agentId')
     if (agentId) agentNodes.set(agentId, id)
-    else trace.close(id, { status: 'failed', note: strField(res, 'deny') ?? 'not started' })
+    else {
+      const note = strField(res, 'deny') ?? 'not started'
+      trace.close(id, { status: 'failed', note, at: await $.clock.now() })
+    }
     return res
   })
 
   on('tool.call', async ($, e, next) => {
     const parentId = agentNodes.get(strField(e, 'agentId') ?? '') ?? mainId
-    const id = openTool(trace, parentId, strField(e, 'tool'), strField(e, 'command'))
+    const at = await $.clock.now()
+    const id = openTool(trace, parentId, strField(e, 'tool'), strField(e, 'command'), at)
     openTools.set(id, strField(e, 'agentId'))
     const touch = fileTouchFromTool(strField(e, 'tool'), strField(e, 'file_path'))
     if (touch) trace.touchFile(id, touch)
+    drawLive($)
     try {
       const res = await next(e)
-      const failed = typeof res === 'object' && res !== null && ('error' in res || 'deny' in res)
-      trace.close(id, { status: failed ? 'failed' : 'completed' })
+      const failed = res.deny !== undefined || res.isError === true
+      trace.close(id, { status: failed ? 'failed' : 'completed', at: await $.clock.now() })
       return res
     } catch (err) {
-      trace.close(id, { status: 'failed', note: String(err) })
+      trace.close(id, { status: 'failed', note: String(err), at: await $.clock.now() })
       throw err
     } finally {
       openTools.delete(id)
@@ -72,16 +114,17 @@ export function register(on: On): void {
   })
 
   on('turn.complete', async ($, e, next) => {
+    const at = await $.clock.now()
     const agentId = strField(e, 'agentId')
     const agentNode = agentNodes.get(agentId ?? '')
     if (agentNode) {
-      trace.close(agentNode, { status: 'completed' })
+      trace.close(agentNode, { status: 'completed', at })
       agentNodes.delete(agentId as string)
     } else {
       // Only the tools of the agent whose turn ended: another agent's may still be running.
       for (const [id, owner] of openTools) {
         if (owner !== agentId) continue
-        trace.close(id, { status: 'cancelled', note: 'open at turn.complete' })
+        trace.close(id, { status: 'cancelled', note: 'open at turn.complete', at })
         openTools.delete(id)
       }
     }
@@ -109,6 +152,7 @@ export function register(on: On): void {
     if (lines.length === 0)
       return empty(kit, 'Nothing has run yet.', 'work in the session, then /trace-tree')
     const s = summarize(trace)
+    const now = await $.clock.now()
     return (
       <Box flexDirection="column">
         {header(kit, {
@@ -135,7 +179,7 @@ export function register(on: On): void {
                   <Text dimColor>{`  ${node.files.length} file(s)`}</Text>
                 ) : null}
               </Text>
-              <Text dimColor>{durationLabel(node)}</Text>
+              <Text dimColor>{durationLabel(node, node.kind === 'main' ? undefined : now)}</Text>
             </Box>
           )
         })}
