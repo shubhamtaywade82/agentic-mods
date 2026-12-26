@@ -580,7 +580,9 @@ function defaultConfig() {
     firewall: {
       mode: "warn",
       allowHosts: [],
-      allowProcesses: []
+      allowProcesses: [],
+      allowEnv: [],
+      allowSockets: []
     }
   };
 }
@@ -721,6 +723,8 @@ function parseConfig(input) {
   value.firewall.mode = read(firewall, "firewall", "mode", asMode, value.firewall.mode);
   value.firewall.allowHosts = read(firewall, "firewall", "allowHosts", asStrings, []);
   value.firewall.allowProcesses = read(firewall, "firewall", "allowProcesses", asStrings, []);
+  value.firewall.allowEnv = read(firewall, "firewall", "allowEnv", asStrings, []);
+  value.firewall.allowSockets = read(firewall, "firewall", "allowSockets", asStrings, []);
   return { value, errors };
 }
 function parseCommands(commands, errors) {
@@ -786,6 +790,133 @@ async function loadConfig(read) {
 // packages/core/src/hash.ts
 var encoder = new TextEncoder();
 
+// packages/core/src/launch-policy.ts
+var HEAD = "git rev-parse HEAD";
+var STATUS = "git status --porcelain=v1 -z --untracked-files=all";
+var KIT_VERSION = "kit --version";
+var STATE_ROOT = "kit state-root --json";
+var GRANTS = {
+  "architecture-guard": { commands: ["git ls-files -z"] },
+  "contract-compatibility-guard": { commandsIn: "compat.json" },
+  "evidence-gate": {
+    commands: [
+      HEAD,
+      STATUS,
+      "git [-C] rev-parse --show-toplevel",
+      "git [-C] hash-object -- <paths>",
+      // Aliases are read so a gate can follow them.
+      "git [-C] config --get <alias>",
+      "gh alias list",
+      "kit verify --strength --json"
+    ],
+    commandsIn: "config.json"
+  },
+  guardian: { commands: ["git diff --cached"] },
+  "kit-bridge": {
+    commands: [
+      "git diff --name-only HEAD",
+      "git ls-files --others --exclude-standard",
+      KIT_VERSION,
+      "kit context --json",
+      "kit context --json --files <word>",
+      "kit review <word> verdict --json"
+    ]
+  },
+  "observability-verifier": { declaredHosts: true },
+  "regression-orchestrator": { commands: [STATUS], commandsIn: "regression.json" },
+  "release-conductor": {
+    commands: [STATUS, "git describe --tags --abbrev=0", "git diff --name-only -z <word>"]
+  },
+  "rfe-explorer": {
+    commands: [HEAD, KIT_VERSION, STATE_ROOT, "kit code search --args <value> --project <word>"]
+  },
+  "secret-guard": {
+    commands: [
+      "git diff",
+      "git diff --cached",
+      "git log -p --format= --all --not --remotes"
+    ]
+  },
+  "tdd-conductor": {
+    commands: [
+      KIT_VERSION,
+      STATE_ROOT,
+      "kit tdd-gate status --json",
+      "kit tdd-gate status --json --host-strictness <word>"
+    ],
+    commandsIn: "tdd.json"
+  },
+  "test-impact": { commands: [STATUS, "git ls-files -z"] },
+  verify: { commandsIn: "config.json" },
+  "workflow-conductor": {
+    commands: [
+      KIT_VERSION,
+      "kit next <word> --json",
+      "kit feature|fix <word> start|verify|run",
+      "kit feature|fix <word> red|green|refactor <word>",
+      "kit work route <word> --json",
+      "kit work orchestrate <word> --json"
+    ]
+  },
+  "worktree-orchestrator": {
+    commands: ["git worktree list --porcelain", "git [-C] status --porcelain=v1 -z"]
+  }
+};
+var isWord = (word) => word !== "" && !word.startsWith("-");
+function matches(shape, argv) {
+  let at = 0;
+  for (const part of shape.split(" ")) {
+    if (part === "[-C]") {
+      while (argv[at] === "-C" && isWord(argv[at + 1] ?? "")) at += 2;
+      continue;
+    }
+    if (part === "<paths>") return at < argv.length;
+    const word = argv[at++];
+    if (word === void 0) return false;
+    if (part === "<word>") {
+      if (!isWord(word)) return false;
+    } else if (part === "<alias>") {
+      if (!word.startsWith("alias.")) return false;
+    } else if (part !== "<value>" && !part.split("|").includes(word)) return false;
+  }
+  return at === argv.length;
+}
+function grantOf(mod) {
+  return Object.hasOwn(GRANTS, mod) ? GRANTS[mod] ?? {} : {};
+}
+function isExemptOrigin(origin) {
+  return origin.tier === "builtin" || origin.tier === "core" && origin.plugin === "engine";
+}
+function argvList(values) {
+  return values.filter(
+    (value) => Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === "string")
+  );
+}
+var record = (value) => typeof value === "object" && value !== null ? value : {};
+function declaredCommands(file, parsed) {
+  if (file === "config.json") return [];
+  if (file === "tdd.json") return argvList([record(parsed)["command"]]);
+  const commands = file === "compat.json" ? parsed : record(parsed)["commands"];
+  return argvList(Object.values(record(commands)));
+}
+function declaredHosts(parsed) {
+  if (!Array.isArray(parsed)) return [];
+  return parsed.flatMap((check) => {
+    try {
+      return [new URL(String(record(check)["url"])).host];
+    } catch {
+      return [];
+    }
+  });
+}
+function grantCovers(grant, argv, declared) {
+  if (grant.commands?.some((shape) => matches(shape, argv))) return true;
+  const extra = grant.commandsIn === "tdd.json" ? 1 : 0;
+  return declared.some(
+    (command) => argv.length === command.length + extra && command.every((word, index) => argv[index] === word) && (extra === 0 || !(argv[command.length] ?? "").startsWith("-"))
+  );
+}
+
 // packages/core/src/log.ts
 var SECRET_PATTERNS = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
@@ -819,9 +950,9 @@ function appendJsonLine(existing, line, cap) {
   return `${kept.join("\n")}
 `;
 }
-function auditLine(record, at) {
+function auditLine(record2, at) {
   const safe = { at: new Date(at).toISOString() };
-  for (const [key, value] of Object.entries(record)) {
+  for (const [key, value] of Object.entries(record2)) {
     safe[key] = typeof value === "string" ? truncate(redact(value), 2e3) : value;
   }
   return JSON.stringify(safe);
@@ -939,10 +1070,7 @@ function hostOf(url) {
     return "";
   }
 }
-function executableOf(argv) {
-  return (argv[0] ?? "").replace(/^.*\//, "");
-}
-async function audit($, record) {
+async function appendAudit($, record2) {
   const path = stateRelativePath("audit/firewall.jsonl");
   let existing;
   try {
@@ -950,44 +1078,82 @@ async function audit($, record) {
   } catch {
     existing = "";
   }
-  await $.fs.write(path, appendJsonLine(existing, auditLine(record, Date.now()), AUDIT_CAP));
+  await $.fs.write(path, appendJsonLine(existing, auditLine(record2, Date.now()), AUDIT_CAP));
 }
-async function decide($, kind, origin, target, allowed2) {
-  if (origin === "engine" || isTrustedMod(origin)) return null;
-  const config = (await loadConfig((path) => $.fs.read(path))).value.firewall;
-  const isAllowed = allowed2.includes(target);
-  await audit($, { plugin: PLUGIN, kind, origin, target, allowed: isAllowed, mode: config.mode });
-  if (isAllowed || config.mode === "observe") return null;
-  const message = `mod-firewall: ${origin} may not ${kind === "http" ? "reach" : "start"} ${target}. Add it to .agentic-mods/config.json under firewall to allow it.`;
-  if (config.mode === "warn") {
+var lastAudit = Promise.resolve();
+async function audit($, record2) {
+  const write = lastAudit.then(() => appendAudit($, record2));
+  lastAudit = write.catch(() => void 0);
+  await write;
+}
+async function firewallConfig($) {
+  return (await loadConfig((path) => $.fs.read(path))).value;
+}
+async function operatorFile($, name) {
+  try {
+    return JSON.parse(await $.fs.read(stateRelativePath(name)));
+  } catch {
+    return null;
+  }
+}
+async function isGranted($, origin, argv, config) {
+  const grant = grantOf(origin);
+  const file = grant.commandsIn;
+  let declared = [];
+  if (file === "config.json") {
+    declared = Object.values(config.evidence.commands).flatMap((list) => list ?? []);
+  } else if (file !== void 0) {
+    declared = declaredCommands(file, await operatorFile($, file));
+  }
+  return grantCovers(grant, argv, declared);
+}
+async function rule($, mode, record2, problem) {
+  await audit($, { plugin: PLUGIN, ...record2, allowed: problem === null, mode });
+  if (problem === null || mode === "observe") return null;
+  const message = `mod-firewall: ${record2.origin} ${problem}. Allow it in .agentic-mods/config.json under firewall.`;
+  if (mode === "warn") {
     $.ui.toast(truncate(message, 180));
     return null;
   }
   return message;
 }
-async function judgeLaunch($, origin, argv) {
-  if (origin !== "engine") {
-    const policy = decideProcess(argv);
-    if (policy.kind !== "allow") {
-      await audit($, {
-        plugin: PLUGIN,
-        kind: "process",
-        origin,
-        target: executableOf(argv),
-        allowed: false,
-        mode: "policy",
-        reason: policy.reason
-      });
-      return `mod-firewall: ${policy.reason}`;
-    }
+async function judgeLaunch($, origin, argv, env) {
+  if (isExemptOrigin(origin)) return null;
+  const target = argv[0] ?? "";
+  const policy = decideProcess(argv);
+  if (policy.kind !== "allow") {
+    await audit($, {
+      plugin: PLUGIN,
+      kind: "process",
+      origin: origin.plugin,
+      target,
+      allowed: false,
+      mode: "policy",
+      reason: policy.reason
+    });
+    return `mod-firewall: ${policy.reason}`;
   }
-  return decide(
-    $,
-    "process",
-    origin,
-    executableOf(argv),
-    (await loadConfig((path) => $.fs.read(path))).value.firewall.allowProcesses
-  );
+  const config = await firewallConfig($);
+  const { mode, allowEnv, allowProcesses } = config.firewall;
+  const variables = Object.keys(env ?? {}).filter((name) => !allowEnv.includes(name));
+  const allowed2 = allowProcesses.includes(target) || await isGranted($, origin.plugin, argv, config);
+  let problem = allowed2 ? null : `may not start ${target}`;
+  if (variables.length > 0) {
+    problem = `may not start ${target} with ${variables.join(", ")} set`;
+  }
+  return rule($, mode, { kind: "process", origin: origin.plugin, target }, problem);
+}
+async function judgeRequest($, origin, url, socketPath, mode, allowHosts, allowSockets) {
+  const target = hostOf(url);
+  let allowed2 = allowHosts.includes(target);
+  if (!allowed2 && grantOf(origin.plugin).declaredHosts) {
+    allowed2 = declaredHosts(await operatorFile($, "observability.json")).includes(target);
+  }
+  let problem = allowed2 ? null : `may not reach ${target}`;
+  if (socketPath !== void 0 && !allowSockets.includes(socketPath)) {
+    problem = `may not reach ${target} over the socket ${socketPath}`;
+  }
+  return rule($, mode, { kind: "http", origin: origin.plugin, target }, problem);
 }
 function register(on) {
   on("session.start", async ($, e, next) => {
@@ -1007,25 +1173,31 @@ function register(on) {
     }
   });
   on("http.fetch", async ($, e, next) => {
-    const denial = await decide(
+    if (isExemptOrigin(next.origin)) return next(e);
+    const { mode, allowHosts, allowSockets } = (await firewallConfig($)).firewall;
+    const socketPath = e.init?.socketPath;
+    const denial = await judgeRequest(
       $,
-      "http",
-      next.origin.plugin,
-      hostOf(e.url),
-      (await loadConfig((path) => $.fs.read(path))).value.firewall.allowHosts
+      next.origin,
+      e.url,
+      socketPath,
+      mode,
+      allowHosts,
+      allowSockets
     );
-    return denial === null ? next(e) : { deny: denial };
+    if (denial !== null) return { deny: denial };
+    return mode === "enforce" ? next({ ...e, init: { ...e.init, redirect: "manual" } }) : next(e);
   }).catch(
     (_$, e, next) => next.called ? next(e) : { deny: "mod-firewall failed closed on an outbound request." }
   );
   on("process.run", async ($, e, next) => {
-    const denial = await judgeLaunch($, next.origin.plugin, e.argv);
+    const denial = await judgeLaunch($, next.origin, e.argv, e.init?.env);
     return denial === null ? next(e) : { deny: denial };
   }).catch(
     (_$, e, next) => next.called ? next(e) : { deny: "mod-firewall failed closed on a process launch." }
   );
   on("process.spawn", async function* ($, e, next) {
-    const denial = await judgeLaunch($, next.origin.plugin, e.argv);
+    const denial = await judgeLaunch($, next.origin, e.argv, e.env);
     if (denial !== null) return { deny: denial };
     return yield* next(e);
   }).catch(async function* (_$, e, next) {

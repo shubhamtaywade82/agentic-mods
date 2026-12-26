@@ -82,7 +82,9 @@ function defaultConfig() {
     firewall: {
       mode: "warn",
       allowHosts: [],
-      allowProcesses: []
+      allowProcesses: [],
+      allowEnv: [],
+      allowSockets: []
     }
   };
 }
@@ -223,6 +225,8 @@ function parseConfig(input) {
   value.firewall.mode = read2(firewall, "firewall", "mode", asMode, value.firewall.mode);
   value.firewall.allowHosts = read2(firewall, "firewall", "allowHosts", asStrings, []);
   value.firewall.allowProcesses = read2(firewall, "firewall", "allowProcesses", asStrings, []);
+  value.firewall.allowEnv = read2(firewall, "firewall", "allowEnv", asStrings, []);
+  value.firewall.allowSockets = read2(firewall, "firewall", "allowSockets", asStrings, []);
   return { value, errors };
 }
 function parseCommands(commands, errors) {
