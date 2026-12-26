@@ -21,6 +21,9 @@ The four vendored Kit plugins keep their Kit versions.
   typed, and an always-block command is refused.
 - Renamed commands: `/trace` is `/trace-tree`, `/tdd` is `/tdd-cycle`, `/release` is `/release-gate`.
 - An approval question that nobody can answer is a deny.
+- `evidence-gate`, `command-guard` and `incident-timeline` read a command however the line spells it,
+  so some lines that ran unprompted now ask or are refused. A gated git action reached through another
+  shell or an alias is refused even with current evidence.
 
 ### Upgrading from 0.2.0
 

@@ -62,7 +62,7 @@
     },
     {
       "name": "command-guard",
-      "version": "0.3.1",
+      "version": "0.4.0",
       "description": "Holds destructive shell commands for a decision, refuses the unsafe ones outright, and keeps secret files out of edits and reads.",
       "dependencies": [
         "incident-timeline"
@@ -142,7 +142,7 @@
     },
     {
       "name": "incident-timeline",
-      "version": "0.3.1",
+      "version": "0.4.0",
       "description": "Records an incident as an append-only timeline, holds destructive commands for a typed code while it is open, and writes the postmortem.",
       "types": "./types/index.d.ts",
       "path": "mods/incident-timeline"
