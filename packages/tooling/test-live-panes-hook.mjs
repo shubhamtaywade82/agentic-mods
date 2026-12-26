@@ -9,6 +9,7 @@
  */
 import { build } from 'esbuild'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { setImmediate } from 'node:timers/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -48,7 +49,7 @@ function engine({ files = {}, isPlaced = true, stored = {}, openFails = false } 
   const seen = { redraws: 0, work: 0, opens: [], subscribed: new Set() }
   const keyOf = (a) => `${a.ref.plugin}.${a.ref.key}`
   const settle = async () => {
-    for (let i = 0; i < 40; i++) await new Promise((resolve) => setImmediate(resolve))
+    for (let i = 0; i < 40; i++) await setImmediate()
   }
   return {
     seen,
@@ -84,7 +85,7 @@ function engine({ files = {}, isPlaced = true, stored = {}, openFails = false } 
       set: async (a, value) => {
         seen.work++
         if (seen.subscribed.has(keyOf(a))) seen.redraws++
-        state.set(keyOf(a), structuredClone(value))
+        state.set(keyOf(a), JSON.parse(JSON.stringify(value)))
         return value
       },
     },
@@ -332,8 +333,8 @@ try {
     const end = await s.begin({ tool: 'Grep', pattern: 'login(', agentId: 'a2' })
     const text = await s.pane()
     check(has(text, /└─ +● Explore: find callers/), show(text))
-    check(has(text, /   └─ +● Explore: read tests/), show(text))
-    check(has(text, /      └─ +● Grep: login\(/), show(text))
+    check(has(text, / {3}└─ +● Explore: read tests/), show(text))
+    check(has(text, / {6}└─ +● Grep: login\(/), show(text))
     await end()
   })
 

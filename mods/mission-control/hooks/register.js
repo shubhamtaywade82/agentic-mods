@@ -348,6 +348,28 @@ function buildRubyGraph(sources2) {
   return graph;
 }
 
+// packages/core/src/live-clock.ts
+function liveClock() {
+  let timer;
+  let isRenewed = false;
+  const stop = () => {
+    timer?.cancel();
+    timer = void 0;
+  };
+  const run = async (tick2) => {
+    isRenewed = false;
+    const isLive = await tick2();
+    if (!isLive && !isRenewed) stop();
+  };
+  return {
+    stop,
+    start(every, tick2) {
+      isRenewed = true;
+      timer ??= every(() => void run(tick2).catch(() => void 0));
+    }
+  };
+}
+
 // packages/core/src/touched-files.ts
 var MAX_FILES = 40;
 var TYPESCRIPT = /\.[cm]?[jt]sx?$/;
@@ -603,8 +625,8 @@ var autoOpen = atom(
 var nodes = /* @__PURE__ */ new Map();
 var sources = /* @__PURE__ */ new Map();
 var cwd = "";
-var ticker;
 var isOpening = false;
+var clock = liveClock();
 function rowsOf(at) {
   return agentTree(nodes).slice(-MAX_ROWS).map(({ node, depth }) => ({
     id: node.id,
@@ -619,17 +641,17 @@ function rowsOf(at) {
     depth
   }));
 }
-function stopClock() {
-  ticker?.cancel();
-  ticker = void 0;
-}
 async function tick($) {
-  if (!(await read($, tree)).some(isRunning)) return stopClock();
+  if (!(await read($, tree)).some(isRunning)) return false;
   const at = await $.clock.now();
   await update($, now, () => at);
+  return true;
 }
 function startClock($) {
-  ticker ??= $.clock.every(TICK_MS, () => void tick($).catch(() => void 0));
+  clock.start(
+    (fn) => $.clock.every(TICK_MS, fn),
+    () => tick($)
+  );
 }
 async function begin($, node) {
   const at = await $.clock.now();

@@ -1,7 +1,8 @@
-import type { EngineInterface, On, Timer } from 'claude-code'
+import type { EngineInterface, On } from 'claude-code'
 import {
   InMemoryTrace,
   durationLabel,
+  liveClock,
   registerCommand,
   renderTree,
   treeLines,
@@ -30,26 +31,24 @@ function strField(e: unknown, key: string): string | undefined {
   return typeof v === 'string' && v.length > 0 ? v : undefined
 }
 
-// Counts running times up. It is there only while something runs; a reload drops it.
-let ticker: Timer | undefined
+// Counts running times up while something runs. A reload starts over with none.
+const clock = liveClock()
 
-/** True while a tool or a subagent runs. The main node stays open for the whole session. */
-function isWorking(): boolean {
-  return trace.snapshot().nodes.some((node) => node.kind !== 'main' && node.status === 'running')
-}
-
-function stopClock(): void {
-  ticker?.cancel()
-  ticker = undefined
+/** Draws again; false once no tool and no subagent runs. The main node stays open all session. */
+function tick($: EngineInterface): boolean {
+  const { nodes } = trace.snapshot()
+  if (!nodes.some((node) => node.kind !== 'main' && node.status === 'running')) return false
+  $.ui.invalidate('ui.render')
+  return true
 }
 
 /** Draws what just started, and again each second until nothing runs. */
 function drawLive($: EngineInterface): void {
   $.ui.invalidate('ui.render')
-  ticker ??= $.clock.every(TICK_MS, () => {
-    if (!isWorking()) return stopClock()
-    $.ui.invalidate('ui.render')
-  })
+  clock.start(
+    (fn) => $.clock.every(TICK_MS, fn),
+    () => tick($),
+  )
 }
 
 export function register(on: On): void {
@@ -63,7 +62,7 @@ export function register(on: On): void {
       name: 'trace-summary',
       description: 'One-line summary of the execution tree (counts, running nodes)',
     })
-    stopClock()
+    clock.stop()
     trace.reset()
     openTools.clear()
     agentNodes.clear()

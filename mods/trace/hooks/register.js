@@ -23,6 +23,28 @@ var CONFIG_PATH = `${STATE_DIR}/config.json`;
 // packages/core/src/hash.ts
 var encoder = new TextEncoder();
 
+// packages/core/src/live-clock.ts
+function liveClock() {
+  let timer;
+  let isRenewed = false;
+  const stop = () => {
+    timer?.cancel();
+    timer = void 0;
+  };
+  const run = async (tick2) => {
+    isRenewed = false;
+    const isLive = await tick2();
+    if (!isLive && !isRenewed) stop();
+  };
+  return {
+    stop,
+    start(every, tick2) {
+      isRenewed = true;
+      timer ??= every(() => void run(tick2).catch(() => void 0));
+    }
+  };
+}
+
 // packages/core/src/trace.ts
 var DEFAULT_MAX_NODES = 500;
 function openNode(nodes, input, maxNodes = DEFAULT_MAX_NODES) {
@@ -262,20 +284,19 @@ function strField(e, key) {
   const v = e[key];
   return typeof v === "string" && v.length > 0 ? v : void 0;
 }
-var ticker;
-function isWorking() {
-  return trace.snapshot().nodes.some((node) => node.kind !== "main" && node.status === "running");
-}
-function stopClock() {
-  ticker?.cancel();
-  ticker = void 0;
+var clock = liveClock();
+function tick($) {
+  const { nodes } = trace.snapshot();
+  if (!nodes.some((node) => node.kind !== "main" && node.status === "running")) return false;
+  $.ui.invalidate("ui.render");
+  return true;
 }
 function drawLive($) {
   $.ui.invalidate("ui.render");
-  ticker ??= $.clock.every(TICK_MS, () => {
-    if (!isWorking()) return stopClock();
-    $.ui.invalidate("ui.render");
-  });
+  clock.start(
+    (fn) => $.clock.every(TICK_MS, fn),
+    () => tick($)
+  );
 }
 function register(on) {
   on("session.start", async ($, e, next) => {
@@ -288,7 +309,7 @@ function register(on) {
       name: "trace-summary",
       description: "One-line summary of the execution tree (counts, running nodes)"
     });
-    stopClock();
+    clock.stop();
     trace.reset();
     openTools.clear();
     agentNodes.clear();

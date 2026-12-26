@@ -4,7 +4,7 @@
 // model call. The clock runs only while something does.
 
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, On, Timer } from 'claude-code'
+import type { EngineInterface, On } from 'claude-code'
 
 import {
   agentTree,
@@ -18,6 +18,7 @@ import {
   hasImports,
   isProtectedPath,
   linkFiles,
+  liveClock,
   narrateAgent,
   openNode,
   type OpenNode,
@@ -80,8 +81,8 @@ let nodes: ReadonlyMap<string, AgentNode> = new Map()
 /** Text of the touched source files, for the links between them. */
 const sources = new Map<string, string>()
 let cwd = ''
-let ticker: Timer | undefined
 let isOpening = false
+const clock = liveClock()
 
 function rowsOf(at: number): AgentRow[] {
   return agentTree(nodes)
@@ -100,20 +101,20 @@ function rowsOf(at: number): AgentRow[] {
     }))
 }
 
-function stopClock(): void {
-  ticker?.cancel()
-  ticker = undefined
-}
-
-async function tick($: EngineInterface): Promise<void> {
-  if (!(await read($, tree)).some(isRunning)) return stopClock()
+/** Writes the time, which draws the pane again; false once nothing runs. */
+async function tick($: EngineInterface): Promise<boolean> {
+  if (!(await read($, tree)).some(isRunning)) return false
   const at = await $.clock.now()
   await update($, now, () => at)
+  return true
 }
 
 /** Counts running times up, until a tick finds nothing running. */
 function startClock($: EngineInterface): void {
-  ticker ??= $.clock.every(TICK_MS, () => void tick($).catch(() => undefined))
+  clock.start(
+    (fn) => $.clock.every(TICK_MS, fn),
+    () => tick($),
+  )
 }
 
 /** Draws a row as running, under its agent or, for an agent the tree does not know, under main. */
