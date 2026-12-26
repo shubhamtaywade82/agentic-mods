@@ -315,27 +315,30 @@ async function legacyGovernedRunActive($) {
   }
   return false;
 }
-async function kitHasGateStatus($) {
+async function kitGateSupport($) {
   try {
     const res = await $.process.run(kitVersionArgv(), { timeoutMs: 5e3 });
-    const check = checkKitVersion(
-      res.exitCode,
-      res.stdout ?? "",
-      KIT_TDD_GATE_MIN_VERSION,
-      "kit tdd-gate"
-    );
-    return check.status === "ok";
+    return checkKitVersion(res.exitCode, res.stdout ?? "", KIT_TDD_GATE_MIN_VERSION, "kit tdd-gate").status;
   } catch {
-    return false;
+    return "unavailable";
   }
 }
 async function resolveGate($) {
   const configured = await tddJsonStrictness($);
-  if (!await kitHasGateStatus($)) {
+  const support = await kitGateSupport($);
+  if (support !== "ok") {
+    const governedRunActive = await legacyGovernedRunActive($);
+    const held = support !== "unavailable" ? null : await $.store.get("kitLockdown") === true ? "after the Kit set lockdown" : governedRunActive ? "while a Kit run is active" : null;
+    if (held !== null) {
+      return {
+        kind: "failing",
+        reason: `kit --version did not answer ${held}. Reinstall it with npm install -g @agentic-sdlc-kit/cli`
+      };
+    }
     return {
       kind: "legacy",
       strictness: legacyStrictness(configured),
-      governedRunActive: await legacyGovernedRunActive($),
+      governedRunActive,
       source: configured === "lockdown" ? "tdd.json" : "default",
       ignored: []
     };
@@ -345,6 +348,7 @@ async function resolveGate($) {
     const res = await $.process.run(argv, { timeoutMs: 1e4 });
     const status = parseGateStatus(res.exitCode, res.stdout ?? "");
     if (!status.ok) return { kind: "failing", reason: status.reason };
+    await $.store.set("kitLockdown", status.mode === "lockdown");
     return {
       kind: "kit",
       strictness: status.mode,

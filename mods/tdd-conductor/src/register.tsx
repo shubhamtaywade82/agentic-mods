@@ -57,7 +57,7 @@ async function publish(
   reason: string,
 ): Promise<void> {
   await $.store.set('phase', phase)
-  await update($, gate, () => ({ verdict, phase, reason: truncate(reason, 200), source: 'kit' }))
+  await update($, gate, (): GateState => ({ verdict, phase, reason: truncate(reason, 200), source: 'kit' }))
 }
 
 /** Runs the configured test command for one file. Output is returned for classification. */
