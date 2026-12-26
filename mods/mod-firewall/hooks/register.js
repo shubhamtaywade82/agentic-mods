@@ -993,14 +993,11 @@ var NATIVE_MODS = [
   "mod-firewall",
   // visibility and orientation
   "session-meter",
-  "cache-clock",
   "task-orientation",
   "mission-control",
-  "turn-replay",
   "markdown-preview",
   "switchboard",
   "response-modes",
-  "next-steps",
   // verification and governance
   "evidence-gate",
   "change-contract",
@@ -1020,7 +1017,6 @@ var NATIVE_MODS = [
   // presentation
   "boss-fight",
   "code-pet",
-  "session-wrapped",
   "commentary",
   // incident
   "incident-timeline",
@@ -1040,7 +1036,6 @@ var NATIVE_MODS = [
   "design-patterns",
   "guardian",
   "mod-template",
-  "pulse",
   "sdlc",
   "trace",
   "verify",

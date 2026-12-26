@@ -1,4 +1,0 @@
-{
-  "description": "pulse hooks module",
-  "modules": ["./register.js"]
-}

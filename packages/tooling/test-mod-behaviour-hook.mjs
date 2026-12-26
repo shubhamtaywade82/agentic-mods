@@ -104,7 +104,7 @@ try {
   }
 
   // Spinner suffix.
-  for (const mod of ['pulse', 'trace', 'mod-template']) {
+  for (const mod of ['trace', 'mod-template']) {
     const call = await load(mod)
     let seen
     await call(

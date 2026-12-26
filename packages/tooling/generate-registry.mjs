@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from 'node:path'
 import { z } from 'zod'
 import { listMods, readJson, ROOT, run } from './lib/repo.mjs'
+import { RETIRED } from './lib/retired.mjs'
 import { VENDORED } from './lib/vendored.mjs'
 import { commandNamesIn } from './lib/builtin-commands.mjs'
 
@@ -173,6 +174,7 @@ const marketplace = {
     description: item.description,
     version: item.version,
   })),
+  renames: Object.fromEntries(RETIRED.map((name) => [name, null])),
 }
 writeFileSync(
   join(ROOT, '.claude-plugin', 'marketplace.json'),
