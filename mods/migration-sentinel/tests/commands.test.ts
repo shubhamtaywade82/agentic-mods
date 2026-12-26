@@ -13,6 +13,7 @@ function commandInput(command: string) {
 function stubEngine(
   on: Parameters<Parameters<typeof test>[1]>[1],
   fsRead?: (path: string) => { value: string },
+  uiToast?: () => { value: undefined },
 ): void {
   const missing = (): never => {
     throw new Error('ENOENT: no such file')
@@ -26,7 +27,7 @@ function stubEngine(
   on('fs.write', () => ({ value: undefined }))
   on('process.run', () => ({ value: { stdout: '', stderr: '', exitCode: 0 } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('ui.toast', () => ({ value: undefined }))
+  on('ui.toast', () => (uiToast ? uiToast() : { value: undefined }))
   on('ui.status', () => ({ value: undefined }))
 }
 
@@ -66,4 +67,15 @@ test('/migration check detects destructive ActiveRecord DSL in db/migrate/*.rb',
   })
   expect(answer.text).toContain('destructive drop-table-rb')
   expect(answer.text).toContain('review add-index-not-concurrent')
+})
+
+test('migration-sentinel fails closed when the Write hook throws (T1.5m)', async ($, on) => {
+  stubEngine(on)
+  on('tool.call', () => {
+    throw new Error('simulated crash')
+  })
+  const res = (await $.tool
+    .call({ tool: 'Write', file_path: 'db/migrate/20260401_bad.sql', content: 'DROP TABLE users;\n' })
+    .catch((r: unknown) => r)) as { deny?: string }
+  expect(res?.deny).toContain('migration-sentinel failed')
 })

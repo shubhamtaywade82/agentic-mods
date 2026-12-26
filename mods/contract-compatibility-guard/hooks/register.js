@@ -151,7 +151,7 @@ ${result.stderr}`).split("\n").slice(-6).join("\n");
       );
     }
     return next(e);
-  });
+  }).catch(() => ({ deny: "contract-compatibility-guard failed; refusing this call" }));
   on("tool.call", { tool: "Write" }, async ($, e, next) => {
     if (CONTRACT_FILE.test(e.file_path)) {
       $.ui.toast(
@@ -159,7 +159,7 @@ ${result.stderr}`).split("\n").slice(-6).join("\n");
       );
     }
     return next(e);
-  });
+  }).catch(() => ({ deny: "contract-compatibility-guard failed; refusing this call" }));
 }
 export {
   register

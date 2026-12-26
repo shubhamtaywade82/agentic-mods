@@ -1176,6 +1176,11 @@ async function routeText($, rest) {
   }
   return lines.join("\n");
 }
+function formatLimitation(item) {
+  if (typeof item === "string") return item;
+  const text = item.description ?? "unspecified limitation";
+  return item.impact && item.impact !== "none" ? `${text} (${item.impact})` : text;
+}
 async function orchestrateText($, rest) {
   const request = rest.join(" ").trim();
   if (request === "") return "Usage: /workflow orchestrate <request>";
@@ -1196,11 +1201,11 @@ async function orchestrateText($, rest) {
   lines.push("  Capabilities: " + (result.context?.selectedCapabilities?.length ?? 0));
   const limitations = result.context?.limitations ?? [];
   lines.push("  Limitations: " + limitations.length);
-  for (const limitation of limitations) lines.push("    - " + limitation);
+  for (const limitation of limitations) lines.push("    - " + formatLimitation(limitation));
   lines.push("", "Plan:");
   const tasks = result.plan?.tasks ?? [];
   lines.push("  Tasks: " + tasks.length);
-  for (const task of tasks) lines.push(`    - ${task.id}: ${task.title ?? ""}`);
+  for (const task of tasks) lines.push(`    - ${task.id}: ${task.description ?? task.title ?? ""}`);
   return lines.join("\n");
 }
 function register(on) {

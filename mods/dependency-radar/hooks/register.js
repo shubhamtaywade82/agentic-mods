@@ -393,7 +393,7 @@ function register(on) {
     const ran = await next(e);
     if (ran.deny === void 0) await analyse($, path, before, await readOrNull($, path));
     return ran;
-  });
+  }).catch(() => ({ deny: "dependency-radar failed; refusing this call" }));
   on("tool.call", { tool: "Write" }, async ($, e, next) => {
     const path = normalizePath(e.file_path);
     if (!isManifestFile(path)) return next(e);
@@ -401,7 +401,7 @@ function register(on) {
     const ran = await next(e);
     if (ran.deny === void 0) await analyse($, path, before, await readOrNull($, path));
     return ran;
-  });
+  }).catch(() => ({ deny: "dependency-radar failed; refusing this call" }));
 }
 export {
   register

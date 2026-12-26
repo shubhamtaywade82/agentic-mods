@@ -255,6 +255,12 @@ async function routeText($: EngineInterface, rest: readonly string[]): Promise<s
   return lines.join('\n')
 }
 
+function formatLimitation(item: string | { description?: string; impact?: string }): string {
+  if (typeof item === 'string') return item
+  const text = item.description ?? 'unspecified limitation'
+  return item.impact && item.impact !== 'none' ? `${text} (${item.impact})` : text
+}
+
 async function orchestrateText($: EngineInterface, rest: readonly string[]): Promise<string> {
   const request = rest.join(' ').trim()
   if (request === '') return 'Usage: /workflow orchestrate <request>'
@@ -270,9 +276,9 @@ async function orchestrateText($: EngineInterface, rest: readonly string[]): Pro
     context?: {
       existingArtifacts?: unknown[]
       selectedCapabilities?: unknown[]
-      limitations?: string[]
+      limitations?: (string | { description?: string; impact?: string })[]
     }
-    plan?: { tasks?: { id: string; title?: string }[] }
+    plan?: { tasks?: { id: string; description?: string; title?: string }[] }
   }
   const lines = ['=== Universal Work Orchestration ===', '']
   const primary = result.intent?.primary
@@ -288,11 +294,11 @@ async function orchestrateText($: EngineInterface, rest: readonly string[]): Pro
   lines.push('  Capabilities: ' + (result.context?.selectedCapabilities?.length ?? 0))
   const limitations = result.context?.limitations ?? []
   lines.push('  Limitations: ' + limitations.length)
-  for (const limitation of limitations) lines.push('    - ' + limitation)
+  for (const limitation of limitations) lines.push('    - ' + formatLimitation(limitation))
   lines.push('', 'Plan:')
   const tasks = result.plan?.tasks ?? []
   lines.push('  Tasks: ' + tasks.length)
-  for (const task of tasks) lines.push(`    - ${task.id}: ${task.title ?? ''}`)
+  for (const task of tasks) lines.push(`    - ${task.id}: ${task.description ?? task.title ?? ''}`)
   return lines.join('\n')
 }
 
