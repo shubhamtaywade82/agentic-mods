@@ -53,6 +53,10 @@ const steps = [
     'README counts match the registry, README defines its terms',
     ['node', '--test', 'packages/tooling/readme-counts.test.mjs'],
   ],
+  [
+    'docs and presets claim only what the code does',
+    ['node', '--test', 'packages/tooling/docs-claims.test.mjs'],
+  ],
   ...(enforceDrift
     ? [['registry and READMEs match committed', () => noDrift('registry', 'mods')]]
     : []),
