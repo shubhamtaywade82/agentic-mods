@@ -24,14 +24,45 @@ The four vendored Kit plugins keep their Kit versions.
 - `evidence-gate`, `command-guard` and `incident-timeline` read a command however the line spells it,
   so some lines that ran unprompted now ask or are refused. A gated git action reached through another
   shell or an alias is refused even with current evidence.
+- `mod-firewall`: `warn` mode, the default, now refuses what `enforce` refuses and shows a notice.
+  There is no watch-only setting.
+- `mod-firewall`: `firewall.allowHosts`, `allowProcesses`, `allowEnv` and `allowSockets` in
+  `.agentic-mods/config.json` are ignored. They are read from your Claude settings or managed policy.
+- `mod-firewall`: a mod's name no longer exempts it, the whole of `argv[0]` is judged, and extra
+  environment variables and Unix sockets are refused unless listed.
+- `mod-firewall` refuses a mod's write inside a `.git` folder, to a git config file, to a Claude Code
+  settings file and to the mods' own files under `.agentic-mods/`.
+- Repository config can no longer unprotect a default secret file, or set `mod-firewall`,
+  `architecture-guard` or the change contract to `observe`.
+- Commands that loosen a gate or settle a record run only when you type them.
+- `guardian` withholds a tool result it cannot check for secrets.
+- `tdd-conductor` blocks production writes when the Kit stops answering during a run or after it set
+  lockdown, and while a run is unfinished with no Kit installed.
 
 ### Upgrading from 0.2.0
 
 1. In each repository that uses `evidence-gate`, declare `evidence.commands` in
    `.agentic-mods/config.json`. Run `/evidence run` before commit, push or pull request, and run the
    git command on its own line.
-2. For `workflow-conductor`, install the Kit CLI: `npm install -g @agentic-sdlc-kit/cli`.
-3. Refresh the marketplace, then update every installed mod (dependencies included). Run this inside
+2. For `workflow-conductor`, and for any repository with an unfinished Kit run, install the Kit CLI:
+   `npm install -g @agentic-sdlc-kit/cli`.
+3. If you use `mod-firewall`, list what your other mods reach or start beyond their own grants in
+   `~/.claude/settings.json` (or managed policy), spelled as the mod spells it. Merge this into the
+   file you have:
+
+   ```json
+   {
+     "pluginConfigs": {
+       "mod-firewall@agentic-mods": {
+         "options": { "allowHosts": [], "allowProcesses": [], "allowEnv": [], "allowSockets": [] }
+       }
+     }
+   }
+   ```
+
+4. In each repository, remove the `firewall.allow*` lists, `mode: observe` and any exception for a
+   default secret file from `.agentic-mods/config.json`. They no longer apply.
+5. Refresh the marketplace, then update every installed mod (dependencies included). Run this inside
    each project that has project or local scoped installs:
 
    ```bash
@@ -41,7 +72,8 @@ The four vendored Kit plugins keep their Kit versions.
      while read -r id scope; do claude plugin update "$id" --scope "$scope"; done
    ```
 
-4. Run `/reload-plugins`, or start a new session.
+6. Run `/reload-plugins`, or start a new session. With `mod-firewall` installed, `/firewall` shows the
+   allowances in effect.
 
 ### Fixed
 
