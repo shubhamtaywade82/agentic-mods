@@ -1,6 +1,12 @@
 // mods/change-planner/src/register.tsx
 import { atom, update } from "claude-code";
 
+// packages/core/src/log.ts
+function truncate(text, max) {
+  if (text.length <= max) return text;
+  return `${text.slice(0, Math.max(0, max - 1))}…`;
+}
+
 // packages/core/src/paths.ts
 var STATE_DIR = ".agentic-mods";
 var PathGuardError = class extends Error {
@@ -49,12 +55,6 @@ var CONFIG_PATH = `${STATE_DIR}/config.json`;
 
 // packages/core/src/hash.ts
 var encoder = new TextEncoder();
-
-// packages/core/src/log.ts
-function truncate(text, max) {
-  if (text.length <= max) return text;
-  return `${text.slice(0, Math.max(0, max - 1))}…`;
-}
 
 // packages/core/src/origin.ts
 function personOnly(origin, command) {

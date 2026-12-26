@@ -6,6 +6,7 @@ import {
   hasParentSegment,
   isAbsolutePath,
   normalizePath,
+  redact,
   type FileTouch,
   type NodeStatus,
   type TraceNode,
@@ -21,8 +22,9 @@ const MAX_LABEL = 60
 export const isRunning = (node: TraceNode): boolean => node.status === 'running'
 export const isDrawn = (tool: string): boolean => !HIDDEN_TOOLS.has(tool)
 
+/** The first line, cut to fit. Secrets go first: one cut short would no longer be recognised. */
 export function clip(text: string, max = MAX_LABEL): string {
-  const line = text.trim().split('\n')[0] ?? ''
+  const line = redact(text).trim().split('\n')[0] ?? ''
   return line.length > max ? `${line.slice(0, max - 1)}…` : line
 }
 

@@ -673,6 +673,37 @@ try {
     check(s.$.timers() === 0, 'the clock still runs')
   })
 
+  await trace('a subagent that is slow to start still ticks, then and after', async (check) => {
+    const s = await session('trace')
+    let start
+    const spawned = s.fire('agent.spawn', { subagentType: 'Explore', description: 'job' }, () => {
+      return new Promise((resolve) => (start = () => resolve({ agentId: 'a1', model: 'm' })))
+    })
+    await s.$.settle()
+    await s.$.advance(5000)
+    check(has(await s.pane(), /● Explore: job +5s/), show(await s.pane()))
+    check(s.$.timers() === 1, 'the clock stopped before the agent started')
+    s.$.listed = [{ id: 'a1', status: 'running' }]
+    start()
+    await spawned
+    await s.$.advance(5000)
+    check(s.$.timers() === 1, 'the clock stopped after the agent started')
+  })
+
+  await trace('a subagent that never starts is failed, and stops the clock', async (check) => {
+    const s = await session('trace')
+    const input = { subagentType: 'Explore', description: 'job' }
+    const got = await s
+      .fire('agent.spawn', input, async () => {
+        throw new Error('no such type')
+      })
+      .catch((error) => error.message)
+    check(got === 'no such type', `answered ${got}`)
+    await s.$.advance(2000)
+    check(has(await s.pane(), /✗ Explore: job/), show(await s.pane()))
+    check(s.$.timers() === 0, 'the clock still runs')
+  })
+
   await trace('no row shows a token', async (check) => {
     const s = await session('trace')
     await s.spawn('a1', `call it with ${TOKEN}`)

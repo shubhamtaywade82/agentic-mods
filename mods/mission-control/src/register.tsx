@@ -4,11 +4,12 @@
 // model call. The clock runs only while something does.
 
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, On } from 'claude-code'
+import type { EngineInterface, On, ToolCallInput } from 'claude-code'
 
 import {
   agentTree,
   type AgentNode,
+  aside,
   closeNode,
   durationLabel,
   fileLines,
@@ -24,6 +25,7 @@ import {
   type OpenNode,
   recordToolCall,
   spawnAgent,
+  standingOf,
   registerCommand,
   touchFile,
   treeLines,
@@ -101,12 +103,31 @@ function rowsOf(at: number): AgentRow[] {
     }))
 }
 
-/** Writes the time, which draws the pane again; false once nothing runs. */
+/** The pane's own work beside an event, which goes through untouched even when this fails. */
+function beside<T>($: EngineInterface, work: () => Promise<T>): Promise<T | undefined> {
+  return aside(work, (text) => $.ui.log(text, { to: 'debug' }))
+}
+
+/**
+ * Writes the time, which draws the pane again; false once nothing is known to run. A subagent whose
+ * end never arrived is closed as the engine lists it. One it does not list stays as it is, and only
+ * its open calls keep the clock running: its next call starts the clock again.
+ */
 async function tick($: EngineInterface): Promise<boolean> {
-  if (!(await read($, tree)).some(isRunning)) return false
+  const running = (await read($, tree)).filter(isRunning)
+  if (running.length === 0) return false
   const at = await $.clock.now()
+  const subagents = running.filter((n) => n.kind === 'agent')
+  const listed = subagents.length === 0 ? [] : await $.agent.list().catch(() => [])
+  for (const { id } of subagents) {
+    const standing = standingOf(listed, id)
+    if (standing === 'live' || standing === 'unlisted') continue
+    await update($, tree, (all) => endAgent(all, id, standing, at))
+  }
   await update($, now, () => at)
-  return true
+  return (await read($, tree)).some(
+    (n) => isRunning(n) && (n.kind !== 'agent' || standingOf(listed, n.id) === 'live'),
+  )
 }
 
 /** Counts running times up, until a tick finds nothing running. */
@@ -137,6 +158,27 @@ async function noteFile($: EngineInterface, touch: FileTouch, agentId: string): 
   const listed = new Set((await read($, files)).map((file) => file.path))
   for (const known of sources.keys()) if (!listed.has(known)) sources.delete(known)
   await update($, files, (all) => linkFiles(all, sources))
+}
+
+/** Draws a call as it starts, and answers the file it works on. */
+async function beginCall($: EngineInterface, e: ToolCallInput): Promise<FileTouch | null> {
+  const file = fileOf(e.tool, e, cwd)
+  if (e.agentId !== undefined) {
+    const path = 'file_path' in e && typeof e.file_path === 'string' ? e.file_path : null
+    nodes = recordToolCall(nodes, e.agentId, path)
+    const at = await $.clock.now()
+    await update($, agents, () => rowsOf(at))
+  }
+  if (!isDrawn(e.tool)) return null
+  await begin($, {
+    id: e.tool_use_id,
+    kind: 'tool',
+    parentId: e.agentId ?? MAIN,
+    label: labelOf(e.tool, e, file),
+    files: file === null ? [] : [file],
+  })
+  void openByItself($).catch(() => undefined)
+  return file
 }
 
 /** Opens the pane once per session, never taking focus. One the person closed stays closed. */
@@ -180,32 +222,36 @@ export function register(on: On): void {
   })
 
   on('turn.start', async ($, e, next) => {
-    const at = await $.clock.now()
     const { agentId } = e
-    if (agentId === undefined) {
-      const label = e.text.trim() === '' ? MAIN : `${MAIN}: ${clip(e.text)}`
-      await update($, tree, (all) => {
-        const main = openNode([], { id: MAIN, kind: 'main', parentId: null, label, at })
-        return [...main, ...carriedOver(all)]
-      })
-    } else {
-      // A resumed subagent runs again on the row it had. A new one is drawn by agent.spawn.
-      await update($, tree, (all) => {
-        const known = all.find((n) => n.id === agentId)
-        return known === undefined || isRunning(known) ? all : openNode(all, { ...known, at })
-      })
-    }
-    startClock($)
+    await beside($, async () => {
+      const at = await $.clock.now()
+      if (agentId === undefined) {
+        const label = e.text.trim() === '' ? MAIN : `${MAIN}: ${clip(e.text)}`
+        await update($, tree, (all) => {
+          const main = openNode([], { id: MAIN, kind: 'main', parentId: null, label, at })
+          return [...main, ...carriedOver(all)]
+        })
+      } else {
+        // A resumed subagent runs again on the row it had. A new one is drawn by agent.spawn.
+        await update($, tree, (all) => {
+          const known = all.find((n) => n.id === agentId)
+          return known === undefined || isRunning(known) ? all : openNode(all, { ...known, at })
+        })
+      }
+      startClock($)
+    })
     return next(e)
   })
 
   on('agent.spawn', async ($, e, next) => {
     const result = await next(e)
-    if (result.agentId !== undefined) {
+    const { agentId } = result
+    if (agentId === undefined) return result
+    await beside($, async () => {
       const at = await $.clock.now()
       const isReview = REVIEW_PATTERN.test(e.subagentType) || REVIEW_PATTERN.test(e.description)
       nodes = spawnAgent(nodes, {
-        id: result.agentId,
+        id: agentId,
         parentId: e.parentAgentId ?? null,
         subagentType: e.subagentType,
         description: e.description,
@@ -213,67 +259,53 @@ export function register(on: On): void {
       })
       await update($, agents, () => rowsOf(at))
       await begin($, {
-        id: result.agentId,
+        id: agentId,
         kind: 'agent',
         parentId: e.parentAgentId ?? MAIN,
         label: `${isReview ? '[review] ' : ''}${e.subagentType}: ${clip(e.description)}`,
       })
       void openByItself($).catch(() => undefined)
-    }
+    })
     return result
   })
 
   on('agent.report', async ($, e, next) => {
     const ran = await next(e)
-    const at = await $.clock.now()
-    nodes = finishAgent(nodes, { id: e.agentId, status: e.status, report: e.text, at })
-    await update($, agents, () => rowsOf(at))
-    const status = e.status === 'stopped' ? 'cancelled' : e.status
-    await update($, tree, (all) => endAgent(all, e.agentId, status, at))
+    await beside($, async () => {
+      const at = await $.clock.now()
+      nodes = finishAgent(nodes, { id: e.agentId, status: e.status, report: e.text, at })
+      await update($, agents, () => rowsOf(at))
+      const status = e.status === 'stopped' ? 'cancelled' : e.status
+      await update($, tree, (all) => endAgent(all, e.agentId, status, at))
+    })
     return ran
   })
 
   on('turn.complete', async ($, e, next) => {
-    const at = await $.clock.now()
     const status =
       e.reason === 'answer' ? 'completed' : e.reason === 'aborted' ? 'cancelled' : 'failed'
-    await update($, tree, (all) => endAgent(all, e.agentId ?? MAIN, status, at))
+    await beside($, async () => {
+      const at = await $.clock.now()
+      await update($, tree, (all) => endAgent(all, e.agentId ?? MAIN, status, at))
+    })
     return next(e)
   })
 
   on('tool.call', async ($, e, next) => {
-    const file = fileOf(e.tool, e, cwd)
-    if (e.agentId !== undefined) {
-      nodes = recordToolCall(
-        nodes,
-        e.agentId,
-        'file_path' in e && typeof e.file_path === 'string' ? e.file_path : null,
-      )
-      const at = await $.clock.now()
-      await update($, agents, () => rowsOf(at))
-    }
-    if (!isDrawn(e.tool)) return next(e)
-    const id = e.tool_use_id
-    const agentId = e.agentId ?? MAIN
-    await begin($, {
-      id,
-      kind: 'tool',
-      parentId: agentId,
-      label: labelOf(e.tool, e, file),
-      files: file === null ? [] : [file],
-    })
-    void openByItself($).catch(() => undefined)
+    const file = await beside($, () => beginCall($, e))
     let isDone = false
     try {
       const result = await next(e)
       isDone = result.deny === undefined && result.isError !== true
       return result
     } finally {
-      const at = await $.clock.now()
-      await update($, tree, (all) =>
-        closeNode(all, id, { status: isDone ? 'completed' : 'failed', at }),
-      )
-      if (isDone && file !== null) void noteFile($, file, agentId).catch(() => undefined)
+      await beside($, async () => {
+        if (!isDrawn(e.tool)) return
+        const at = await $.clock.now()
+        const status = isDone ? 'completed' : 'failed'
+        await update($, tree, (all) => closeNode(all, e.tool_use_id, { status, at }))
+        if (isDone && file) void noteFile($, file, e.agentId ?? MAIN).catch(() => undefined)
+      })
     }
   })
 

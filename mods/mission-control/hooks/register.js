@@ -1,6 +1,42 @@
 // mods/mission-control/src/register.tsx
 import { atom, read, update } from "claude-code";
 
+// packages/core/src/log.ts
+var SECRET_PATTERNS = [
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+  /gh[pousr]_[A-Za-z0-9]{20,}/g,
+  /github_pat_[A-Za-z0-9_]{20,}/g,
+  /sk-[A-Za-z0-9_-]{16,}/g,
+  /AKIA[0-9A-Z]{16}/g,
+  /xox[baprs]-[A-Za-z0-9-]{10,}/g,
+  /Bearer\s+[A-Za-z0-9._~+/-]{16,}/gi,
+  /\b(api[_-]?key|access[_-]?token|secret|password|passwd)\b(\s*[:=]\s*)\S+/gi
+];
+function redact(text) {
+  let out = text;
+  for (const pattern of SECRET_PATTERNS) {
+    out = out.replace(pattern, (_match, ...rest) => {
+      const label = typeof rest[0] === "string" && rest[0].length < 40 ? rest[0] : "";
+      const separator = typeof rest[1] === "string" ? rest[1] : "";
+      return label.length > 0 ? `${label}${separator}[redacted]` : "[redacted]";
+    });
+  }
+  return out;
+}
+
+// packages/core/src/aside.ts
+async function aside(work, note) {
+  try {
+    return await work();
+  } catch (error) {
+    try {
+      note(redact(`drawing failed: ${String(error)}`));
+    } catch {
+    }
+    return void 0;
+  }
+}
+
 // packages/core/src/paths.ts
 var STATE_DIR = ".agentic-mods";
 var DEFAULT_PROTECTED_GLOBS = [
@@ -348,6 +384,18 @@ function buildRubyGraph(sources2) {
   return graph;
 }
 
+// packages/core/src/listed-agents.ts
+var ENDED = /* @__PURE__ */ new Map([
+  ["idle", "completed"],
+  ["completed", "completed"],
+  ["failed", "failed"],
+  ["killed", "cancelled"]
+]);
+function standingOf(listed, id) {
+  const agent = listed.find((a) => a.id === id);
+  return agent === void 0 ? "unlisted" : ENDED.get(agent.status) ?? "live";
+}
+
 // packages/core/src/live-clock.ts
 function liveClock() {
   let timer;
@@ -560,7 +608,7 @@ var MAX_LABEL = 60;
 var isRunning = (node) => node.status === "running";
 var isDrawn = (tool) => !HIDDEN_TOOLS.has(tool);
 function clip(text, max = MAX_LABEL) {
-  const line = text.trim().split("\n")[0] ?? "";
+  const line = redact(text).trim().split("\n")[0] ?? "";
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 function field(call, key) {
@@ -648,11 +696,24 @@ function rowsOf(at) {
     depth
   }));
 }
+function beside($, work) {
+  return aside(work, (text) => $.ui.log(text, { to: "debug" }));
+}
 async function tick($) {
-  if (!(await read($, tree)).some(isRunning)) return false;
+  const running = (await read($, tree)).filter(isRunning);
+  if (running.length === 0) return false;
   const at = await $.clock.now();
+  const subagents = running.filter((n) => n.kind === "agent");
+  const listed = subagents.length === 0 ? [] : await $.agent.list().catch(() => []);
+  for (const { id } of subagents) {
+    const standing = standingOf(listed, id);
+    if (standing === "live" || standing === "unlisted") continue;
+    await update($, tree, (all) => endAgent(all, id, standing, at));
+  }
   await update($, now, () => at);
-  return true;
+  return (await read($, tree)).some(
+    (n) => isRunning(n) && (n.kind !== "agent" || standingOf(listed, n.id) === "live")
+  );
 }
 function startClock($) {
   clock.start(
@@ -678,6 +739,25 @@ async function noteFile($, touch, agentId) {
   const listed = new Set((await read($, files)).map((file) => file.path));
   for (const known of sources.keys()) if (!listed.has(known)) sources.delete(known);
   await update($, files, (all) => linkFiles(all, sources));
+}
+async function beginCall($, e) {
+  const file = fileOf(e.tool, e, cwd);
+  if (e.agentId !== void 0) {
+    const path = "file_path" in e && typeof e.file_path === "string" ? e.file_path : null;
+    nodes = recordToolCall(nodes, e.agentId, path);
+    const at = await $.clock.now();
+    await update($, agents, () => rowsOf(at));
+  }
+  if (!isDrawn(e.tool)) return null;
+  await begin($, {
+    id: e.tool_use_id,
+    kind: "tool",
+    parentId: e.agentId ?? MAIN,
+    label: labelOf(e.tool, e, file),
+    files: file === null ? [] : [file]
+  });
+  void openByItself($).catch(() => void 0);
+  return file;
 }
 async function openByItself($) {
   if (isOpening || await read($, autoOpen) !== "not yet") return;
@@ -712,30 +792,34 @@ function register(on) {
     return { text: "Agent activity pane opened." };
   });
   on("turn.start", async ($, e, next) => {
-    const at = await $.clock.now();
     const { agentId } = e;
-    if (agentId === void 0) {
-      const label = e.text.trim() === "" ? MAIN : `${MAIN}: ${clip(e.text)}`;
-      await update($, tree, (all) => {
-        const main = openNode([], { id: MAIN, kind: "main", parentId: null, label, at });
-        return [...main, ...carriedOver(all)];
-      });
-    } else {
-      await update($, tree, (all) => {
-        const known = all.find((n) => n.id === agentId);
-        return known === void 0 || isRunning(known) ? all : openNode(all, { ...known, at });
-      });
-    }
-    startClock($);
+    await beside($, async () => {
+      const at = await $.clock.now();
+      if (agentId === void 0) {
+        const label = e.text.trim() === "" ? MAIN : `${MAIN}: ${clip(e.text)}`;
+        await update($, tree, (all) => {
+          const main = openNode([], { id: MAIN, kind: "main", parentId: null, label, at });
+          return [...main, ...carriedOver(all)];
+        });
+      } else {
+        await update($, tree, (all) => {
+          const known = all.find((n) => n.id === agentId);
+          return known === void 0 || isRunning(known) ? all : openNode(all, { ...known, at });
+        });
+      }
+      startClock($);
+    });
     return next(e);
   });
   on("agent.spawn", async ($, e, next) => {
     const result = await next(e);
-    if (result.agentId !== void 0) {
+    const { agentId } = result;
+    if (agentId === void 0) return result;
+    await beside($, async () => {
       const at = await $.clock.now();
       const isReview = REVIEW_PATTERN.test(e.subagentType) || REVIEW_PATTERN.test(e.description);
       nodes = spawnAgent(nodes, {
-        id: result.agentId,
+        id: agentId,
         parentId: e.parentAgentId ?? null,
         subagentType: e.subagentType,
         description: e.description,
@@ -743,65 +827,49 @@ function register(on) {
       });
       await update($, agents, () => rowsOf(at));
       await begin($, {
-        id: result.agentId,
+        id: agentId,
         kind: "agent",
         parentId: e.parentAgentId ?? MAIN,
         label: `${isReview ? "[review] " : ""}${e.subagentType}: ${clip(e.description)}`
       });
       void openByItself($).catch(() => void 0);
-    }
+    });
     return result;
   });
   on("agent.report", async ($, e, next) => {
     const ran = await next(e);
-    const at = await $.clock.now();
-    nodes = finishAgent(nodes, { id: e.agentId, status: e.status, report: e.text, at });
-    await update($, agents, () => rowsOf(at));
-    const status = e.status === "stopped" ? "cancelled" : e.status;
-    await update($, tree, (all) => endAgent(all, e.agentId, status, at));
+    await beside($, async () => {
+      const at = await $.clock.now();
+      nodes = finishAgent(nodes, { id: e.agentId, status: e.status, report: e.text, at });
+      await update($, agents, () => rowsOf(at));
+      const status = e.status === "stopped" ? "cancelled" : e.status;
+      await update($, tree, (all) => endAgent(all, e.agentId, status, at));
+    });
     return ran;
   });
   on("turn.complete", async ($, e, next) => {
-    const at = await $.clock.now();
     const status = e.reason === "answer" ? "completed" : e.reason === "aborted" ? "cancelled" : "failed";
-    await update($, tree, (all) => endAgent(all, e.agentId ?? MAIN, status, at));
+    await beside($, async () => {
+      const at = await $.clock.now();
+      await update($, tree, (all) => endAgent(all, e.agentId ?? MAIN, status, at));
+    });
     return next(e);
   });
   on("tool.call", async ($, e, next) => {
-    const file = fileOf(e.tool, e, cwd);
-    if (e.agentId !== void 0) {
-      nodes = recordToolCall(
-        nodes,
-        e.agentId,
-        "file_path" in e && typeof e.file_path === "string" ? e.file_path : null
-      );
-      const at = await $.clock.now();
-      await update($, agents, () => rowsOf(at));
-    }
-    if (!isDrawn(e.tool)) return next(e);
-    const id = e.tool_use_id;
-    const agentId = e.agentId ?? MAIN;
-    await begin($, {
-      id,
-      kind: "tool",
-      parentId: agentId,
-      label: labelOf(e.tool, e, file),
-      files: file === null ? [] : [file]
-    });
-    void openByItself($).catch(() => void 0);
+    const file = await beside($, () => beginCall($, e));
     let isDone = false;
     try {
       const result = await next(e);
       isDone = result.deny === void 0 && result.isError !== true;
       return result;
     } finally {
-      const at = await $.clock.now();
-      await update(
-        $,
-        tree,
-        (all) => closeNode(all, id, { status: isDone ? "completed" : "failed", at })
-      );
-      if (isDone && file !== null) void noteFile($, file, agentId).catch(() => void 0);
+      await beside($, async () => {
+        if (!isDrawn(e.tool)) return;
+        const at = await $.clock.now();
+        const status = isDone ? "completed" : "failed";
+        await update($, tree, (all) => closeNode(all, e.tool_use_id, { status, at }));
+        if (isDone && file) void noteFile($, file, e.agentId ?? MAIN).catch(() => void 0);
+      });
     }
   });
   on("ui.render", { component: "Pane", requestId: PANE }, async ($, e) => {

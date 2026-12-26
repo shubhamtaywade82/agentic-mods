@@ -34,12 +34,20 @@
   the whole session, use `/trace-tree`.
 - `/subagents` and `/trace-tree` open their pane while Claude is working. They used to wait for the
   turn to end.
+- `mission-control` and `trace` ask Claude Code for its list of agents each second while a subagent
+  runs. A subagent whose end was never announced is closed as that list has it. One the list leaves
+  out, such as a workflow's agent, is never called finished: its row stays, and its time counts up
+  while one of its calls runs.
 
 ### Fixed
 
 - `trace` 0.3.0 draws a tool call and a subagent when they start, and counts their time up. It used
   to draw a call only after it had finished.
 - `trace` marks a tool call that ended in an error as failed. It used to show it as completed.
+- A failure inside `mission-control` or `trace` never reaches the tool call, turn or subagent it
+  watches. It goes to the debug log (`claude --debug`) instead.
+- Rows in `mission-control` and `trace` show `[redacted]` in place of a token or password they
+  recognise in a command, a description or an error.
 
 ## 0.3.0
 
@@ -162,8 +170,8 @@ The four vendored Kit plugins keep their Kit versions.
   `guard.protectedPaths` only adds to them, and `guard.protectedExceptions` releases only what the
   configuration added. Breaking for a repository that had excepted a default file.
 - Mod commands that loosen a gate or settle a record (`/tdd-cycle exception`, `/contract
-  allow|close|mode`, `/finding set <id> verify|reject|defer`, `/incident close`, `/lesson
-  approve|reject|retire`, `/change-plan contract`, and `/lock capture` or `/architecture scan` over a
+allow|close|mode`, `/finding set <id> verify|reject|defer`, `/incident close`, `/lesson
+approve|reject|retire`, `/change-plan contract`, and `/lock capture` or `/architecture scan` over a
   baseline) run only when you type them, here or over the bridge. Another mod or an SDK run is
   refused.
 - `mod-firewall` judges programs a mod starts through `$.process.spawn` (also `open` and `send`)
