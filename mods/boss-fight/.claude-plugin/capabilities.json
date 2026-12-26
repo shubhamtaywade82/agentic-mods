@@ -2,9 +2,7 @@
   "name": "boss-fight",
   "capabilities": {
     "filesystem": {
-      "read": [
-        "mods/boss-fight/**"
-      ],
+      "read": [],
       "write": []
     },
     "process": {
@@ -14,8 +12,7 @@
       "access": false
     },
     "hooks": [
-      "tool.call",
-      "tool.check"
+      "ui.render"
     ]
   },
   "permissions": {

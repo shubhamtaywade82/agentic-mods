@@ -3,19 +3,19 @@
   "capabilities": {
     "filesystem": {
       "read": [
-        "mods/verify/**"
+        "**"
       ],
       "write": []
     },
     "process": {
-      "execute": false
+      "execute": true
     },
     "network": {
       "access": false
     },
     "hooks": [
-      "tool.call",
-      "tool.check"
+      "command.run",
+      "session.start"
     ]
   },
   "permissions": {
