@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Breaking
+
+- The minimum Claude Code version is 2.1.339 (was 2.1.330). Before it, a hook's `.catch` handler
+  shares the failing hook's time budget.
+
 ## 0.3.0
 
 Every native mod has a new version, so Claude Code now offers installed copies the changes below.

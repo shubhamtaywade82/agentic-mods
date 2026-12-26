@@ -27,7 +27,7 @@ claude plugin validate ./mods/pulse
 claude plugin test ./mods/pulse     # stats unit tests + command tests
 ```
 
-Requires Claude Code v2.1.330 or later. Tested with 2.1.332.
+Requires Claude Code v2.1.339 or later.
 
 ## Install
 

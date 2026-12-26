@@ -51,6 +51,10 @@ const steps = [
     ['node', 'packages/tooling/test-mod-behaviour-hook.mjs'],
   ],
   [
+    'one minimum Claude Code version in CI and the docs',
+    ['node', '--test', 'packages/tooling/engine-floor.test.mjs'],
+  ],
+  [
     'kit-bridge to pr-readiness end to end (constitution verdict)',
     ['node', 'packages/tooling/test-kit-bridge-hook.mjs'],
   ],
