@@ -1,9 +1,130 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
+
+Every native mod has a new version, so Claude Code now offers installed copies the changes below.
+The four vendored Kit plugins keep their Kit versions.
+
+### Breaking changes
+
+- `evidence-gate`: `.agentic-mods/config.json` can no longer loosen it. `evidence.gateMode` `warn`
+  and `observe` are ignored, `evidence.maxAgeMinutes` can only lower the 30 minute default, and a
+  repository with no `evidence.commands` (or a config that is not JSON) is refused.
+- `evidence-gate`: a git action is refused on a tree no check measured, including
+  `npm test && git commit` on one line.
+- `workflow-conductor`: only `feature-development` and `bug-fix` run, through the Agentic SDLC Kit
+  CLI 0.9.1 or later. The other seven workflow ids are refused.
+- `verify`: `/verify-run` runs only the commands declared under `evidence.commands`.
+- `verify`, `mod-firewall` and `workflow-conductor` now ask for or deny Kit control-plane writes and
+  human-only Kit commands.
+- `incident-timeline`: while an incident is open, a destructive command runs only after its code is
+  typed, and an always-block command is refused.
+- Renamed commands: `/trace` is `/trace-tree`, `/tdd` is `/tdd-cycle`, `/release` is `/release-gate`.
+- An approval question that nobody can answer is a deny.
+- `evidence-gate`, `command-guard` and `incident-timeline` read a command however the line spells it,
+  so some lines that ran unprompted now ask or are refused. A gated git action reached through another
+  shell or an alias is refused even with current evidence.
+- `mod-firewall`: `warn` mode, the default, now refuses what `enforce` refuses and shows a notice.
+  There is no watch-only setting.
+- `mod-firewall`: `firewall.allowHosts`, `allowProcesses`, `allowEnv` and `allowSockets` in
+  `.agentic-mods/config.json` are ignored. They are read from your Claude settings or managed policy.
+- `mod-firewall`: a mod's name no longer exempts it, the whole of `argv[0]` is judged, and extra
+  environment variables and Unix sockets are refused unless listed.
+- `mod-firewall` refuses a mod's write inside a `.git` folder, to a git config file, to a Claude Code
+  settings file and to the mods' own files under `.agentic-mods/`.
+- Repository config can no longer unprotect a default secret file, or set `mod-firewall`,
+  `architecture-guard` or the change contract to `observe`.
+- Commands that loosen a gate or settle a record run only when you type them.
+- `guardian` withholds a tool result it cannot check for secrets.
+- `tdd-conductor` blocks production writes when the Kit stops answering during a run or after it set
+  lockdown, and while a run is unfinished with no Kit installed.
+
+### Upgrading from 0.2.0
+
+1. In each repository that uses `evidence-gate`, declare `evidence.commands` in
+   `.agentic-mods/config.json`. Run `/evidence run` before commit, push or pull request, and run the
+   git command on its own line.
+2. For `workflow-conductor`, and for any repository with an unfinished Kit run, install the Kit CLI:
+   `npm install -g @agentic-sdlc-kit/cli`.
+3. If you use `mod-firewall`, list what your other mods reach or start beyond their own grants in
+   `~/.claude/settings.json` (or managed policy), spelled as the mod spells it. Merge this into the
+   file you have:
+
+   ```json
+   {
+     "pluginConfigs": {
+       "mod-firewall@agentic-mods": {
+         "options": { "allowHosts": [], "allowProcesses": [], "allowEnv": [], "allowSockets": [] }
+       }
+     }
+   }
+   ```
+
+4. In each repository, remove the `firewall.allow*` lists, `mode: observe` and any exception for a
+   default secret file from `.agentic-mods/config.json`. They no longer apply.
+5. Refresh the marketplace, then update every installed mod (dependencies included). Run this inside
+   each project that has project or local scoped installs:
+
+   ```bash
+   claude plugin marketplace update agentic-mods
+   claude plugin list --json |
+     jq -r '.[] | select(.id | endswith("@agentic-mods")) | "\(.id) \(.scope)"' |
+     while read -r id scope; do claude plugin update "$id" --scope "$scope"; done
+   ```
+
+6. Run `/reload-plugins`, or start a new session. With `mod-firewall` installed, `/firewall` shows the
+   allowances in effect.
+
+### Fixed
+
+- `tdd-conductor` blocks production writes when `kit --version` stops answering while a Kit run is
+  active, or after the Kit had set lockdown, instead of falling back to the local rules. A repository
+  with an unfinished run and no Kit installed is now blocked until the Kit is installed.
+- `pulse`, `trace` and `mod-template` add to the spinner suffix instead of replacing it.
+- `trace` cancels only the open tools of the agent whose turn completed.
 
 ### Security
 
+- Git actions are recognised however a line spells them: a path (`/usr/bin/git`, `git.exe`),
+  `bash -c`, `eval`, subshells, braces, a single `&`, wrappers with option values (`sudo -u`,
+  `timeout`, `xargs`, `find -exec`), global options (`git --namespace`, `gh -R`), git and gh
+  aliases, and `gh api` writes. `evidence-gate` refuses a line that hides what it runs. With current
+  evidence it still wants the action written as itself, not through another shell or an alias.
+  Behaviour change: `command-guard` and `incident-timeline` now also see destructive commands behind
+  those spellings, so some lines that ran unprompted now ask or are refused. Not covered: scripts and
+  programs the line runs by file, and aliases from your shell profile or `GIT_CONFIG_*` variables.
+- An alias run on a line that supplies its own settings (`-c`, `--config-env`, `HOME=`, `GIT_DIR=`,
+  a write to a git config file) is refused, and so is interpreter code (`python3 -c`, `node -e`)
+  that may run a git action.
+- Breaking: `mod-firewall` in `warn` mode, the default, now refuses what `enforce` refuses and
+  also shows a notice. A mod that only drew a warning is now stopped until you allow it. No
+  setting brings back watching without refusing.
+- Breaking: `mod-firewall` refuses a mod's write inside a `.git` folder or to your global git
+  config, in every mode. Git runs programs those files name.
+- Breaking: `firewall.allowHosts`, `allowProcesses`, `allowEnv` and `allowSockets` are no longer read
+  from `.agentic-mods/config.json`. List them in `~/.claude/settings.json` or managed policy, under
+  `pluginConfigs["mod-firewall@agentic-mods"].options`. `/firewall` shows what is in effect.
+- `mod-firewall` refuses a mod's write to a Claude Code settings file, in every mode.
+- `mod-firewall` judges the whole of `argv[0]`, so a path is no longer the program of the same name,
+  and refuses extra environment variables and Unix sockets unless `firewall.allowEnv` or
+  `firewall.allowSockets` lists them. In `enforce` mode redirects are not followed. Only the engine
+  and built-in mods are exempt, by tier; a mod of this repository gets the exact git, gh and Kit
+  commands and the hosts it needs, plus the commands the operator files declare, instead of
+  everything. A borrowed name buys no `git -c`, `--exec-path` or other Kit subcommand.
+  Behaviour change: list a path in `allowProcesses` as the mod spells it.
+- `mod-firewall` no longer loses audit lines when a session decides several calls at once.
+- `.agentic-mods/config.json` cannot quieten `mod-firewall`, `architecture-guard` or the change
+  contract: `mode` `observe` is ignored and reported by `/agentic doctor`, and `warn` stays the
+  default. Breaking for repositories that set `observe`.
+- `guardian` withholds a tool result it cannot check for secrets instead of passing it on.
+- The default secret files stay protected whatever `.agentic-mods/config.json` says:
+  `guard.protectedPaths` only adds to them, and `guard.protectedExceptions` releases only what the
+  configuration added. Breaking for a repository that had excepted a default file.
+- Mod commands that loosen a gate or settle a record (`/tdd-cycle exception`, `/contract
+  allow|close|mode`, `/finding set <id> verify|reject|defer`, `/incident close`, `/lesson
+  approve|reject|retire`, `/change-plan contract`, and `/lock capture` or `/architecture scan` over a
+  baseline) run only when you type them, here or over the bridge. Another mod or an SDK run is
+  refused.
 - `mod-firewall` judges programs a mod starts through `$.process.spawn` (also `open` and `send`)
   by the same rules as `$.process.run`.
 - `mod-firewall` refuses a mod's write to the files that configure mods (`config.json`, `tdd.json`
@@ -22,6 +143,8 @@
 
 ### Fixed
 
+- Every mod's `capabilities.json` now states the events it hooks and the access its bundle uses.
+  `pnpm check` fails when they differ.
 - `evidence-gate` no longer approves a commit, push or pull request on a tree no check measured: an
   edit made while a check ran, a command earlier in the line that changes the tree, a git action
   aimed at another repository, a session started in a subdirectory, a changed file that cannot be

@@ -4,7 +4,7 @@ Claude Code mods for engineering work: safety guards, verification evidence, gov
 checks, and delivery workflows. Each mod is an independent plugin built from one shared,
 dependency-free core library.
 
-**Status:** version 0.2.0, a production candidate. `pnpm check` runs the full release gate: strict
+**Status:** version 0.3.0, a production candidate. `pnpm check` runs the full release gate: strict
 typecheck, bundle build, lint, the engine validator, command-name checks and the registry. All 49 native mods plus 4 vendored Kit plugins (53 registry entries)
 and the 4 vendored plugins pass `claude plugin validate` (Claude Code 2.1.332) and `claude plugin test`:
 every mod has tests that run its commands and pass an ordinary tool call through, and guardian, trace,
@@ -49,7 +49,9 @@ done
 Mods load when the next session starts (or after `/reload-plugins`). Keep them current with
 `claude plugin marketplace update agentic-mods` then `claude plugin update <mod>@agentic-mods`, and
 remove one with
-`claude plugin uninstall <mod>@agentic-mods`. Mods run with your permissions and are not sandboxed:
+`claude plugin uninstall <mod>@agentic-mods`. Claude Code leaves auto-update off for this marketplace
+unless you turn it on under `/plugin`, Marketplaces. Coming from 0.2.0, read "Upgrading from 0.2.0" in
+`CHANGELOG.md` first. Mods run with your permissions and are not sandboxed:
 `claude plugin validate mods/<mod>` lists what a mod hooks and calls.
 
 Try one without installing, from a clone:
@@ -79,11 +81,11 @@ pnpm smoke:live      # load every mod in a headless Claude Code session and run 
 | frontend             | Node/TypeScript plus Markdown preview and the test boss.                              | 17   |
 | backend              | Node/TypeScript plus schema, performance and dependency checks.                       | 15   |
 | java-spring          | Maven or Gradle projects with layer rules and migrations.                             | 13   |
-| python               | Python projects with pytest selection, dependency diffs and migrations.               | 13   |
-| go                   | Go modules with test selection and dependency diffs.                                  | 13   |
-| rust                 | Cargo projects with test selection and dependency diffs.                              | 13   |
+| python               | Python projects with dependency diffs and migrations.                                 | 13   |
+| go                   | Go modules with dependency diffs.                                                     | 13   |
+| rust                 | Cargo projects with dependency diffs.                                                 | 13   |
 | rails                | Essential plus the Rails Flow Explorer impact pane, for Rails applications.           | 14   |
-| dotnet               | .NET solutions with test selection and layer rules.                                   | 13   |
+| dotnet               | .NET solutions with layer rules.                                                      | 13   |
 | monorepo             | Many packages in one repository, with worktree collisions visible.                    | 15   |
 | platform-engineering | Infrastructure-heavy work: migrations, releases and contract checks.                  | 16   |
 | regulated            | Reviewed releases with an audit trail. Use enforce mode in .agentic-mods/config.json. | 27   |
@@ -145,8 +147,8 @@ The full list, with the purpose of each mod, is in `registry/native-mods.json`.
 | `/impact`                                                     | test-impact             | tests the working tree reaches                  |
 | `/finding add\|set\|list`                                     | review-tracker          | review findings and lifecycle                   |
 | `/pr-ready [description]`                                     | pr-readiness            | readiness verdict, drafted verification section |
-| `/workflow start\|status\|advance\|defer\|cancel`             | workflow-conductor      | run a delivery workflow                         |
-| `/tdd-cycle red\|green\|refactor\|complete <test>`            | tdd-conductor           | TDD cycle with behavioral RED                   |
+| `/workflow start\|status\|advance\|run\|route\|orchestrate`   | workflow-conductor      | run a delivery workflow                         |
+| `/tdd-cycle red\|green\|refactor\|complete\|exception\|status` | tdd-conductor           | TDD cycle with behavioral RED                   |
 | `/regression assess\|run`                                     | regression-orchestrator | risk scope and its checks                       |
 | `/release-gate check`                                         | release-conductor       | release readiness checklist                     |
 | `/trace-tree`, `/trace-summary`                               | trace                   | execution tree of agents and tools              |
@@ -170,11 +172,31 @@ and their defaults used.
   },
   "contract": { "mode": "warn" },
   "architecture": { "mode": "warn", "layers": [] },
-  "firewall": { "mode": "warn", "allowHosts": [], "allowProcesses": ["git"] }
+  "firewall": { "mode": "warn" }
 }
 ```
 
 With `evidence.strength.required` set to `true`, a git commit, push or pull request is gated on the latest `/evidence-strength` run: it must be PASS, measured on the repository state it is checked against, and no older than `maxAgeMinutes`. A run that is incomplete, stale, or from a changed tree is refused with its reason. The mutation threshold belongs to the kit (`verification.strength` in the project profile). The gate always enforces: `gateMode` `warn` or `observe` in a repository is ignored, because a repository may tighten the gate and never loosen it. `maxAgeMinutes` may only lower the 30 minute default.
+
+`firewall.mode` `warn`, the default, refuses what `enforce` refuses and also shows a notice. A
+repository cannot set `observe`, so no setting lets a refused call through: list what you need
+below, or turn the mod off.
+
+What `mod-firewall` lets another mod reach or start beyond its grant is yours to list, in
+`~/.claude/settings.json` or managed policy. A repository cannot add to it:
+
+```json
+{
+  "pluginConfigs": {
+    "mod-firewall@agentic-mods": {
+      "options": { "allowHosts": [], "allowProcesses": ["git"], "allowEnv": [], "allowSockets": [] }
+    }
+  }
+}
+```
+
+A repository's `evidence.commands`, `tdd.json`, `regression.json`, `compat.json` and
+`observability.json` still let the mod that runs each of them use exactly what it declares.
 
 Commands are argv arrays and run without a shell. Other state files live under `.agentic-mods/`
 (see `docs/architecture.md`).
@@ -200,6 +222,6 @@ Security reports: `SECURITY.md`.
 ## Vendored plugins from agentic-sdlc-kit
 
 Four runtime plugins come from `shubhamtaywade82/agentic-sdlc-kit`, pinned in `plugins/PROVENANCE.json`:
-`sdlc-guard`, `secret-guard`, `model-router` and `run-observer`. They are used as they are. Sync
-with `node packages/tooling/sync-sdlc-kit.mjs <clone>`. The presets use `sdlc-guard` and `secret-guard`
+`sdlc-guard`, `secret-guard`, `model-router` and `run-observer`. They are used as they are. Move
+the pin with `node scripts/sync-vendored-plugins.mjs --update <vX.Y.Z>`, then `pnpm registry`. The presets use `sdlc-guard` and `secret-guard`
 in place of `command-guard`. See `docs/architecture.md`.

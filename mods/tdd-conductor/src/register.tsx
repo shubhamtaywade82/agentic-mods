@@ -12,6 +12,7 @@ import {
   truncate,
   normalizePath,
   registerCommand,
+  personOnly,
 } from '@agentic-mods/core'
 import type { GateState } from '../types'
 import { blockedMessage, gateLines, gateOf } from './kit-gate'
@@ -160,6 +161,8 @@ export function register(on: On): void {
     }
 
     if (subcommand === 'exception') {
+      const refusal = personOnly(e.origin, '/tdd-cycle exception')
+      if (refusal !== null) return { text: refusal }
       const reason = rest.join(' ').trim()
       if (reason === '') return { text: 'Usage: /tdd-cycle exception <reason>' }
       await $.store.set('exception', true)

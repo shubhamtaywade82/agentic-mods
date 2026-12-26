@@ -3,13 +3,12 @@ import type { EngineInterface, On } from 'claude-code'
 
 import {
   type AgenticConfig,
-  analyzeCommand,
+  type AliasLookup,
   analyzeGitLine,
   appendCapped,
   CHECKS,
   type CheckName,
   type CheckRecord,
-  type CheckStatus,
   currentHead,
   describeDecision,
   evaluateEvidenceChecks,
@@ -18,6 +17,9 @@ import {
   parseStrengthVerdict,
   type GitRunner,
   fingerprintFiles,
+  ghAliasValue,
+  type GitActions,
+  resolveGitActions,
   GATE_MODE,
   gateDecision,
   isCheckName,
@@ -53,7 +55,7 @@ const status = atom({ plugin: 'evidence-gate', key: 'status' } as const, IDLE, {
 type Snapshot = {
   config: AgenticConfig
   configured: boolean
-  statuses: CheckStatus[]
+  statuses: ReturnType<typeof evaluateEvidenceChecks>
   overall: Verdict
   fingerprint: string | null
 }
@@ -62,6 +64,25 @@ function runnerOf($: EngineInterface): GitRunner {
   return async (argv) => {
     const result = await $.process.run(argv)
     return { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr }
+  }
+}
+
+/** Reads an alias the way git and gh would expand it. Throws when that cannot be told. */
+function aliasLookup($: EngineInterface): AliasLookup {
+  return async (tool, name, directories) => {
+    const run = runnerOf($)
+    if (tool === 'gh') {
+      const listed = await run(['gh', 'alias', 'list'])
+      if (listed.exitCode === 0) return ghAliasValue(listed.stdout, name)
+      if (/no aliases/i.test(listed.stderr ?? '')) return null
+      throw new Error('gh could not list its aliases')
+    }
+    const entered = directories.flatMap((directory) => ['-C', directory])
+    const result = await run(['git', ...entered, 'config', '--get', `alias.${name}`])
+    // Exit code 1 is git's answer for a name that is not set.
+    if (result.exitCode === 1) return null
+    if (result.exitCode !== 0) throw new Error('git could not report the alias')
+    return result.stdout.replace(/\r?\n$/, '') || null
   }
 }
 
@@ -134,7 +155,7 @@ async function storedRecords($: EngineInterface): Promise<CheckRecord[]> {
 
 function latestByCheck(records: readonly CheckRecord[]): Map<CheckName, CheckRecord> {
   const latest = new Map<CheckName, CheckRecord>()
-  for (const record of records) latest.set(record.check, record)
+  for (const record of records) latest.set(record.check as CheckName, record)
   return latest
 }
 
@@ -242,9 +263,7 @@ function summaryOf(snap: Snapshot): string {
   }
   const requested = snap.config.evidence.gateMode
   if (requested !== GATE_MODE) {
-    notice.push(
-      `gateMode "${requested}" is ignored: a repository cannot loosen the evidence gate.`,
-    )
+    notice.push(`gateMode "${requested}" is ignored: a repository cannot loosen the evidence gate.`)
   }
   return [`evidence: ${snap.overall}`, ...lines, ...notice].join('\n')
 }
@@ -263,7 +282,10 @@ async function runStrength($: EngineInterface): Promise<StrengthVerdict> {
     const run = await $.process.run(['kit', 'verify', '--strength', '--json'], { timeoutMs })
     result = parseStrengthVerdict(run.stdout ?? '')
     if ((run.exitCode ?? 1) === 127) {
-      result = { ...STRENGTH_IDLE, reason: 'the Agentic SDLC Kit is not installed; install it to measure test strength' }
+      result = {
+        ...STRENGTH_IDLE,
+        reason: 'the Agentic SDLC Kit is not installed; install it to measure test strength',
+      }
     }
   } catch {
     result = { ...STRENGTH_IDLE, reason: 'the strength run could not start; no verdict' }
@@ -276,9 +298,14 @@ async function runStrength($: EngineInterface): Promise<StrengthVerdict> {
 type Finding = { check: string; verdict: Verdict; reason: string }
 
 /** Why the recorded evidence cannot cover this command line. The gate mode decides what follows. */
-async function lineFindings($: EngineInterface, command: string): Promise<Finding[]> {
+async function lineFindings(
+  $: EngineInterface,
+  command: string,
+  found: GitActions,
+): Promise<Finding[]> {
   const line = analyzeGitLine(command)
-  let problem = line.problem
+  const aliased = found.indirect ? 'the git action runs through an alias or another command' : null
+  let problem = found.unreadable[0] ?? aliased ?? line.problem
   if (problem === null && line.directories.length > 0) {
     const root = await repoRoot($)
     for (const directories of line.directories) {
@@ -288,7 +315,9 @@ async function lineFindings($: EngineInterface, command: string): Promise<Findin
     }
   }
   if (problem === null) return []
-  return [{ check: 'line', verdict: 'UNKNOWN', reason: `${problem}; run the git command on its own` }]
+  return [
+    { check: 'line', verdict: 'UNKNOWN', reason: `${problem}; run the git command on its own` },
+  ]
 }
 
 export function register(on: On): void {
@@ -349,15 +378,17 @@ export function register(on: On): void {
 
   // Gated git actions. The check runs before the command, so a stale result cannot pass.
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
-    const actions = analyzeCommand(e.command).gitActions
-    if (actions.length === 0) return next(e)
+    const found = await resolveGitActions(e.command, aliasLookup($))
+    if (found.actions.length === 0 && found.unreadable.length === 0) return next(e)
+    // A line that cannot be read may do anything, so it is judged as a push.
+    const actions = found.actions.length > 0 ? found.actions : (['push'] as const)
     const snap = await snapshotOf($)
     await publish($, snap)
     // Read once per call: the strength verdict does not depend on which git action is asked for.
     const strengthCheck = snap.config.evidence.strength.required
       ? await strengthNow($, snap.config)
       : null
-    const findings = await lineFindings($, e.command)
+    const findings = await lineFindings($, e.command, found)
     // An empty list of checks verifies nothing, unless the strength gate is what stands guard.
     if (snap.statuses.length === 0 && strengthCheck === null) {
       findings.push({
@@ -386,7 +417,8 @@ export function register(on: On): void {
           `${label} needs a current test strength run: ${strengthCheck.verdict} (${strengthCheck.reason})`,
           'Run /evidence-strength to measure it, then retry.',
         )
-        if (strengthDecision.decision !== 'allow') return { deny: describeDecision(strengthDecision) }
+        if (strengthDecision.decision !== 'allow')
+          return { deny: describeDecision(strengthDecision) }
       }
     }
     return next(e)

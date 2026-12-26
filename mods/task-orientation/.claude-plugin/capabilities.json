@@ -2,9 +2,7 @@
   "name": "task-orientation",
   "capabilities": {
     "filesystem": {
-      "read": [
-        "mods/task-orientation/**"
-      ],
+      "read": [],
       "write": []
     },
     "process": {
@@ -14,8 +12,10 @@
       "access": false
     },
     "hooks": [
-      "tool.call",
-      "tool.check"
+      "command.run",
+      "prompt.submit",
+      "session.start",
+      "ui.render"
     ]
   },
   "permissions": {

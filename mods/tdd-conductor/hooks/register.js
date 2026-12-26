@@ -93,6 +93,12 @@ function truncate(text, max) {
   return `${text.slice(0, Math.max(0, max - 1))}…`;
 }
 
+// packages/core/src/origin.ts
+function personOnly(origin, command) {
+  if (origin?.kind === "composer" || origin?.kind === "bridge") return null;
+  return `${command}: only you can run this, because it loosens a gate or settles a record. Type it yourself.`;
+}
+
 // node_modules/.pnpm/@agentic-sdlc-kit+contracts@2.15.0/node_modules/@agentic-sdlc-kit/contracts/dist/control-plane/tdd-gate-vocabulary.js
 var TDD_GATE_PHASES = ["idle", "red", "green", "refactor", "complete"];
 var TDD_GATE_EVENTS = [
@@ -309,27 +315,30 @@ async function legacyGovernedRunActive($) {
   }
   return false;
 }
-async function kitHasGateStatus($) {
+async function kitGateSupport($) {
   try {
     const res = await $.process.run(kitVersionArgv(), { timeoutMs: 5e3 });
-    const check = checkKitVersion(
-      res.exitCode,
-      res.stdout ?? "",
-      KIT_TDD_GATE_MIN_VERSION,
-      "kit tdd-gate"
-    );
-    return check.status === "ok";
+    return checkKitVersion(res.exitCode, res.stdout ?? "", KIT_TDD_GATE_MIN_VERSION, "kit tdd-gate").status;
   } catch {
-    return false;
+    return "unavailable";
   }
 }
 async function resolveGate($) {
   const configured = await tddJsonStrictness($);
-  if (!await kitHasGateStatus($)) {
+  const support = await kitGateSupport($);
+  if (support !== "ok") {
+    const governedRunActive = await legacyGovernedRunActive($);
+    const held = support !== "unavailable" ? null : await $.store.get("kitLockdown") === true ? "after the Kit set lockdown" : governedRunActive ? "while a Kit run is active" : null;
+    if (held !== null) {
+      return {
+        kind: "failing",
+        reason: `kit --version did not answer ${held}. Reinstall it with npm install -g @agentic-sdlc-kit/cli`
+      };
+    }
     return {
       kind: "legacy",
       strictness: legacyStrictness(configured),
-      governedRunActive: await legacyGovernedRunActive($),
+      governedRunActive,
       source: configured === "lockdown" ? "tdd.json" : "default",
       ignored: []
     };
@@ -339,6 +348,7 @@ async function resolveGate($) {
     const res = await $.process.run(argv, { timeoutMs: 1e4 });
     const status = parseGateStatus(res.exitCode, res.stdout ?? "");
     if (!status.ok) return { kind: "failing", reason: status.reason };
+    await $.store.set("kitLockdown", status.mode === "lockdown");
     return {
       kind: "kit",
       strictness: status.mode,
@@ -460,6 +470,8 @@ function register(on) {
       };
     }
     if (subcommand === "exception") {
+      const refusal = personOnly(e.origin, "/tdd-cycle exception");
+      if (refusal !== null) return { text: refusal };
       const reason = rest.join(" ").trim();
       if (reason === "") return { text: "Usage: /tdd-cycle exception <reason>" };
       await $.store.set("exception", true);

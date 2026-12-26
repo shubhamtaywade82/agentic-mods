@@ -1,34 +1,3 @@
-// packages/core/src/paths.ts
-var STATE_DIR = ".agentic-mods";
-var DEFAULT_PROTECTED_GLOBS = [
-  "**/.env",
-  "**/.env.*",
-  "**/*.pem",
-  "**/*.key",
-  "**/*.p12",
-  "**/*.pfx",
-  "**/*.keystore",
-  "**/id_rsa",
-  "**/id_rsa.*",
-  "**/id_ed25519",
-  "**/id_ed25519.*",
-  "**/.npmrc",
-  "**/.netrc",
-  "**/credentials",
-  "**/credentials.*"
-];
-var DEFAULT_PROTECTED_EXCEPTIONS = [
-  "**/.env.example",
-  "**/.env.sample",
-  "**/.env.template"
-];
-
-// packages/core/src/classify.ts
-var CHECKS = ["build", "test", "lint", "typecheck", "security"];
-function isCheckName(value) {
-  return typeof value === "string" && CHECKS.includes(value);
-}
-
 // plugins/sdlc-guard/policies/heredoc.ts
 var DATA_CONSUMERS = /* @__PURE__ */ new Set(["cat", "gh"]);
 var SQL_CLIENTS = /* @__PURE__ */ new Set(["psql", "mysql", "sqlite3"]);
@@ -209,6 +178,37 @@ function parseCommand(input) {
   return commands;
 }
 
+// packages/core/src/paths.ts
+var STATE_DIR = ".agentic-mods";
+var DEFAULT_PROTECTED_GLOBS = [
+  "**/.env",
+  "**/.env.*",
+  "**/*.pem",
+  "**/*.key",
+  "**/*.p12",
+  "**/*.pfx",
+  "**/*.keystore",
+  "**/id_rsa",
+  "**/id_rsa.*",
+  "**/id_ed25519",
+  "**/id_ed25519.*",
+  "**/.npmrc",
+  "**/.netrc",
+  "**/credentials",
+  "**/credentials.*"
+];
+var DEFAULT_PROTECTED_EXCEPTIONS = [
+  "**/.env.example",
+  "**/.env.sample",
+  "**/.env.template"
+];
+
+// packages/core/src/classify.ts
+var CHECKS = ["build", "test", "lint", "typecheck", "security"];
+function isCheckName(value) {
+  return typeof value === "string" && CHECKS.includes(value);
+}
+
 // plugins/sdlc-guard/policies/classify.ts
 var WRAPPERS = /* @__PURE__ */ new Set(["sudo", "doas", "env", "time", "nohup", "nice", "command", "exec", "builtin", "timeout"]);
 var SHELLS = /* @__PURE__ */ new Set(["sh", "bash", "zsh", "dash", "ksh"]);
@@ -228,7 +228,7 @@ function baseName(program) {
 function isAssignment(token) {
   return /^[A-Za-z_][A-Za-z0-9_]*=/.test(token);
 }
-function unwrap(argv) {
+function unwrap2(argv) {
   let rest = argv;
   let production = false;
   for (; ; ) {
@@ -246,7 +246,7 @@ function unwrap(argv) {
   }
 }
 function classifySimple(cmd, depth) {
-  const { argv, production } = unwrap(cmd.argv);
+  const { argv, production } = unwrap2(cmd.argv);
   const [program, ...args] = argv;
   if (program === void 0) return [];
   const name = baseName(program);
@@ -492,6 +492,10 @@ function decideProcess(argv) {
   return decideBash(quoteArgv(argv), { interactive: false });
 }
 
+// packages/core/src/firewall-allowances.ts
+var ALLOWANCE_KEYS = ["allowHosts", "allowProcesses", "allowEnv", "allowSockets"];
+var ALLOWANCE_SETTING = 'pluginConfigs["mod-firewall@agentic-mods"].options';
+
 // packages/core/src/util.ts
 function errorMessage(error) {
   if (error instanceof Error) return error.message;
@@ -556,7 +560,9 @@ function defaultConfig() {
     firewall: {
       mode: "warn",
       allowHosts: [],
-      allowProcesses: []
+      allowProcesses: [],
+      allowEnv: [],
+      allowSockets: []
     }
   };
 }
@@ -589,6 +595,12 @@ function parseConfig(input) {
   const asPositive = (candidate) => typeof candidate === "number" && Number.isFinite(candidate) && candidate >= 0 ? candidate : void 0;
   const asStrings = (candidate) => Array.isArray(candidate) && candidate.every((item) => typeof item === "string") ? [...candidate] : void 0;
   const asMode = (candidate) => candidate === "observe" || candidate === "warn" || candidate === "enforce" ? candidate : void 0;
+  const tighten = (from, name, fallback) => {
+    const mode = read(from, name, "mode", asMode, fallback);
+    if (mode !== "observe" || fallback === "observe") return mode;
+    errors.push(`${name}.mode "observe" is ignored: a repository may only tighten it`);
+    return fallback;
+  };
   const asTier = (candidate) => GUARD_TIERS.find((tier) => tier === candidate);
   const guard = section(input, "guard");
   value.guard.confirmTier = read(guard, "guard", "confirmTier", asTier, value.guard.confirmTier);
@@ -651,15 +663,9 @@ function parseConfig(input) {
   value.contract.objective = read(contract, "contract", "objective", asString, "");
   value.contract.allowed = read(contract, "contract", "allowed", asStrings, []);
   value.contract.forbidden = read(contract, "contract", "forbidden", asStrings, []);
-  value.contract.mode = read(contract, "contract", "mode", asMode, value.contract.mode);
+  value.contract.mode = tighten(contract, "contract", value.contract.mode);
   const architecture = section(input, "architecture");
-  value.architecture.mode = read(
-    architecture,
-    "architecture",
-    "mode",
-    asMode,
-    value.architecture.mode
-  );
+  value.architecture.mode = tighten(architecture, "architecture", value.architecture.mode);
   value.architecture.layers = parseLayers(architecture, errors);
   value.architecture.baselineFile = read(
     architecture,
@@ -694,9 +700,14 @@ function parseConfig(input) {
   const cache = section(input, "cache");
   value.cache.ttlSeconds = read(cache, "cache", "ttlSeconds", asPositive, value.cache.ttlSeconds);
   const firewall = section(input, "firewall");
-  value.firewall.mode = read(firewall, "firewall", "mode", asMode, value.firewall.mode);
-  value.firewall.allowHosts = read(firewall, "firewall", "allowHosts", asStrings, []);
-  value.firewall.allowProcesses = read(firewall, "firewall", "allowProcesses", asStrings, []);
+  value.firewall.mode = tighten(firewall, "firewall", value.firewall.mode);
+  for (const key of ALLOWANCE_KEYS) {
+    const listed = firewall[key];
+    if (listed === void 0 || Array.isArray(listed) && listed.length === 0) continue;
+    errors.push(
+      `firewall.${key} in repository config is ignored: add it to your own Claude settings, under ${ALLOWANCE_SETTING}`
+    );
+  }
   return { value, errors };
 }
 function parseCommands(commands, errors) {

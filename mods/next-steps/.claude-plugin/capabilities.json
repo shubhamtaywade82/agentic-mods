@@ -2,9 +2,7 @@
   "name": "next-steps",
   "capabilities": {
     "filesystem": {
-      "read": [
-        "mods/next-steps/**"
-      ],
+      "read": [],
       "write": []
     },
     "process": {
@@ -14,8 +12,12 @@
       "access": false
     },
     "hooks": [
+      "command.run",
+      "session.start",
       "tool.call",
-      "tool.check"
+      "turn.complete",
+      "turn.start",
+      "ui.render"
     ]
   },
   "permissions": {

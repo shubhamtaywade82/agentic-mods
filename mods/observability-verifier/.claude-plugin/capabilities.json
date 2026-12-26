@@ -3,7 +3,7 @@
   "capabilities": {
     "filesystem": {
       "read": [
-        "mods/observability-verifier/**"
+        "**"
       ],
       "write": []
     },
@@ -11,11 +11,11 @@
       "execute": false
     },
     "network": {
-      "access": false
+      "access": true
     },
     "hooks": [
-      "tool.call",
-      "tool.check"
+      "command.run",
+      "session.start"
     ]
   },
   "permissions": {
