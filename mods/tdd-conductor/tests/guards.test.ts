@@ -47,13 +47,18 @@ test('a second exception is appended to the log, not written over the first', as
 })
 
 test('a green run during refactor verifies the refactor', async ($, on) => {
-  let phase = 'refactor'
-  on('store.get', (_$, e) => ({
-    value: (e as { key: string }).key === 'phase' ? phase : undefined,
-  }))
+  let gate = { phase: 'refactor' }
+  on('store.get', (_$, e) => {
+    const key = (e as { key: string }).key
+    if (key === 'gate') return { value: gate }
+    if (key === 'phase') return { value: gate.phase }
+    return { value: undefined }
+  })
   on('store.set', (_$, e) => {
     const { key, value } = e as { key: string; value: unknown }
-    if (key === 'phase') phase = String(value)
+    if (key === 'gate' && typeof value === 'object' && value !== null && 'phase' in value) {
+      gate = value as { phase: string }
+    }
     return { value: undefined }
   })
   on('fs.read', () => ({ value: '{"command": ["npx", "vitest", "run"]}' }))
@@ -61,7 +66,7 @@ test('a green run during refactor verifies the refactor', async ($, on) => {
 
   const answer = await $.command.run(tddInput('green src/a.test.ts'))
   expect(answer.text).toContain('REFACTOR verified')
-  expect(phase).toBe('refactor')
+  expect(gate.phase).toBe('refactor')
 })
 
 // Kit ADR-0052. With a Kit that ships tddWriteVerdict, a production write with no cycle in
@@ -211,4 +216,42 @@ test('a Kit older than 2.15.0 keeps the local reading and never asks tdd-gate', 
   expect(status.text).toContain('legacy')
   expect((await writeProduction($)).deny ?? '').toContain('production code')
   expect(launches.some((argv) => argv[1] === 'tdd-gate')).toBe(false)
+})
+
+
+test('a historical phase value is still read when the gate atom is absent', async ($, on) => {
+  const phase = 'refactor'
+  on('store.get', (_$, e) => ({
+    value: (e as { key: string }).key === 'phase' ? phase : undefined,
+  }))
+  on('store.set', () => ({ value: undefined }))
+  on('clock.now', () => ({ value: 1_700_000_000_000 }))
+  on('fs.read', () => { throw new Error('ENOENT: no such file') })
+  on('fs.list', () => { throw new Error('ENOENT: no such file') })
+  on('process.run', () => ({ value: { stdout: '', stderr: 'kit: not found', exitCode: 127 } }))
+  const answer = await $.command.run(tddInput('status'))
+  expect(answer.text).toContain('TDD phase: refactor')
+})
+
+test('the gate atom wins over a stale legacy phase value', async ($, on) => {
+  let gate = { phase: 'green' }
+  on('store.get', (_$, e) => {
+    const key = (e as { key: string }).key
+    if (key === 'gate') return { value: gate }
+    if (key === 'phase') return { value: 'refactor' }
+    return { value: undefined }
+  })
+  on('store.set', (_$, e) => {
+    const { key, value } = e as { key: string; value: unknown }
+    if (key === 'gate' && typeof value === 'object' && value !== null && 'phase' in value) {
+      gate = value as { phase: string }
+    }
+    return { value: undefined }
+  })
+  on('clock.now', () => ({ value: 1_700_000_000_000 }))
+  on('fs.read', () => { throw new Error('ENOENT: no such file') })
+  on('fs.list', () => { throw new Error('ENOENT: no such file') })
+  on('process.run', () => ({ value: { stdout: '', stderr: 'kit: not found', exitCode: 127 } }))
+  const answer = await $.command.run(tddInput('status'))
+  expect(answer.text).toContain('TDD phase: green')
 })
