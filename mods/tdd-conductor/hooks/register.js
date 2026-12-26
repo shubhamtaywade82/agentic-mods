@@ -402,11 +402,14 @@ async function commandOf($) {
   return null;
 }
 async function phaseOf($) {
+  const gateValue = await $.store.get("gate");
+  if (typeof gateValue === "object" && gateValue !== null && "phase" in gateValue && (gateValue.phase === "red" || gateValue.phase === "green" || gateValue.phase === "refactor" || gateValue.phase === "complete" || gateValue.phase === "idle")) {
+    return gateValue.phase;
+  }
   const value = await $.store.get("phase");
   return value === "red" || value === "green" || value === "refactor" || value === "complete" ? value : "idle";
 }
 async function publish($, phase, verdict, reason) {
-  await $.store.set("phase", phase);
   await update($, gate, () => ({ verdict, phase, reason: truncate(reason, 200), source: "kit" }));
 }
 async function runTests($, testPath) {

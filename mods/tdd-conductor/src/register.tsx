@@ -43,7 +43,23 @@ async function commandOf($: EngineInterface): Promise<string[] | null> {
   return null
 }
 
+// The TDD phase is presentation state: Kit decides the transition. The `gate` atom is
+// the single host store for it; an older `phase` value is read only as a
+// historical fallback while a session upgrades.
 async function phaseOf($: EngineInterface): Promise<TddGatePhase> {
+  const gateValue = await $.store.get('gate')
+  if (
+    typeof gateValue === 'object' &&
+    gateValue !== null &&
+    'phase' in gateValue &&
+    (gateValue.phase === 'red' ||
+      gateValue.phase === 'green' ||
+      gateValue.phase === 'refactor' ||
+      gateValue.phase === 'complete' ||
+      gateValue.phase === 'idle')
+  ) {
+    return gateValue.phase
+  }
   const value = await $.store.get('phase')
   return value === 'red' || value === 'green' || value === 'refactor' || value === 'complete'
     ? value
@@ -56,8 +72,9 @@ async function publish(
   verdict: GateState['verdict'],
   reason: string,
 ): Promise<void> {
-  await $.store.set('phase', phase)
-  await update($, gate, (): GateState => ({ verdict, phase, reason: truncate(reason, 200), source: 'kit' }))
+  // The gate atom is the single host store for the TDD phase. The legacy `phase` key is
+  // read only as a historical fallback; it is no longer written by this mod.
+  await update($, gate, () => ({ verdict, phase, reason: truncate(reason, 200), source: 'kit' }))
 }
 
 /** Runs the configured test command for one file. Output is returned for classification. */
