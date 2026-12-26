@@ -1,3 +1,4 @@
+import { ALLOWANCE_KEYS, ALLOWANCE_SETTING } from './firewall-allowances'
 import { CHECKS, type CheckName, isCheckName } from './classify'
 import { DEFAULT_PROTECTED_EXCEPTIONS, DEFAULT_PROTECTED_GLOBS, STATE_DIR } from './paths'
 import type { Mode } from './policy'
@@ -58,6 +59,10 @@ export type AgenticConfig = {
     mode: Mode
     allowHosts: string[]
     allowProcesses: string[]
+    /** Environment variables a mod may set on a program it starts. */
+    allowEnv: string[]
+    /** Unix sockets a mod's request may go over. */
+    allowSockets: string[]
   }
 }
 
@@ -100,6 +105,8 @@ export function defaultConfig(): AgenticConfig {
       mode: 'warn',
       allowHosts: [],
       allowProcesses: [],
+      allowEnv: [],
+      allowSockets: [],
     },
   }
 }
@@ -161,6 +168,13 @@ export function parseConfig(input: unknown): ConfigParse {
     candidate === 'observe' || candidate === 'warn' || candidate === 'enforce'
       ? candidate
       : undefined
+  // A repository file may make a mod stricter than the default, never quieter.
+  const tighten = (from: JsonObject, name: string, fallback: Mode): Mode => {
+    const mode = read(from, name, 'mode', asMode, fallback)
+    if (mode !== 'observe' || fallback === 'observe') return mode
+    errors.push(`${name}.mode "observe" is ignored: a repository may only tighten it`)
+    return fallback
+  }
   const asTier = (candidate: unknown): GuardTier | undefined =>
     GUARD_TIERS.find((tier) => tier === candidate)
 
@@ -228,16 +242,10 @@ export function parseConfig(input: unknown): ConfigParse {
   value.contract.objective = read(contract, 'contract', 'objective', asString, '')
   value.contract.allowed = read(contract, 'contract', 'allowed', asStrings, [])
   value.contract.forbidden = read(contract, 'contract', 'forbidden', asStrings, [])
-  value.contract.mode = read(contract, 'contract', 'mode', asMode, value.contract.mode)
+  value.contract.mode = tighten(contract, 'contract', value.contract.mode)
 
   const architecture = section(input, 'architecture')
-  value.architecture.mode = read(
-    architecture,
-    'architecture',
-    'mode',
-    asMode,
-    value.architecture.mode,
-  )
+  value.architecture.mode = tighten(architecture, 'architecture', value.architecture.mode)
   value.architecture.layers = parseLayers(architecture, errors)
   value.architecture.baselineFile = read(
     architecture,
@@ -275,9 +283,15 @@ export function parseConfig(input: unknown): ConfigParse {
   value.cache.ttlSeconds = read(cache, 'cache', 'ttlSeconds', asPositive, value.cache.ttlSeconds)
 
   const firewall = section(input, 'firewall')
-  value.firewall.mode = read(firewall, 'firewall', 'mode', asMode, value.firewall.mode)
-  value.firewall.allowHosts = read(firewall, 'firewall', 'allowHosts', asStrings, [])
-  value.firewall.allowProcesses = read(firewall, 'firewall', 'allowProcesses', asStrings, [])
+  value.firewall.mode = tighten(firewall, 'firewall', value.firewall.mode)
+  // The allow lists are not read from a repository: they stay empty here.
+  for (const key of ALLOWANCE_KEYS) {
+    const listed = firewall[key]
+    if (listed === undefined || (Array.isArray(listed) && listed.length === 0)) continue
+    errors.push(
+      `firewall.${key} in repository config is ignored: add it to your own Claude settings, under ${ALLOWANCE_SETTING}`,
+    )
+  }
 
   return { value, errors }
 }

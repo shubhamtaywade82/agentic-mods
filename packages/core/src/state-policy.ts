@@ -15,16 +15,62 @@ const OPERATOR_FILES = new Set([
   'tdd.json',
 ])
 
-/**
- * The part of `path` below a `.agentic-mods` folder ('' for the folder itself), or null when the
- * path is not in one. `.` and `..` are resolved, and case is ignored as on macOS and Windows.
- */
-function insideStateDir(path: string): string | null {
+/** `path` as segments, with `.` and `..` resolved and case ignored as on macOS and Windows. */
+function segmentsOf(path: string): string[] {
   const segments: string[] = []
   for (const segment of path.replace(/\\/g, '/').toLowerCase().split('/')) {
     if (segment === '..') segments.pop()
     else if (segment !== '' && segment !== '.') segments.push(segment)
   }
+  return segments
+}
+
+const SETTINGS_FILES = new Set(['settings.json', 'settings.local.json'])
+
+/**
+ * Why `origin` may not write `path`, a Claude Code settings file, or null. The person's settings
+ * hold what the firewall allows, and a settings file can add hooks that run programs.
+ */
+export function settingsWriteDenial(
+  origin: string,
+  path: string,
+  configDir: string | undefined,
+): string | null {
+  if (origin === 'engine') return null
+  const segments = segmentsOf(path)
+  const name = segments.at(-1) ?? ''
+  if (!SETTINGS_FILES.has(name)) return null
+  const inClaudeFolder = segments.at(-2) === '.claude'
+  const inConfigDir =
+    configDir !== undefined &&
+    configDir !== '' &&
+    segments.join('/') === [...segmentsOf(configDir), name].join('/')
+  return inClaudeFolder || inConfigDir
+    ? `${origin} may not write ${name}: it is a Claude Code settings file. Edit it yourself.`
+    : null
+}
+
+/**
+ * Why `origin` may not write `path`, a file git takes programs from: anything in a `.git` folder
+ * (or the `.git` file that points to one) and the person's global git config. A written
+ * `core.fsmonitor` or hook would run on the next git command of a mod that may run git.
+ */
+export function gitWriteDenial(origin: string, path: string): string | null {
+  if (origin === 'engine') return null
+  const segments = segmentsOf(path)
+  const global =
+    segments.at(-1) === '.gitconfig' || segments.slice(-3).join('/') === '.config/git/config'
+  return global || segments.includes('.git')
+    ? `${origin} may not write ${path}: git runs programs its own files name. Edit it yourself.`
+    : null
+}
+
+/**
+ * The part of `path` below a `.agentic-mods` folder ('' for the folder itself), or null when the
+ * path is not in one. `.` and `..` are resolved, and case is ignored as on macOS and Windows.
+ */
+function insideStateDir(path: string): string | null {
+  const segments = segmentsOf(path)
   const at = segments.lastIndexOf(STATE_DIR)
   return at === -1 ? null : segments.slice(at + 1).join('/')
 }

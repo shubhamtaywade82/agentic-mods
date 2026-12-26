@@ -43,6 +43,14 @@ The four vendored Kit plugins keep their Kit versions.
 
 4. Run `/reload-plugins`, or start a new session.
 
+### Fixed
+
+- `tdd-conductor` blocks production writes when `kit --version` stops answering while a Kit run is
+  active, or after the Kit had set lockdown, instead of falling back to the local rules. A repository
+  with an unfinished run and no Kit installed is now blocked until the Kit is installed.
+- `pulse`, `trace` and `mod-template` add to the spinner suffix instead of replacing it.
+- `trace` cancels only the open tools of the agent whose turn completed.
+
 ### Security
 
 - Git actions are recognised however a line spells them: a path (`/usr/bin/git`, `git.exe`),
@@ -56,6 +64,35 @@ The four vendored Kit plugins keep their Kit versions.
 - An alias run on a line that supplies its own settings (`-c`, `--config-env`, `HOME=`, `GIT_DIR=`,
   a write to a git config file) is refused, and so is interpreter code (`python3 -c`, `node -e`)
   that may run a git action.
+- Breaking: `mod-firewall` in `warn` mode, the default, now refuses what `enforce` refuses and
+  also shows a notice. A mod that only drew a warning is now stopped until you allow it. No
+  setting brings back watching without refusing.
+- Breaking: `mod-firewall` refuses a mod's write inside a `.git` folder or to your global git
+  config, in every mode. Git runs programs those files name.
+- Breaking: `firewall.allowHosts`, `allowProcesses`, `allowEnv` and `allowSockets` are no longer read
+  from `.agentic-mods/config.json`. List them in `~/.claude/settings.json` or managed policy, under
+  `pluginConfigs["mod-firewall@agentic-mods"].options`. `/firewall` shows what is in effect.
+- `mod-firewall` refuses a mod's write to a Claude Code settings file, in every mode.
+- `mod-firewall` judges the whole of `argv[0]`, so a path is no longer the program of the same name,
+  and refuses extra environment variables and Unix sockets unless `firewall.allowEnv` or
+  `firewall.allowSockets` lists them. In `enforce` mode redirects are not followed. Only the engine
+  and built-in mods are exempt, by tier; a mod of this repository gets the exact git, gh and Kit
+  commands and the hosts it needs, plus the commands the operator files declare, instead of
+  everything. A borrowed name buys no `git -c`, `--exec-path` or other Kit subcommand.
+  Behaviour change: list a path in `allowProcesses` as the mod spells it.
+- `mod-firewall` no longer loses audit lines when a session decides several calls at once.
+- `.agentic-mods/config.json` cannot quieten `mod-firewall`, `architecture-guard` or the change
+  contract: `mode` `observe` is ignored and reported by `/agentic doctor`, and `warn` stays the
+  default. Breaking for repositories that set `observe`.
+- `guardian` withholds a tool result it cannot check for secrets instead of passing it on.
+- The default secret files stay protected whatever `.agentic-mods/config.json` says:
+  `guard.protectedPaths` only adds to them, and `guard.protectedExceptions` releases only what the
+  configuration added. Breaking for a repository that had excepted a default file.
+- Mod commands that loosen a gate or settle a record (`/tdd-cycle exception`, `/contract
+  allow|close|mode`, `/finding set <id> verify|reject|defer`, `/incident close`, `/lesson
+  approve|reject|retire`, `/change-plan contract`, and `/lock capture` or `/architecture scan` over a
+  baseline) run only when you type them, here or over the bridge. Another mod or an SDK run is
+  refused.
 - `mod-firewall` judges programs a mod starts through `$.process.spawn` (also `open` and `send`)
   by the same rules as `$.process.run`.
 - `mod-firewall` refuses a mod's write to the files that configure mods (`config.json`, `tdd.json`

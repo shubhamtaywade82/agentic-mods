@@ -9,6 +9,7 @@ import {
   stateRelativePath,
   truncate,
   registerCommand,
+  personOnly,
 } from '@agentic-mods/core'
 import type { GateState } from '../types'
 
@@ -57,6 +58,13 @@ export function register(on: On): void {
 
     if (subcommand === 'capture') {
       if (files.length === 0) return { text: 'Name the files to capture.' }
+      // Capturing over a baseline hides what changed since it.
+      const exists = await $.fs.read(path).then(
+        () => true,
+        () => false,
+      )
+      const refusal = exists ? personOnly(e.origin, `/lock capture ${name}`) : null
+      if (refusal !== null) return { text: refusal }
       const normalized = files.map(normalizePath)
       const baseline: Baseline = { name, files: await surfaceOf($, normalized) }
       await $.fs.write(path, `${JSON.stringify(baseline, null, 2)}\n`)

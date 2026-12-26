@@ -1,7 +1,8 @@
 // Where tdd-conductor gets its strictness and "governed run active" (Kit ADR-0052, UEO-G2).
 // With a Kit that ships `kit tdd-gate status` the Kit answers and a repository file can only tighten
 // the gate. A capable Kit that fails to answer blocks production writes: there is no looser source to
-// fall back to. Only with no Kit of that version at all does the local read below apply.
+// fall back to. The same holds when `kit --version` stops answering while a Kit run is active or
+// after the Kit set lockdown. Otherwise, with no Kit of that version, the local read below applies.
 
 import type { EngineInterface } from 'claude-code'
 
@@ -19,6 +20,7 @@ import {
   parseKitStateRoot,
   stateRelativePath,
   type KitTddStrictness,
+  type KitVersionCheck,
 } from '@agentic-mods/core'
 
 export type Gate =
@@ -67,28 +69,40 @@ async function legacyGovernedRunActive($: EngineInterface): Promise<boolean> {
   return false
 }
 
-async function kitHasGateStatus($: EngineInterface): Promise<boolean> {
+async function kitGateSupport($: EngineInterface): Promise<KitVersionCheck['status']> {
   try {
     const res = await $.process.run(kitVersionArgv(), { timeoutMs: 5000 })
-    const check = checkKitVersion(
-      res.exitCode,
-      res.stdout ?? '',
-      KIT_TDD_GATE_MIN_VERSION,
-      'kit tdd-gate',
-    )
-    return check.status === 'ok'
+    return checkKitVersion(res.exitCode, res.stdout ?? '', KIT_TDD_GATE_MIN_VERSION, 'kit tdd-gate')
+      .status
   } catch {
-    return false
+    return 'unavailable'
   }
 }
 
 async function resolveGate($: EngineInterface): Promise<Gate> {
   const configured = await tddJsonStrictness($)
-  if (!(await kitHasGateStatus($))) {
+  const support = await kitGateSupport($)
+  if (support !== 'ok') {
+    const governedRunActive = await legacyGovernedRunActive($)
+    // A Kit that does not answer must not loosen the gate it was holding.
+    const held =
+      support !== 'unavailable'
+        ? null
+        : (await $.store.get('kitLockdown')) === true
+          ? 'after the Kit set lockdown'
+          : governedRunActive
+            ? 'while a Kit run is active'
+            : null
+    if (held !== null) {
+      return {
+        kind: 'failing',
+        reason: `kit --version did not answer ${held}. Reinstall it with npm install -g @agentic-sdlc-kit/cli`,
+      }
+    }
     return {
       kind: 'legacy',
       strictness: legacyStrictness(configured),
-      governedRunActive: await legacyGovernedRunActive($),
+      governedRunActive,
       source: configured === 'lockdown' ? 'tdd.json' : 'default',
       ignored: [],
     }
@@ -98,6 +112,7 @@ async function resolveGate($: EngineInterface): Promise<Gate> {
     const res = await $.process.run(argv, { timeoutMs: 10_000 })
     const status = parseGateStatus(res.exitCode, res.stdout ?? '')
     if (!status.ok) return { kind: 'failing', reason: status.reason }
+    await $.store.set('kitLockdown', status.mode === 'lockdown')
     return {
       kind: 'kit',
       strictness: status.mode,

@@ -812,7 +812,8 @@ function matchesAnyGlob(path, globs) {
   return globs.some((glob) => globToRegExp(glob).test(normalized));
 }
 function isProtectedPath(path, protectedGlobs = DEFAULT_PROTECTED_GLOBS, exceptions = DEFAULT_PROTECTED_EXCEPTIONS) {
-  return matchesAnyGlob(path, protectedGlobs) && !matchesAnyGlob(path, exceptions);
+  const byDefault = matchesAnyGlob(path, DEFAULT_PROTECTED_GLOBS) && !matchesAnyGlob(path, DEFAULT_PROTECTED_EXCEPTIONS);
+  return byDefault || matchesAnyGlob(path, protectedGlobs) && !matchesAnyGlob(path, exceptions);
 }
 
 // packages/core/src/classify.ts
@@ -1139,6 +1140,10 @@ function sortDangers(dangers) {
   );
 }
 
+// packages/core/src/firewall-allowances.ts
+var ALLOWANCE_KEYS = ["allowHosts", "allowProcesses", "allowEnv", "allowSockets"];
+var ALLOWANCE_SETTING = 'pluginConfigs["mod-firewall@agentic-mods"].options';
+
 // packages/core/src/util.ts
 function errorMessage(error) {
   if (error instanceof Error) return error.message;
@@ -1203,7 +1208,9 @@ function defaultConfig() {
     firewall: {
       mode: "warn",
       allowHosts: [],
-      allowProcesses: []
+      allowProcesses: [],
+      allowEnv: [],
+      allowSockets: []
     }
   };
 }
@@ -1236,6 +1243,12 @@ function parseConfig(input) {
   const asPositive = (candidate) => typeof candidate === "number" && Number.isFinite(candidate) && candidate >= 0 ? candidate : void 0;
   const asStrings = (candidate) => Array.isArray(candidate) && candidate.every((item) => typeof item === "string") ? [...candidate] : void 0;
   const asMode = (candidate) => candidate === "observe" || candidate === "warn" || candidate === "enforce" ? candidate : void 0;
+  const tighten = (from, name, fallback) => {
+    const mode = read(from, name, "mode", asMode, fallback);
+    if (mode !== "observe" || fallback === "observe") return mode;
+    errors.push(`${name}.mode "observe" is ignored: a repository may only tighten it`);
+    return fallback;
+  };
   const asTier = (candidate) => GUARD_TIERS.find((tier) => tier === candidate);
   const guard = section(input, "guard");
   value.guard.confirmTier = read(guard, "guard", "confirmTier", asTier, value.guard.confirmTier);
@@ -1298,15 +1311,9 @@ function parseConfig(input) {
   value.contract.objective = read(contract, "contract", "objective", asString, "");
   value.contract.allowed = read(contract, "contract", "allowed", asStrings, []);
   value.contract.forbidden = read(contract, "contract", "forbidden", asStrings, []);
-  value.contract.mode = read(contract, "contract", "mode", asMode, value.contract.mode);
+  value.contract.mode = tighten(contract, "contract", value.contract.mode);
   const architecture = section(input, "architecture");
-  value.architecture.mode = read(
-    architecture,
-    "architecture",
-    "mode",
-    asMode,
-    value.architecture.mode
-  );
+  value.architecture.mode = tighten(architecture, "architecture", value.architecture.mode);
   value.architecture.layers = parseLayers(architecture, errors);
   value.architecture.baselineFile = read(
     architecture,
@@ -1341,9 +1348,14 @@ function parseConfig(input) {
   const cache = section(input, "cache");
   value.cache.ttlSeconds = read(cache, "cache", "ttlSeconds", asPositive, value.cache.ttlSeconds);
   const firewall = section(input, "firewall");
-  value.firewall.mode = read(firewall, "firewall", "mode", asMode, value.firewall.mode);
-  value.firewall.allowHosts = read(firewall, "firewall", "allowHosts", asStrings, []);
-  value.firewall.allowProcesses = read(firewall, "firewall", "allowProcesses", asStrings, []);
+  value.firewall.mode = tighten(firewall, "firewall", value.firewall.mode);
+  for (const key of ALLOWANCE_KEYS) {
+    const listed = firewall[key];
+    if (listed === void 0 || Array.isArray(listed) && listed.length === 0) continue;
+    errors.push(
+      `firewall.${key} in repository config is ignored: add it to your own Claude settings, under ${ALLOWANCE_SETTING}`
+    );
+  }
   return { value, errors };
 }
 function parseCommands(commands, errors) {
@@ -1525,7 +1537,7 @@ async function protectedDenial($, tool, path) {
   const config = await configOf($);
   if (!isProtectedPath(path, config.guard.protectedPaths, config.guard.protectedExceptions))
     return null;
-  const text = `command-guard: ${path} is a protected secret file. Change it yourself, or add an exception in .agentic-mods/config.json.`;
+  const text = `command-guard: ${path} is a protected secret file. Change it yourself.`;
   await recordBlock($, tool, text);
   return text;
 }
@@ -1554,7 +1566,7 @@ function register(on) {
       config.guard.protectedExceptions
     );
     if (reads.length > 0) {
-      const text = `command-guard: ${reads.join(", ")} is a protected secret file and this command would read it. Read it yourself, or add an exception in .agentic-mods/config.json.`;
+      const text = `command-guard: ${reads.join(", ")} is a protected secret file and this command would read it. Read it yourself.`;
       await recordBlock($, "Bash", text);
       return { deny: text };
     }
