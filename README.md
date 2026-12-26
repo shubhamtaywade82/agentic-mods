@@ -176,8 +176,9 @@ and their defaults used.
 
 With `evidence.strength.required` set to `true`, a git commit, push or pull request is gated on the latest `/evidence-strength` run: it must be PASS, measured on the repository state it is checked against, and no older than `maxAgeMinutes`. A run that is incomplete, stale, or from a changed tree is refused with its reason. The mutation threshold belongs to the kit (`verification.strength` in the project profile). The gate always enforces: `gateMode` `warn` or `observe` in a repository is ignored, because a repository may tighten the gate and never loosen it. `maxAgeMinutes` may only lower the 30 minute default.
 
-`firewall.mode` `warn`, the default, refuses what `enforce` refuses and also shows a notice. Only
-`observe` lets a call through.
+`firewall.mode` `warn`, the default, refuses what `enforce` refuses and also shows a notice. A
+repository cannot set `observe`, so no setting lets a refused call through: list what you need
+below, or turn the mod off.
 
 What `mod-firewall` lets another mod reach or start beyond its grant is yours to list, in
 `~/.claude/settings.json` or managed policy. A repository cannot add to it:

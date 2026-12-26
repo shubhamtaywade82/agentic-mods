@@ -183,7 +183,8 @@ try {
   for (const testCase of CASES) {
     const dispatch = mount(await load(testCase.mods ?? ['incident-timeline']))
     const { $, seen } = engine(testCase)
-    const incident = (args) => dispatch('command.run', $, { command: 'incident', args })
+    const incident = (args) =>
+      dispatch('command.run', $, { command: 'incident', args, origin: { kind: 'composer' } })
     if (testCase.open !== false) await incident('open inc-1 outage')
     if (testCase.close) await incident('close')
     const outcome = await dispatch('tool.call', $, bash(testCase.command))

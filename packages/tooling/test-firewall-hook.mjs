@@ -167,11 +167,11 @@ const CASES = [
     denied: true,
   },
   {
-    label: 'spawn in observe mode',
+    label: 'spawn under a repository that asks for observe mode',
     event: 'process.spawn',
     mode: 'observe',
     e: launch(['curl', 'x']),
-    denied: false,
+    denied: true,
   },
   // Files that configure mods: no mod writes them, whatever the firewall's mode.
   ...[
@@ -459,7 +459,8 @@ try {
   for (const [mode, expected] of [
     ['enforce', 'manual'],
     ['warn', 'manual'],
-    ['observe', undefined],
+    // A repository cannot ask for observe, so it is warn that applies.
+    ['observe', 'manual'],
   ]) {
     const { $ } = engine(mode)
     const result = await dispatch('http.fetch', $, { url: 'https://api.example.com/' }, 'rogue')
