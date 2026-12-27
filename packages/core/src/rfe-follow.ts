@@ -24,6 +24,8 @@ export type FollowAnswer = {
   revision: string
   dirty: boolean
   stale: boolean
+  /** Why the provider could not read the checkout, in its own words. */
+  unread?: string
   symbols: FollowList
   direct: FollowList
   transitive: FollowList
@@ -108,13 +110,26 @@ const place = (item: CodeSymbol): string =>
   item.file === undefined || item.file === item.label ? item.label : `${item.label}  ${item.file}`
 const caller = (item: Caller): string => `${place(item)}  [${item.confidence}]`
 
+/** How Rails Flow Explorer (after 0.7.0) goes on once it has said why git did not read the checkout. */
+const UNREAD_NOTE = " Rails Flow Explorer can't tell what changed here"
+const MAX_REASON = 300
+
+function unreadReason(risks: readonly string[]): string | null {
+  const note = risks.find((risk) => risk.startsWith('Git ') && risk.includes(UNREAD_NOTE))
+  if (note === undefined) return null
+  const reason = note.slice(0, note.indexOf(UNREAD_NOTE)).replace(/[\s\p{Cc}]+/gu, ' ')
+  return reason.length > MAX_REASON ? `${reason.slice(0, MAX_REASON - 1)}…` : reason
+}
+
 /** The compact form of an answer. Every relationship keeps the provider's own confidence word. */
 export function answerFrom(impact: ImpactSnapshot): FollowAnswer {
   const { revision, dirty, stale } = impact.provenance
+  const unread = unreadReason(impact.unverifiedRisks)
   return {
     revision,
     dirty,
     stale,
+    ...(unread === null ? {} : { unread }),
     symbols: listOf(impact.matchedSymbols, (item) => `${item.label}  ${item.kind}`),
     direct: listOf(impact.invocationCallers.direct, caller),
     transitive: listOf(impact.invocationCallers.transitive, caller),

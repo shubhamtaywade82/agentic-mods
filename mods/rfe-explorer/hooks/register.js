@@ -443,12 +443,22 @@ function countLabel(list) {
 }
 var place = (item) => item.file === void 0 || item.file === item.label ? item.label : `${item.label}  ${item.file}`;
 var caller = (item) => `${place(item)}  [${item.confidence}]`;
+var UNREAD_NOTE = " Rails Flow Explorer can't tell what changed here";
+var MAX_REASON = 300;
+function unreadReason(risks) {
+  const note = risks.find((risk) => risk.startsWith("Git ") && risk.includes(UNREAD_NOTE));
+  if (note === void 0) return null;
+  const reason = note.slice(0, note.indexOf(UNREAD_NOTE)).replace(/[\s\p{Cc}]+/gu, " ");
+  return reason.length > MAX_REASON ? `${reason.slice(0, MAX_REASON - 1)}…` : reason;
+}
 function answerFrom(impact) {
   const { revision, dirty, stale } = impact.provenance;
+  const unread = unreadReason(impact.unverifiedRisks);
   return {
     revision,
     dirty,
     stale,
+    ...unread === null ? {} : { unread },
     symbols: listOf2(impact.matchedSymbols, (item) => `${item.label}  ${item.kind}`),
     direct: listOf2(impact.invocationCallers.direct, caller),
     transitive: listOf2(impact.invocationCallers.transitive, caller),
@@ -932,6 +942,7 @@ async function noteToolCall($, tool, call) {
 var DEFAULT_BODY_ROWS = 30;
 var FIXED_ROWS = 9;
 var LIST_FRAME_ROWS = 3;
+var REASON_ROWS = 4;
 var TITLE = "RFE live";
 var isUndated = (answer) => answer.revision.startsWith("working-tree");
 function ageOf(file) {
@@ -941,8 +952,10 @@ function ageOf(file) {
     return { word: "stale", verdict: "STALE", text: `the provider calls ${answer.revision} stale` };
   if (file.isOlder)
     return { word: "older", verdict: "STALE", text: "from before the last change to the app" };
-  if (isUndated(answer))
-    return { word: "unknown", verdict: "UNKNOWN", text: "no git here, so its age is not known" };
+  if (isUndated(answer)) {
+    const text2 = answer.unread ?? "no git here, so its age is not known";
+    return { word: "unknown", verdict: "UNKNOWN", text: text2 };
+  }
   return { word: "current", verdict: "PASS", text: `matches the app at ${answer.revision}` };
 }
 function badge(kit, input, file) {
@@ -1015,8 +1028,10 @@ function renderFollow(kit, input) {
   const others = input.follow.files.slice(0, -1).reverse();
   const drawn = file.answer !== null ? file : others.find((other) => other.answer !== null) ?? null;
   const age = ageOf(file);
-  const rows = (input.rows ?? DEFAULT_BODY_ROWS) - FIXED_ROWS - others.length;
-  return /* @__PURE__ */ h(Box, { flexDirection: "column" }, header(kit, { title: TITLE, badge: badge(kit, input, file) }), /* @__PURE__ */ h(Text, { wrap: "truncate-end" }, /* @__PURE__ */ h(Text, { weight: "bold" }, file.path), /* @__PURE__ */ h(Text, { dimColor: true }, file.changed ? "  edited" : "  read")), file.answer === null ? null : /* @__PURE__ */ h(Text, { color: verdictLook(age.verdict).tone, wrap: "truncate-end" }, `${verdictLook(age.verdict).glyph} ${age.word}: ${age.text}`), file.problem === null ? null : problemLines(kit, file.problem.text, file.problem.step), drawn === null || drawn === file ? null : /* @__PURE__ */ h(Box, { marginTop: 1 }, /* @__PURE__ */ h(Text, { dimColor: true, wrap: "truncate-end" }, `Last answer, for ${drawn.path}:`)), drawn?.answer == null ? null : details(kit, drawn.answer, rows), others.length === 0 ? null : /* @__PURE__ */ h(Box, { flexDirection: "column", marginTop: 1 }, /* @__PURE__ */ h(Text, { weight: "bold" }, "Earlier in this session"), others.map((other) => otherRow(kit, other))), /* @__PURE__ */ h(Box, { marginTop: 1 }, /* @__PURE__ */ h(Text, { dimColor: true, wrap: "wrap" }, "Static analysis: [inferred] links are not runtime facts.")));
+  const hasReason = age.text === file.answer?.unread;
+  const taken = FIXED_ROWS + others.length + (hasReason ? REASON_ROWS : 0);
+  const rows = (input.rows ?? DEFAULT_BODY_ROWS) - taken;
+  return /* @__PURE__ */ h(Box, { flexDirection: "column" }, header(kit, { title: TITLE, badge: badge(kit, input, file) }), /* @__PURE__ */ h(Text, { wrap: "truncate-end" }, /* @__PURE__ */ h(Text, { weight: "bold" }, file.path), /* @__PURE__ */ h(Text, { dimColor: true }, file.changed ? "  edited" : "  read")), file.answer === null ? null : /* @__PURE__ */ h(Text, { color: verdictLook(age.verdict).tone, wrap: hasReason ? "wrap" : "truncate-end" }, `${verdictLook(age.verdict).glyph} ${age.word}: ${age.text}`), file.problem === null ? null : problemLines(kit, file.problem.text, file.problem.step), drawn === null || drawn === file ? null : /* @__PURE__ */ h(Box, { marginTop: 1 }, /* @__PURE__ */ h(Text, { dimColor: true, wrap: "truncate-end" }, `Last answer, for ${drawn.path}:`)), drawn?.answer == null ? null : details(kit, drawn.answer, rows), others.length === 0 ? null : /* @__PURE__ */ h(Box, { flexDirection: "column", marginTop: 1 }, /* @__PURE__ */ h(Text, { weight: "bold" }, "Earlier in this session"), others.map((other) => otherRow(kit, other))), /* @__PURE__ */ h(Box, { marginTop: 1 }, /* @__PURE__ */ h(Text, { dimColor: true, wrap: "wrap" }, "Static analysis: [inferred] links are not runtime facts.")));
 }
 function followLine(state) {
   const file = currentFile(state);

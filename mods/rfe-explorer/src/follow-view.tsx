@@ -26,11 +26,13 @@ const DEFAULT_BODY_ROWS = 30
 const FIXED_ROWS = 9
 /** A list's gap, its title and the line that says how many more there are. */
 const LIST_FRAME_ROWS = 3
+/** What a reason takes beyond the one line an age has, in a pane of usual width. */
+const REASON_ROWS = 4
 const TITLE = 'RFE live'
 
 type LiveInput = { follow: FollowState; setup: RfeSetup; at: number; rows?: number }
 
-/** An answer Rails Flow Explorer built outside git carries no revision to compare. */
+/** An answer Rails Flow Explorer built without git's word carries no revision to compare. */
 const isUndated = (answer: FollowAnswer): boolean => answer.revision.startsWith('working-tree')
 
 function ageOf(file: FollowedFile): { word: string; verdict: string; text: string } {
@@ -40,8 +42,10 @@ function ageOf(file: FollowedFile): { word: string; verdict: string; text: strin
     return { word: 'stale', verdict: 'STALE', text: `the provider calls ${answer.revision} stale` }
   if (file.isOlder)
     return { word: 'older', verdict: 'STALE', text: 'from before the last change to the app' }
-  if (isUndated(answer))
-    return { word: 'unknown', verdict: 'UNKNOWN', text: 'no git here, so its age is not known' }
+  if (isUndated(answer)) {
+    const text = answer.unread ?? 'no git here, so its age is not known'
+    return { word: 'unknown', verdict: 'UNKNOWN', text }
+  }
   return { word: 'current', verdict: 'PASS', text: `matches the app at ${answer.revision}` }
 }
 
@@ -167,7 +171,10 @@ export function renderFollow(kit: Kit, input: LiveInput) {
   const drawn =
     file.answer !== null ? file : (others.find((other) => other.answer !== null) ?? null)
   const age = ageOf(file)
-  const rows = (input.rows ?? DEFAULT_BODY_ROWS) - FIXED_ROWS - others.length
+  // A reason says what the person can do about it, so it is never cut to one line.
+  const hasReason = age.text === file.answer?.unread
+  const taken = FIXED_ROWS + others.length + (hasReason ? REASON_ROWS : 0)
+  const rows = (input.rows ?? DEFAULT_BODY_ROWS) - taken
   return (
     <Box flexDirection="column">
       {header(kit, { title: TITLE, badge: badge(kit, input, file) })}
@@ -176,7 +183,7 @@ export function renderFollow(kit: Kit, input: LiveInput) {
         <Text dimColor>{file.changed ? '  edited' : '  read'}</Text>
       </Text>
       {file.answer === null ? null : (
-        <Text color={verdictLook(age.verdict).tone} wrap="truncate-end">
+        <Text color={verdictLook(age.verdict).tone} wrap={hasReason ? 'wrap' : 'truncate-end'}>
           {`${verdictLook(age.verdict).glyph} ${age.word}: ${age.text}`}
         </Text>
       )}

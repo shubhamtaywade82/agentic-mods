@@ -23,7 +23,10 @@ const symbol = (label, file, kind = 'model') => ({ id: `${kind}:${label}`, kind,
 const inferred = (node) => ({ ...node, confidence: 'inferred' })
 
 /** An impact answer in the kit's own shape, with `callers` direct callers. */
-function impact(file, { label = 'Story', callers = 1, revision = 'aaa1111', stale = false } = {}) {
+function impact(
+  file,
+  { label = 'Story', callers = 1, revision = 'aaa1111', stale = false, risks = [] } = {},
+) {
   const caller = (i) => ({
     ...symbol(`Caller${i}Controller`, `app/controllers/caller${i}_controller.rb`, 'controller'),
     confidence: 'explicit',
@@ -49,9 +52,13 @@ function impact(file, { label = 'Story', callers = 1, revision = 'aaa1111', stal
       },
     ],
     relatedTests: [symbol('spec/models/story_spec.rb', 'spec/models/story_spec.rb', 'test')],
-    unverifiedRisks: [],
+    unverifiedRisks: risks,
   }
 }
+
+/** What Rails Flow Explorer puts first among its notes when git refuses the folder for its owner. */
+const REFUSED =
+  "Git refuses to read this checkout, because another account owns the folder (git calls it dubious ownership). Its owner can change that, or the user can trust the folder in git's safe.directory setting. Rails Flow Explorer can't tell what changed here, so it builds every answer afresh, which is slower, and the revision doesn't identify the code."
 
 /** A stand-in kit and git. Impact answers wait until the test releases them, unless `isInstant`. */
 function fakeKit({ version = '2.17.0', health, status = '', isInstant = false } = {}) {
@@ -489,6 +496,35 @@ try {
     check(has(text, /unknown/) && !has(text, /✓ current/), show(text))
     await s.$.advance(120_000)
     check(s.kit.asked.length === 1, `asked ${s.kit.asked.length} times`)
+  })
+
+  await test('when git refuses the folder the pane gives the reason, not that there is no git', async (check) => {
+    const s = await rails()
+    s.kit.head = null
+    await s.read(STORY)
+    await s.$.advance(3000)
+    const refused = { revision: 'working-tree+dirty.0a1b2c3d', risks: ['a caveat', REFUSED] }
+    await s.kit.give(s, STORY, refused)
+    const text = await s.pane()
+    check(
+      has(text, /unknown: Git refuses .*dubious ownership.*safe\.directory setting\.$/m),
+      show(text),
+    )
+    check(!has(text, /no git here/) && !has(text, /✓ current/), show(text))
+    check(!has(text, /builds every answer afresh/), show(text))
+    check(has(text, /Caller1Controller/), show(text))
+    await s.edit(STORY)
+    check(has(await s.pane(), /older: from before/), show(await s.pane()))
+  })
+
+  await test('a folder without git keeps its own wording, whatever else the answer warns of', async (check) => {
+    const s = await rails()
+    s.kit.head = null
+    await s.read(STORY)
+    await s.$.advance(3000)
+    await s.kit.give(s, STORY, { revision: 'working-tree', risks: ['Git history was not read.'] })
+    const text = await s.pane()
+    check(has(text, /unknown: no git here, so its age is not known/), show(text))
   })
 
   await test('an edit to a README does not age an answer', async (check) => {
