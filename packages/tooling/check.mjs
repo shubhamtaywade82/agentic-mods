@@ -51,6 +51,10 @@ const steps = [
     ['node', 'packages/tooling/test-mod-behaviour-hook.mjs'],
   ],
   [
+    'one minimum Claude Code version in CI and the docs',
+    ['node', '--test', 'packages/tooling/engine-floor.test.mjs'],
+  ],
+  [
     'live panes end to end (running calls, clock, files, opening by itself)',
     ['node', 'packages/tooling/test-live-panes-hook.mjs'],
   ],

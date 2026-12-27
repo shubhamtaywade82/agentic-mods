@@ -11,7 +11,7 @@ every mod has tests that run its commands and pass an ordinary tool call through
 verify, sdlc, design-patterns and mod-template have deeper behaviour tests. On every pull request and on pushes to `main`, GitHub Actions runs the offline release gate
 (`pnpm check:offline`: build from source, fail on any drift between committed bundles or the registry and
 their source, unit tests for `packages/core`, lint, validate, registry), then `scripts/check.sh`, then
-`claude plugin validate` and `claude plugin test` on Claude Code 2.1.330 and latest
+`claude plugin validate` and `claude plugin test` on Claude Code 2.1.358 and latest
 (`.github/workflows/check.yml`). The strict TypeScript typecheck needs engine declarations that only a
 Claude Code session writes, so CI does not run it. `pnpm smoke:live` runs every command in a real headless
 session; CI runs it on demand only. The approval dialog, panes and bands were checked by hand in an
@@ -20,7 +20,7 @@ terminal and desktop surfaces. See `CHANGELOG.md`.
 
 ## Install
 
-Needs Claude Code 2.1.330 or later. The repository is a plugin marketplace: add it once, then install
+Needs Claude Code 2.1.358 or later. The repository is a plugin marketplace: add it once, then install
 any mod by name. A mod's dependencies are installed with it.
 
 Inside Claude Code:
