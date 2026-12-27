@@ -56,23 +56,56 @@ function impact(
   }
 }
 
+/** The quick answer: callers and tests from source, with what it left out named and absent. */
+function quickImpact(file, options = {}) {
+  const { invocationCallers, relatedTests, ...rest } = impact(file, options)
+  delete rest.dataDependencies
+  return {
+    ...rest,
+    scope: 'source',
+    invocationCallers: { direct: invocationCallers.direct },
+    relatedTests: options.hasTests === false ? [] : relatedTests,
+    notComputed: ['invocationCallers.transitive', 'dataDependencies', 'textualReferences'],
+  }
+}
+
 /** What Rails Flow Explorer puts first among its notes when git refuses the folder for its owner. */
 const REFUSED =
   "Git refuses to read this checkout, because another account owns the folder (git calls it dubious ownership). Its owner can change that, or the user can trust the folder in git's safe.directory setting. Rails Flow Explorer can't tell what changed here, so it builds every answer afresh, which is slower, and the revision doesn't identify the code."
 
+/** How a released kit refuses an argument it does not know. */
+const OLD_KIT =
+  'invalid input: [\n  {\n    "code": "unrecognized_keys",\n    "keys": [\n      "sourceOnly"\n    ],\n    "path": [],\n    "message": "Unrecognized key: \\"sourceOnly\\""\n  }\n]'
+
 /** A stand-in kit and git. Impact answers wait until the test releases them, unless `isInstant`. */
-function fakeKit({ version = '2.17.0', health, status = '', isInstant = false } = {}) {
+function fakeKit({
+  version = '2.17.0',
+  health,
+  status = '',
+  isInstant = false,
+  hasQuick = false,
+} = {}) {
   const waiting = []
+  const waitingFull = []
   const json = (tool, result) => ({ stdout: JSON.stringify({ ok: true, tool, result }) })
   const kit = {
     head: 'aaa1111',
     status,
     version,
     asked: [],
+    /** The questions in order, each quick or full, for a kit that has both. */
+    kinds: [],
     health: health ?? { status: 'ok', result: { ok: true, details: 'v5' } },
     /** Ends the oldest question with an envelope the kit would print. */
     answer: async (s, result) => {
       waiting.shift()?.(json('changed_impact', result))
+      await s.$.settle()
+    },
+    giveQuick: (s, file, options) =>
+      kit.answer(s, { status: 'ok', result: quickImpact(file, options) }),
+    /** Ends the oldest full question of a kit that has the quick mode too. */
+    giveFull: async (s, result) => {
+      waitingFull.shift()?.(json('changed_impact', result))
       await s.$.settle()
     },
     give: (s, file, options) => kit.answer(s, { status: 'ok', result: impact(file, options) }),
@@ -86,10 +119,18 @@ function fakeKit({ version = '2.17.0', health, status = '', isInstant = false } 
       if (line.startsWith('git status')) return { stdout: kit.status }
       if (line.startsWith('kit code health')) return json('health', kit.health)
       if (line.startsWith('kit code changed_impact')) {
-        const { files, query } = JSON.parse(argv[4])
+        const { files, query, sourceOnly } = JSON.parse(argv[4])
+        if (sourceOnly === true && !hasQuick)
+          return {
+            exitCode: 1,
+            // As a real kit prints a refusal: the answer on one line, then the text for a person.
+            stdout: `${JSON.stringify({ ok: false, tool: 'changed_impact', error: OLD_KIT })}\n\n${OLD_KIT}\n`,
+          }
+        if (hasQuick) kit.kinds.push(`${sourceOnly === true ? 'quick' : 'full'} ${files.join(',')}`)
         kit.asked.push(`${query} ${files.join(',')}`)
         if (isInstant) return json('changed_impact', { status: 'ok', result: impact(files[0]) })
-        return new Promise((resolve) => waiting.push(resolve))
+        const line = hasQuick && sourceOnly !== true ? waitingFull : waiting
+        return new Promise((resolve) => line.push(resolve))
       }
       return { exitCode: 1, stdout: '' }
     },
@@ -624,6 +665,107 @@ try {
     const keys = Object.keys(view).sort().join()
     check(keys === 'freshness,impact,loadedAt,reason,runId,status', keys)
     check(view.status === 'ready', view.status)
+  })
+
+  const both = () => rails({}, fakeKit({ hasQuick: true }))
+
+  await test('after an edit the quick answer comes, and the full one once the turn ends', async (check) => {
+    const s = await both()
+    await s.edit(STORY)
+    await s.$.advance(2000)
+    check(s.kit.kinds.join() === `quick ${STORY}`, `asked: ${s.kit.kinds.join(' | ')}`)
+    await s.kit.giveQuick(s, STORY, { callers: 2 })
+    const quick = await s.pane()
+    check(has(quick, /Caller2Controller.*\[explicit\]/) && has(quick, /current/), show(quick))
+    check(has(quick, /Indirect callers and data links: checked when the turn ends/), show(quick))
+    check(!has(quick, /0 indirect|0 data|Indirect callers \(/), show(quick))
+    await s.$.advance(60_000)
+    check(s.kit.kinds.length === 1, `asked while nothing changed: ${s.kit.kinds.join(' | ')}`)
+    await s.fire('turn.complete', { reason: 'answer', turnId: 't1' })
+    await s.$.settle()
+    await s.$.advance(2000)
+    check(
+      s.kit.kinds.join() === `quick ${STORY},full ${STORY}`,
+      `asked: ${s.kit.kinds.join(' | ')}`,
+    )
+    const asking = await s.pane()
+    check(has(asking, /current/) && has(asking, /data links: checking \d+s/), show(asking))
+    await s.kit.giveFull(s, { status: 'ok', result: impact(STORY, { callers: 2 }) })
+    const text = await s.pane()
+    check(has(text, /GET \/stories.*\[inferred\]/) && has(text, /data_dependency/), show(text))
+    check(!has(text, /checked when|checking/), show(text))
+    await s.$.advance(60_000)
+    check(s.kit.kinds.length === 2, `asked again: ${s.kit.kinds.join(' | ')}`)
+  })
+
+  await test('an edit while the full question runs still gets its quick answer', async (check) => {
+    const s = await both()
+    await s.edit(STORY)
+    await s.$.advance(2000)
+    await s.kit.giveQuick(s, STORY)
+    await s.fire('turn.complete', { reason: 'answer', turnId: 't1' })
+    await s.$.advance(2000)
+    await s.edit(STORY)
+    check(has(await s.pane(), /older/), show(await s.pane()))
+    await s.$.advance(3000)
+    const second = `quick ${STORY},full ${STORY},quick ${STORY}`
+    check(s.kit.kinds.join() === second, `asked: ${s.kit.kinds.join(' | ')}`)
+    await s.kit.giveQuick(s, STORY, { callers: 3, revision: 'aaa1111+dirty.2' })
+    await s.kit.giveFull(s, { status: 'ok', result: impact(STORY, { callers: 1 }) })
+    const text = await s.pane()
+    check(has(text, /Caller3Controller/) && has(text, /current/), show(text))
+    check(has(text, /checked when the turn ends/), show(text))
+  })
+
+  await test('a full question that fails keeps the quick answer and says why', async (check) => {
+    const s = await both()
+    await s.edit(STORY)
+    await s.$.advance(2000)
+    await s.kit.giveQuick(s, STORY)
+    await s.fire('turn.complete', { reason: 'answer', turnId: 't1' })
+    await s.$.advance(2000)
+    await s.kit.giveFull(s, { status: 'unavailable', reason: 'rails-ai-context timed out' })
+    const text = await s.pane()
+    check(has(text, /Caller1Controller/) && has(text, /current/), show(text))
+    check(has(text, /→ /) && has(text, /not known for this file/), show(text))
+    await s.$.advance(60_000)
+    check(s.kit.kinds.length === 2, `asked again: ${s.kit.kinds.join(' | ')}`)
+  })
+
+  await test('callers found in source stay when the full answer has no class for the file', async (check) => {
+    const s = await both()
+    await s.edit(STORY)
+    await s.$.advance(2000)
+    await s.kit.giveQuick(s, STORY, { callers: 3 })
+    await s.fire('turn.complete', { reason: 'answer', turnId: 't1' })
+    await s.$.advance(2000)
+    const nothing = impact(STORY, { callers: 0 })
+    nothing.matchedSymbols = []
+    nothing.relatedTests = []
+    nothing.dataDependencies = []
+    nothing.invocationCallers.transitive = []
+    await s.kit.giveFull(s, { status: 'ok', result: nothing })
+    const text = await s.pane()
+    check(has(text, /Caller3Controller/) && has(text, /not known for this file/), show(text))
+  })
+
+  await test('a kit without the quick mode works as before, and the pane says a newer one is faster', async (check) => {
+    const s = await rails()
+    await s.edit(STORY)
+    await s.$.advance(3000)
+    await s.kit.give(s, STORY)
+    const text = await s.pane()
+    check(has(text, /GET \/stories/) && has(text, /newer Kit and rfe-mcp/), show(text))
+    check(s.kit.asked.length === 1, `asked ${s.kit.asked.length} full questions`)
+  })
+
+  await test('the pane keeps to its height with the lines a quick answer adds', async (check) => {
+    const s = await both()
+    await s.edit(STORY)
+    await s.$.advance(2000)
+    await s.kit.giveQuick(s, STORY, { callers: 40 })
+    const lines = (await s.pane(24, 80)).split('\n').length
+    check(lines <= 24, `${lines} rows in a pane of 24`)
   })
 
   await test('/rfe opens the pane while Claude is working', async (check) => {

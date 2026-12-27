@@ -18,7 +18,8 @@ const MAX_PATH = 200
 const NEW_FILE_WAIT_MS = 2000
 const MAX_REST_MS = 15_000
 
-export type FollowList = { count: number; rows: string[] }
+/** `keys` names every item, past the rows too: what two answers about one file are merged by. */
+export type FollowList = { count: number; rows: string[]; keys: string[] }
 
 export type FollowAnswer = {
   revision: string
@@ -28,8 +29,9 @@ export type FollowAnswer = {
   unread?: string
   symbols: FollowList
   direct: FollowList
-  transitive: FollowList
-  data: FollowList
+  /** Null when the answer was read from source alone, which does not tell: unknown, not none. */
+  transitive: FollowList | null
+  data: FollowList | null
   tests: FollowList
 }
 
@@ -45,6 +47,8 @@ export type FollowedFile = {
   isOlder: boolean
   /** Whether a question about this file is still owed. */
   isDue: boolean
+  /** The answer is the quick one, and the full one is owed when the turn ends. */
+  isFullDue: boolean
   problem: FollowProblem | null
 }
 
@@ -52,6 +56,10 @@ export type FollowState = {
   /** The latest touched last. */
   files: FollowedFile[]
   asking: { path: string; since: number } | null
+  /** A full question on its way beside the quick ones. */
+  completing: { path: string; since: number } | null
+  /** Whether the kit and its provider have the quick mode. */
+  quick: 'unknown' | 'yes' | 'no'
   /** When the latest touch or change happened; edits have settled once this is long enough ago. */
   lastChangeAt: number
   lastDoneAt: number
@@ -63,6 +71,8 @@ export type FollowState = {
 export const EMPTY_FOLLOW: FollowState = {
   files: [],
   asking: null,
+  completing: null,
+  quick: 'unknown',
   lastChangeAt: 0,
   lastDoneAt: 0,
   lastTookMs: 0,
@@ -97,8 +107,25 @@ export function followedPath(path: string, cwd: string): string {
   return clean.startsWith(root) ? clean.slice(root.length) : clean
 }
 
-function listOf<T>(items: readonly T[], row: (item: T) => string): FollowList {
-  return { count: items.length, rows: items.slice(0, LIVE_ROWS).map(row) }
+function listOf<T>(
+  items: readonly T[],
+  row: (item: T) => string,
+  key: (item: T) => string = row,
+): FollowList {
+  return {
+    count: items.length,
+    rows: items.slice(0, LIVE_ROWS).map(row),
+    keys: items.map(key),
+  }
+}
+
+/** Everything in `list`, then what only `extra` has. */
+export function mergedList(list: FollowList, extra: FollowList): FollowList {
+  const known = new Set(list.keys)
+  const isNew = (index: number): boolean => !known.has(extra.keys[index] ?? '')
+  const keys = [...list.keys, ...extra.keys.filter((_, index) => isNew(index))]
+  const rows = [...list.rows, ...extra.rows.filter((_, index) => isNew(index))]
+  return { count: keys.length, rows: rows.slice(0, LIVE_ROWS), keys }
 }
 
 /** The provider cuts each list at 50 and the kit does not pass that on, so 50 means at least 50. */
@@ -108,6 +135,8 @@ export function countLabel(list: { count: number }): string {
 
 const place = (item: CodeSymbol): string =>
   item.file === undefined || item.file === item.label ? item.label : `${item.label}  ${item.file}`
+/** One answer names a caller by its file, the other by its class, so the file is what they share. */
+const fileOf = (item: CodeSymbol): string => item.file ?? item.label
 const caller = (item: Caller): string => `${place(item)}  [${item.confidence}]`
 
 /** How Rails Flow Explorer (after 0.7.0) goes on once it has said why git did not read the checkout. */
@@ -134,13 +163,13 @@ export function answerFrom(impact: ImpactSnapshot): FollowAnswer {
     stale,
     ...(unread === null ? {} : { unread }),
     symbols: listOf(impact.matchedSymbols, (item) => `${item.label}  ${item.kind}`),
-    direct: listOf(impact.invocationCallers.direct, caller),
+    direct: listOf(impact.invocationCallers.direct, caller, fileOf),
     transitive: listOf(impact.invocationCallers.transitive, caller),
     data: listOf(
       impact.dataDependencies,
       (item) => `${item.label}  ${item.relation}  [${item.confidence}]`,
     ),
-    tests: listOf(impact.relatedTests, place),
+    tests: listOf(impact.relatedTests, place, fileOf),
   }
 }
 
@@ -161,6 +190,7 @@ export function touchFollowed(
     answer: null,
     isOlder: false,
     isDue: true,
+    isFullDue: false,
     problem: null,
   }
   const others = state.files.filter((file) => file !== known)
@@ -181,12 +211,15 @@ export function markOlder(state: FollowState, at: number): FollowState {
     ...file,
     isOlder: file.answer !== null,
     isDue: true,
+    isFullDue: false,
   }))
   return { ...state, files, lastChangeAt: at }
 }
 
 export function markAsking(state: FollowState, path: string, at: number): FollowState {
-  return { ...state, asking: { path, since: at }, isTurnOver: false }
+  // The quick question is the first of two at the end of a turn; the full one alone ends it.
+  const isTurnOver = state.quick !== 'no' && state.isTurnOver
+  return { ...state, asking: { path, since: at }, isTurnOver }
 }
 
 type Settled = { at: number; took: number } & (
@@ -203,7 +236,7 @@ export function settleAnswer(state: FollowState, path: string, result: Settled):
     if (file.path !== path) return file
     if ('problem' in result) return { ...file, problem: result.problem, isDue: false }
     const { answer, isOlder, isDue = isOlder } = result
-    return { ...file, answer, isOlder, isDue, problem: null }
+    return { ...file, answer, isOlder, isDue, isFullDue: answer.transitive === null, problem: null }
   })
   return { ...state, files, asking: null, lastDoneAt: result.at, lastTookMs: result.took }
 }
@@ -225,7 +258,9 @@ export function dueFile(state: FollowState, at: number): string | null {
 
 /** True while something is owed or on its way, which is when the pane's clock has to run. */
 export function isFollowing(state: FollowState): boolean {
-  return state.asking !== null || currentFile(state)?.isDue === true
+  if (state.asking !== null || state.completing !== null) return true
+  const file = currentFile(state)
+  return file !== null && (file.isDue || (state.isTurnOver && file.isFullDue))
 }
 
 /** How many rows a text takes when it wraps at words, as the pane draws it. */

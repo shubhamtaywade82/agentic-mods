@@ -29,6 +29,9 @@ const FIXED_ROWS = 9
 const LIST_FRAME_ROWS = 3
 const DEFAULT_BODY_COLUMNS = 80
 const TITLE = 'RFE live'
+/** Draws no section; `restOf` says why. */
+const NOT_KNOWN: FollowList = { count: 0, rows: [], keys: [] }
+const SLOWER = 'Answers come faster after each edit with a newer Kit and rfe-mcp.'
 
 type LiveInput = {
   follow: FollowState
@@ -74,8 +77,8 @@ const counted = (list: FollowList, one: string): string =>
 function countsLine(answer: FollowAnswer): string {
   return [
     counted(answer.direct, 'caller'),
-    counted(answer.transitive, 'indirect caller'),
-    counted(answer.data, 'data link'),
+    ...(answer.transitive === null ? [] : [counted(answer.transitive, 'indirect caller')]),
+    ...(answer.data === null ? [] : [counted(answer.data, 'data link')]),
     counted(answer.tests, 'test'),
   ].join(' · ')
 }
@@ -100,13 +103,26 @@ function section(kit: Kit, title: string, list: FollowList, max: number) {
   )
 }
 
+/** Where the lists of a quick answer stand: they are unknown so far, which is not the same as none. */
+function restOf(input: LiveInput, file: FollowedFile): string | null {
+  if (file.answer === null || file.answer.transitive !== null) return null
+  const { completing } = input.follow
+  if (completing !== null && completing.path === file.path) {
+    const seconds = Math.max(0, Math.round((input.at - completing.since) / 1000))
+    return `Indirect callers and data links: checking ${seconds}s`
+  }
+  return file.isFullDue || file.isDue
+    ? 'Indirect callers and data links: checked when the turn ends'
+    : 'Indirect callers and data links: not known for this file'
+}
+
 function details(kit: Kit, answer: FollowAnswer, rows: number) {
   const { Box, Text } = kit
   const lists: [string, FollowList][] = [
     ['Symbols', answer.symbols],
     ['Direct callers', answer.direct],
-    ['Indirect callers', answer.transitive],
-    ['Data dependencies', answer.data],
+    ['Indirect callers', answer.transitive ?? NOT_KNOWN],
+    ['Data dependencies', answer.data ?? NOT_KNOWN],
     ['Related tests', answer.tests],
   ]
   const filled = lists.filter(([, list]) => list.count > 0)
@@ -182,7 +198,9 @@ export function renderFollow(kit: Kit, input: LiveInput) {
   const hasReason = file.answer !== null && age.text === file.answer.unread
   const ageLine = `${verdictLook(age.verdict).glyph} ${age.word}: ${age.text}`
   const extra = hasReason ? wrappedRows(ageLine, input.columns ?? DEFAULT_BODY_COLUMNS) - 1 : 0
-  const taken = FIXED_ROWS + others.length + extra
+  const rest = drawn === null ? null : restOf(input, drawn)
+  const isSlower = input.follow.quick === 'no'
+  const taken = FIXED_ROWS + others.length + extra + (rest === null ? 0 : 2) + (isSlower ? 1 : 0)
   const rows = (input.rows ?? DEFAULT_BODY_ROWS) - taken
   return (
     <Box flexDirection="column">
@@ -203,16 +221,28 @@ export function renderFollow(kit: Kit, input: LiveInput) {
         </Box>
       )}
       {drawn?.answer == null ? null : details(kit, drawn.answer, rows)}
+      {rest === null ? null : (
+        <Box marginTop={1}>
+          <Text dimColor wrap="truncate-end">
+            {rest}
+          </Text>
+        </Box>
+      )}
       {others.length === 0 ? null : (
         <Box flexDirection="column" marginTop={1}>
           <Text weight="bold">Earlier in this session</Text>
           {others.map((other) => otherRow(kit, other))}
         </Box>
       )}
-      <Box marginTop={1}>
+      <Box flexDirection="column" marginTop={1}>
         <Text dimColor wrap="wrap">
           Static analysis: [inferred] links are not runtime facts.
         </Text>
+        {isSlower ? (
+          <Text dimColor wrap="truncate-end">
+            {SLOWER}
+          </Text>
+        ) : null}
       </Box>
     </Box>
   )

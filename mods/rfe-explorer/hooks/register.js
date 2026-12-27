@@ -364,32 +364,35 @@ function envelopeOutcome(env) {
   }
   return failed(`unknown status: ${env.status}`);
 }
-function readKitCode(exitCode, stdout, stderr) {
-  if (exitCode !== 0 && KIT_WITHOUT_CODE.test(stderr)) return { status: "unsupported", message: UNSUPPORTED_MESSAGE };
-  let doc;
+function jsonOf(text2) {
   try {
-    doc = JSON.parse(stdout);
+    return JSON.parse(text2);
   } catch {
-    return failed(exitCode === 0 ? "the kit did not print JSON" : `kit code exited ${exitCode}`);
+    return void 0;
   }
+}
+function parseKitCodeAnswer(exitCode, stdout, stderr) {
+  if (exitCode !== 0 && KIT_WITHOUT_CODE.test(stderr)) return { status: "unsupported", message: UNSUPPORTED_MESSAGE };
+  const doc = jsonOf(stdout) ?? (exitCode === 0 ? void 0 : jsonOf(stdout.split("\n", 1)[0] ?? ""));
+  if (doc === void 0) return failed(exitCode === 0 ? "the kit did not print JSON" : `kit code exited ${exitCode}`);
   if (!isRecord2(doc)) return failed("the kit printed a value that is not an object");
   if (doc.ok === false) return failed(typeof doc.error === "string" ? doc.error : "the tool failed");
   if (doc.ok !== true || !isRecord2(doc.result)) return failed("the kit printed an unexpected shape");
   return envelopeOutcome(doc.result);
 }
 function parseKitCodeSearch(query, exitCode, stdout, stderr = "") {
-  const answer = readKitCode(exitCode, stdout, stderr);
+  const answer = parseKitCodeAnswer(exitCode, stdout, stderr);
   if (answer.status !== "ok") return answer;
   const parsed = parseSearchBody(query, answer.body);
   return parsed.ok ? { status: "ok", search: parsed.value } : failed(parsed.error);
 }
 var KIT_LIVE_MIN_VERSION = "1.32.0";
-function kitCodeChangedImpactArgv(file, query, projectDir) {
-  const args = JSON.stringify({ query, files: [file] });
+function kitCodeChangedImpactArgv(file, query, projectDir, isQuick = false) {
+  const args = JSON.stringify({ query, files: [file], ...isQuick ? { sourceOnly: true } : {} });
   return ["kit", "code", "changed_impact", "--args", args, "--project", projectDir];
 }
 function parseKitCodeImpact(exitCode, stdout, stderr = "") {
-  const answer = readKitCode(exitCode, stdout, stderr);
+  const answer = parseKitCodeAnswer(exitCode, stdout, stderr);
   if (answer.status !== "ok") return answer;
   const parsed = impactOf(answer.body);
   return parsed.ok ? { status: "ok", impact: parsed.value } : failed(parsed.error);
@@ -398,7 +401,7 @@ function kitCodeHealthArgv(projectDir) {
   return ["kit", "code", "health", "--project", projectDir];
 }
 function parseKitCodeHealth(exitCode, stdout, stderr = "") {
-  const answer = readKitCode(exitCode, stdout, stderr);
+  const answer = parseKitCodeAnswer(exitCode, stdout, stderr);
   if (answer.status !== "ok") return answer;
   const { body } = answer;
   if (!isRecord2(body) || typeof body.ok !== "boolean") return failed("the kit printed an unexpected health shape");
@@ -415,6 +418,8 @@ var MAX_REST_MS = 15e3;
 var EMPTY_FOLLOW = {
   files: [],
   asking: null,
+  completing: null,
+  quick: "unknown",
   lastChangeAt: 0,
   lastDoneAt: 0,
   lastTookMs: 0,
@@ -435,13 +440,25 @@ function followedPath(path, cwd2) {
   const root = `${normalizePath(cwd2).replace(/\/$/, "")}/`;
   return clean.startsWith(root) ? clean.slice(root.length) : clean;
 }
-function listOf2(items, row) {
-  return { count: items.length, rows: items.slice(0, LIVE_ROWS).map(row) };
+function listOf2(items, row, key = row) {
+  return {
+    count: items.length,
+    rows: items.slice(0, LIVE_ROWS).map(row),
+    keys: items.map(key)
+  };
+}
+function mergedList(list, extra) {
+  const known = new Set(list.keys);
+  const isNew = (index) => !known.has(extra.keys[index] ?? "");
+  const keys = [...list.keys, ...extra.keys.filter((_, index) => isNew(index))];
+  const rows = [...list.rows, ...extra.rows.filter((_, index) => isNew(index))];
+  return { count: keys.length, rows: rows.slice(0, LIVE_ROWS), keys };
 }
 function countLabel(list) {
   return list.count >= MAX_ROWS_PER_LIST ? `${MAX_ROWS_PER_LIST}+` : String(list.count);
 }
 var place = (item) => item.file === void 0 || item.file === item.label ? item.label : `${item.label}  ${item.file}`;
+var fileOf = (item) => item.file ?? item.label;
 var caller = (item) => `${place(item)}  [${item.confidence}]`;
 var UNREAD_NOTE = " Rails Flow Explorer can't tell what changed here";
 var MAX_REASON = 300;
@@ -460,13 +477,13 @@ function answerFrom(impact) {
     stale,
     ...unread === null ? {} : { unread },
     symbols: listOf2(impact.matchedSymbols, (item) => `${item.label}  ${item.kind}`),
-    direct: listOf2(impact.invocationCallers.direct, caller),
+    direct: listOf2(impact.invocationCallers.direct, caller, fileOf),
     transitive: listOf2(impact.invocationCallers.transitive, caller),
     data: listOf2(
       impact.dataDependencies,
       (item) => `${item.label}  ${item.relation}  [${item.confidence}]`
     ),
-    tests: listOf2(impact.relatedTests, place)
+    tests: listOf2(impact.relatedTests, place, fileOf)
   };
 }
 function currentFile(state) {
@@ -480,6 +497,7 @@ function touchFollowed(state, touch) {
     answer: null,
     isOlder: false,
     isDue: true,
+    isFullDue: false,
     problem: null
   };
   const others = state.files.filter((file) => file !== known);
@@ -497,19 +515,21 @@ function markOlder(state, at) {
   const files = state.files.map((file) => ({
     ...file,
     isOlder: file.answer !== null,
-    isDue: true
+    isDue: true,
+    isFullDue: false
   }));
   return { ...state, files, lastChangeAt: at };
 }
 function markAsking(state, path, at) {
-  return { ...state, asking: { path, since: at }, isTurnOver: false };
+  const isTurnOver = state.quick !== "no" && state.isTurnOver;
+  return { ...state, asking: { path, since: at }, isTurnOver };
 }
 function settleAnswer(state, path, result) {
   const files = state.files.map((file) => {
     if (file.path !== path) return file;
     if ("problem" in result) return { ...file, problem: result.problem, isDue: false };
     const { answer, isOlder, isDue = isOlder } = result;
-    return { ...file, answer, isOlder, isDue, problem: null };
+    return { ...file, answer, isOlder, isDue, isFullDue: answer.transitive === null, problem: null };
   });
   return { ...state, files, asking: null, lastDoneAt: result.at, lastTookMs: result.took };
 }
@@ -523,7 +543,9 @@ function dueFile(state, at) {
   return isRested && at - state.lastChangeAt >= wait ? file.path : null;
 }
 function isFollowing(state) {
-  return state.asking !== null || currentFile(state)?.isDue === true;
+  if (state.asking !== null || state.completing !== null) return true;
+  const file = currentFile(state);
+  return file !== null && (file.isDue || state.isTurnOver && file.isFullDue);
 }
 function wrappedRows(text2, width) {
   let rows = 1;
@@ -550,6 +572,80 @@ function shareRows(lengths, room) {
     if (left === before) break;
   }
   return shares;
+}
+
+// packages/core/src/rfe-quick.ts
+var QUICK_WAIT_MS = 1e3;
+var LEFT_OUT = ["invocationCallers.transitive", "dataDependencies"];
+var isRecord3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var isUnknownArgument = (message) => /invalid input/.test(message) && /unrecognized/i.test(message) && message.includes("sourceOnly");
+function widened(body) {
+  const { notComputed, invocationCallers } = body;
+  if (!Array.isArray(notComputed) || !LEFT_OUT.every((name) => notComputed.includes(name)))
+    return null;
+  return {
+    ...body,
+    invocationCallers: {
+      ...isRecord3(invocationCallers) ? invocationCallers : {},
+      transitive: []
+    },
+    dataDependencies: []
+  };
+}
+function parseKitCodeQuickImpact(exitCode, stdout, stderr = "") {
+  const answer = parseKitCodeAnswer(exitCode, stdout, stderr);
+  if (answer.status === "failed" && isUnknownArgument(answer.message)) return { status: "no-quick" };
+  if (answer.status !== "ok") return answer;
+  const isQuick = isRecord3(answer.body) && answer.body.scope === "source";
+  const parsed = impactOf(isQuick ? widened(answer.body) : answer.body);
+  return parsed.ok ? { status: "ok", impact: parsed.value, isFull: !isQuick } : { status: "failed", message: parsed.error };
+}
+function quickAnswerFrom(impact) {
+  return { ...answerFrom(impact), transitive: null, data: null };
+}
+function isQuickReady(state, at) {
+  if (state.isTurnOver) return true;
+  const hasRested = state.lastDoneAt === 0 || at - state.lastDoneAt >= state.lastTookMs / 2;
+  return hasRested && at - state.lastChangeAt >= QUICK_WAIT_MS;
+}
+function dueQuestion(state, at) {
+  if (state.quick === "no") {
+    const path = dueFile(state, at);
+    return path === null ? null : { path, isQuick: false };
+  }
+  const file = currentFile(state);
+  if (file === null || state.asking !== null) return null;
+  if (file.isDue) return isQuickReady(state, at) ? { path: file.path, isQuick: true } : null;
+  const isFullReady = state.isTurnOver && file.isFullDue && state.completing === null;
+  return isFullReady ? { path: file.path, isQuick: false } : null;
+}
+function markCompleting(state, path, at) {
+  return { ...state, completing: { path, since: at } };
+}
+function completed(quick, full) {
+  if (quick === null || quick.revision !== full.revision) return full;
+  const isKnown = quick.symbols.count === 0 || full.symbols.keys.some((key) => quick.symbols.keys.includes(key));
+  return {
+    ...full,
+    symbols: mergedList(full.symbols, quick.symbols),
+    direct: mergedList(full.direct, quick.direct),
+    tests: mergedList(full.tests, quick.tests),
+    ...isKnown ? {} : { transitive: null, data: null }
+  };
+}
+function settleFull(state, path, result) {
+  const files = state.files.map((file) => {
+    if (file.path !== path) return file;
+    if ("problem" in result) return { ...file, problem: result.problem, isFullDue: false };
+    if (result.isMoved || file.isOlder) return file;
+    return {
+      ...file,
+      answer: completed(file.answer, result.answer),
+      isFullDue: false,
+      problem: null
+    };
+  });
+  return { ...state, files, completing: null };
 }
 
 // packages/core/src/rfe-setup.ts
@@ -747,7 +843,7 @@ var WRITES = /* @__PURE__ */ new Set(["Edit", "Write", "MultiEdit"]);
 var READERS = /* @__PURE__ */ new Set(["Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "TodoWrite"]);
 var UNCHECKED = { state: "unchecked", problem: null };
 var follow = atom({ plugin: "rfe-explorer", key: "follow" }, EMPTY_FOLLOW, {
-  shape: "rfe-follow-1"
+  shape: "rfe-follow-2"
 });
 var setup = atom({ plugin: "rfe-explorer", key: "setup" }, UNCHECKED, {
   shape: "rfe-setup-1"
@@ -764,6 +860,7 @@ var isTreeSuspect = false;
 var baseTree = null;
 var lastSeen = null;
 var isAsking = false;
+var isCompleting = false;
 async function exists($, path) {
   try {
     await $.fs.stat(path);
@@ -824,31 +921,48 @@ async function fullSetup($) {
   const health = parseKitCodeHealth(res.exitCode, res.stdout, res.stderr);
   return health.status === "ok" ? null : setupFromReason(health.message);
 }
-async function askKit($, path, query) {
+async function askFull($, path, query) {
   const argv = kitCodeChangedImpactArgv(path, query, ".");
   const res = await $.process.run(argv, { timeoutMs: IMPACT_TIMEOUT_MS });
-  return parseKitCodeImpact(res.exitCode, res.stdout, res.stderr);
+  const outcome = parseKitCodeImpact(res.exitCode, res.stdout, res.stderr);
+  return outcome.status === "ok" ? { status: "ok", answer: answerFrom(outcome.impact) } : outcome;
+}
+async function askCurrent($, path, query) {
+  if ((await read($, follow)).quick === "no") return askFull($, path, query);
+  const argv = kitCodeChangedImpactArgv(path, query, ".", true);
+  const res = await $.process.run(argv, { timeoutMs: IMPACT_TIMEOUT_MS });
+  const outcome = parseKitCodeQuickImpact(res.exitCode, res.stdout, res.stderr);
+  const isQuick = outcome.status === "ok" && !outcome.isFull;
+  if (isQuick) await update($, follow, (state) => ({ ...state, quick: "yes" }));
+  if (isQuick) return { status: "ok", answer: quickAnswerFrom(outcome.impact) };
+  if (outcome.status !== "ok" && outcome.status !== "no-quick") return outcome;
+  await update($, follow, (state) => ({ ...state, quick: "no" }));
+  return outcome.status === "ok" ? { status: "ok", answer: answerFrom(outcome.impact) } : askFull($, path, query);
 }
 async function block($, problem) {
   await putSetup($, problem);
   await update($, follow, (state) => ({ ...state, asking: null }));
 }
-async function record($, path, outcome, trees) {
+function ageOfAnswer(answer, trees) {
+  const seen = { tree: trees.after, revision: answer.revision };
+  const isUnseen = unseenByProvider(lastSeen, seen);
+  lastSeen = seen;
+  const isMoved = trees.before !== null && trees.after !== null && !sameTree(trees.before, trees.after);
+  return { isMoved, isUnseen };
+}
+async function record($, path, outcome, asked) {
   if (outcome.status === "disabled" || outcome.status === "unavailable")
     return block($, setupFromReason(outcome.message));
   const at = await $.clock.now();
-  const took = at - trees.since;
+  const took = at - asked.since;
   if (outcome.status !== "ok") {
     const problem = { text: outcome.message, step: "kit codeintel doctor" };
     await update($, follow, (state) => settleAnswer(state, path, { problem, at, took }));
     return;
   }
-  const answer = answerFrom(outcome.impact);
-  const seen = { tree: trees.after, revision: answer.revision };
-  const isUnseen = unseenByProvider(lastSeen, seen);
-  lastSeen = seen;
-  const isMoved = trees.before !== null && trees.after !== null && !sameTree(trees.before, trees.after);
-  if (trees.after !== null) baseTree = trees.after;
+  const { answer } = outcome;
+  const { isMoved, isUnseen } = ageOfAnswer(answer, asked);
+  if (asked.after !== null) baseTree = asked.after;
   await update(
     $,
     follow,
@@ -859,25 +973,59 @@ async function ask($, path) {
   const query = followQuery(path);
   if (query === null || isAsking) return;
   isAsking = true;
-  const since = await $.clock.now();
+  const start = await $.clock.now();
   try {
-    await update($, follow, (state) => markAsking(state, path, since));
+    await update($, follow, (state) => markAsking(state, path, start));
     if ((await read($, setup)).state !== "ok") {
       const problem = await fullSetup($);
       if (problem !== null) return await block($, problem);
       await putSetup($, null);
     }
+    const since = await $.clock.now();
     const before = await readTree($);
-    const outcome = await askKit($, path, query);
+    const outcome = await askCurrent($, path, query);
     await record($, path, outcome, { before, after: await readTree($), since });
   } catch (cause) {
     const at = await $.clock.now();
     const problem = { text: errorMessage(cause), step: "kit codeintel doctor" };
-    await update($, follow, (state) => settleAnswer(state, path, { problem, at, took: at - since }));
+    await update($, follow, (state) => settleAnswer(state, path, { problem, at, took: at - start }));
   } finally {
     isAsking = false;
     startClock($);
   }
+}
+async function complete($, path) {
+  const query = followQuery(path);
+  if (query === null || isCompleting) return;
+  isCompleting = true;
+  try {
+    const since = await $.clock.now();
+    await update($, follow, (state) => markCompleting(state, path, since));
+    const before = await readTree($);
+    const outcome = await askFull($, path, query);
+    if (outcome.status !== "ok") {
+      const problem = setupFromReason(outcome.message);
+      await update($, follow, (state) => settleFull(state, path, { problem }));
+      return;
+    }
+    const { answer } = outcome;
+    const { isMoved, isUnseen } = ageOfAnswer(answer, { before, after: await readTree($) });
+    await update(
+      $,
+      follow,
+      (state) => settleFull(state, path, { answer, isMoved: isMoved || isUnseen })
+    );
+  } catch (cause) {
+    const problem = { text: errorMessage(cause), step: "kit codeintel doctor" };
+    await update($, follow, (state) => settleFull(state, path, { problem }));
+  } finally {
+    isCompleting = false;
+    startClock($);
+  }
+}
+function put($, question, hasQuick) {
+  if (!question.isQuick && hasQuick) void complete($, question.path).catch(() => void 0);
+  else void ask($, question.path).catch(() => void 0);
 }
 async function isPaneShown($) {
   return (await $.ui.panes()).some((pane) => pane.id === PANE && pane.isPlaced && pane.isShown);
@@ -892,8 +1040,8 @@ async function tick($) {
   if (!isFollowing(state)) return false;
   const at = await $.clock.now();
   await update($, now, () => at);
-  const path = dueFile(state, at);
-  if (path !== null) void ask($, path).catch(() => void 0);
+  const question = dueQuestion(state, at);
+  if (question !== null) put($, question, state.quick !== "no");
   return true;
 }
 function startClock($) {
@@ -906,14 +1054,21 @@ async function startFollowing($, folder) {
   cwd = folder;
   const state = await read($, follow);
   if (state.files.length === 0) return;
-  if (!isAsking && state.asking !== null)
-    await update($, follow, (all) => ({ ...all, asking: null }));
+  await update($, follow, (all) => ({
+    ...all,
+    quick: "unknown",
+    asking: isAsking ? all.asking : null,
+    completing: isCompleting ? all.completing : null
+  }));
   isTreeSuspect = true;
   startClock($);
 }
 async function recheckSetup($) {
   if ((await read($, setup)).state === "blocked") await update($, setup, () => UNCHECKED);
   startClock($);
+}
+async function lookForQuick($) {
+  await update($, follow, (state) => ({ ...state, quick: "unknown" }));
 }
 function suspectTree($) {
   isTreeSuspect = true;
@@ -956,6 +1111,8 @@ var FIXED_ROWS = 9;
 var LIST_FRAME_ROWS = 3;
 var DEFAULT_BODY_COLUMNS = 80;
 var TITLE = "RFE live";
+var NOT_KNOWN = { count: 0, rows: [], keys: [] };
+var SLOWER = "Answers come faster after each edit with a newer Kit and rfe-mcp.";
 var isUndated = (answer) => answer.revision.startsWith("working-tree");
 function ageOf(file) {
   const { answer } = file;
@@ -985,8 +1142,8 @@ var counted = (list, one) => `${countLabel(list)} ${one}${list.count === 1 ? "" 
 function countsLine(answer) {
   return [
     counted(answer.direct, "caller"),
-    counted(answer.transitive, "indirect caller"),
-    counted(answer.data, "data link"),
+    ...answer.transitive === null ? [] : [counted(answer.transitive, "indirect caller")],
+    ...answer.data === null ? [] : [counted(answer.data, "data link")],
     counted(answer.tests, "test")
   ].join(" · ");
 }
@@ -997,13 +1154,22 @@ function section(kit, title, list, max) {
   const more = countLabel(list).endsWith("+") ? `at least ${hidden}` : `${hidden}`;
   return /* @__PURE__ */ h(Box, { key: title, flexDirection: "column", marginTop: 1 }, /* @__PURE__ */ h(Text, { weight: "bold" }, title, " (", countLabel(list), ")"), shown2.map((row) => /* @__PURE__ */ h(Text, { dimColor: true, wrap: "truncate-end" }, row)), hidden > 0 ? /* @__PURE__ */ h(Text, { dimColor: true }, `  … ${more} more`) : null);
 }
+function restOf(input, file) {
+  if (file.answer === null || file.answer.transitive !== null) return null;
+  const { completing } = input.follow;
+  if (completing !== null && completing.path === file.path) {
+    const seconds = Math.max(0, Math.round((input.at - completing.since) / 1e3));
+    return `Indirect callers and data links: checking ${seconds}s`;
+  }
+  return file.isFullDue || file.isDue ? "Indirect callers and data links: checked when the turn ends" : "Indirect callers and data links: not known for this file";
+}
 function details(kit, answer, rows) {
   const { Box, Text } = kit;
   const lists = [
     ["Symbols", answer.symbols],
     ["Direct callers", answer.direct],
-    ["Indirect callers", answer.transitive],
-    ["Data dependencies", answer.data],
+    ["Indirect callers", answer.transitive ?? NOT_KNOWN],
+    ["Data dependencies", answer.data ?? NOT_KNOWN],
     ["Related tests", answer.tests]
   ];
   const filled = lists.filter(([, list]) => list.count > 0);
@@ -1043,9 +1209,11 @@ function renderFollow(kit, input) {
   const hasReason = file.answer !== null && age.text === file.answer.unread;
   const ageLine = `${verdictLook(age.verdict).glyph} ${age.word}: ${age.text}`;
   const extra = hasReason ? wrappedRows(ageLine, input.columns ?? DEFAULT_BODY_COLUMNS) - 1 : 0;
-  const taken = FIXED_ROWS + others.length + extra;
+  const rest = drawn === null ? null : restOf(input, drawn);
+  const isSlower = input.follow.quick === "no";
+  const taken = FIXED_ROWS + others.length + extra + (rest === null ? 0 : 2) + (isSlower ? 1 : 0);
   const rows = (input.rows ?? DEFAULT_BODY_ROWS) - taken;
-  return /* @__PURE__ */ h(Box, { flexDirection: "column" }, header(kit, { title: TITLE, badge: badge(kit, input, file) }), /* @__PURE__ */ h(Text, { wrap: "truncate-end" }, /* @__PURE__ */ h(Text, { weight: "bold" }, file.path), /* @__PURE__ */ h(Text, { dimColor: true }, file.changed ? "  edited" : "  read")), file.answer === null ? null : /* @__PURE__ */ h(Text, { color: verdictLook(age.verdict).tone, wrap: hasReason ? "wrap" : "truncate-end" }, ageLine), file.problem === null ? null : problemLines(kit, file.problem.text, file.problem.step), drawn === null || drawn === file ? null : /* @__PURE__ */ h(Box, { marginTop: 1 }, /* @__PURE__ */ h(Text, { dimColor: true, wrap: "truncate-end" }, `Last answer, for ${drawn.path}:`)), drawn?.answer == null ? null : details(kit, drawn.answer, rows), others.length === 0 ? null : /* @__PURE__ */ h(Box, { flexDirection: "column", marginTop: 1 }, /* @__PURE__ */ h(Text, { weight: "bold" }, "Earlier in this session"), others.map((other) => otherRow(kit, other))), /* @__PURE__ */ h(Box, { marginTop: 1 }, /* @__PURE__ */ h(Text, { dimColor: true, wrap: "wrap" }, "Static analysis: [inferred] links are not runtime facts.")));
+  return /* @__PURE__ */ h(Box, { flexDirection: "column" }, header(kit, { title: TITLE, badge: badge(kit, input, file) }), /* @__PURE__ */ h(Text, { wrap: "truncate-end" }, /* @__PURE__ */ h(Text, { weight: "bold" }, file.path), /* @__PURE__ */ h(Text, { dimColor: true }, file.changed ? "  edited" : "  read")), file.answer === null ? null : /* @__PURE__ */ h(Text, { color: verdictLook(age.verdict).tone, wrap: hasReason ? "wrap" : "truncate-end" }, ageLine), file.problem === null ? null : problemLines(kit, file.problem.text, file.problem.step), drawn === null || drawn === file ? null : /* @__PURE__ */ h(Box, { marginTop: 1 }, /* @__PURE__ */ h(Text, { dimColor: true, wrap: "truncate-end" }, `Last answer, for ${drawn.path}:`)), drawn?.answer == null ? null : details(kit, drawn.answer, rows), rest === null ? null : /* @__PURE__ */ h(Box, { marginTop: 1 }, /* @__PURE__ */ h(Text, { dimColor: true, wrap: "truncate-end" }, rest)), others.length === 0 ? null : /* @__PURE__ */ h(Box, { flexDirection: "column", marginTop: 1 }, /* @__PURE__ */ h(Text, { weight: "bold" }, "Earlier in this session"), others.map((other) => otherRow(kit, other))), /* @__PURE__ */ h(Box, { flexDirection: "column", marginTop: 1 }, /* @__PURE__ */ h(Text, { dimColor: true, wrap: "wrap" }, "Static analysis: [inferred] links are not runtime facts."), isSlower ? /* @__PURE__ */ h(Text, { dimColor: true, wrap: "truncate-end" }, SLOWER) : null));
 }
 function followLine(state) {
   const file = currentFile(state);
@@ -1074,7 +1242,7 @@ function summarise(query, outcome) {
   const state = search.stale ? ", marked stale by the kit" : search.dirty ? ", uncommitted changes" : "";
   return `RFE search "${query}": ${plural(search.matches.length, "match")} at ${search.revision}${state}.`;
 }
-async function askKit2($, query) {
+async function askKit($, query) {
   try {
     const version = await $.process.run(kitVersionArgv(), { timeoutMs: VERSION_TIMEOUT_MS2 });
     const check = checkKitVersion(version.exitCode, version.stdout ?? "");
@@ -1090,7 +1258,7 @@ async function runLiveSearch($, rawQuery) {
   if (query === "") return "Usage: /rfe search <query>";
   if (query.length > MAX_QUERY_CHARS)
     return `The query is longer than ${MAX_QUERY_CHARS} characters.`;
-  const outcome = await askKit2($, query);
+  const outcome = await askKit($, query);
   await update2($, liveView, () => ({ query, outcome }));
   return summarise(query, outcome);
 }
@@ -1332,6 +1500,7 @@ async function openLive($) {
   const problem = await localSetup($);
   if (problem === null) await update3($, setup, () => UNCHECKED);
   else await putSetup($, problem);
+  await lookForQuick($);
   await $.ui.open({ id: PANE, title: "RFE impact" });
   startClock($);
   const live = problem === null ? followLine(await read2($, follow)) : `${problem.text}${problem.step === null ? "" : ` Next: ${problem.step}`}`;

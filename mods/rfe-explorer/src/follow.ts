@@ -1,6 +1,6 @@
 // The live side of the pane: it notes the Rails files Claude touches, asks the kit about the current
-// one in the background, and records whether the answer still describes the working tree. No tool
-// call and no turn waits for any of it. The clock runs only while an answer is owed and the pane is
+// one in the background, and records whether the answer still describes the working tree. After an edit
+// it asks the quick question, and once the turn ends the full one. No tool call and no turn waits for any of it. The clock runs only while an answer is owed and the pane is
 // on screen, so a closed pane costs nothing.
 
 import { atom, read, update } from 'claude-code'
@@ -11,7 +11,7 @@ import {
   answerFrom,
   changedSources,
   checkKitVersion,
-  dueFile,
+  dueQuestion,
   errorMessage,
   followQuery,
   followedPath,
@@ -21,19 +21,25 @@ import {
   kitVersionArgv,
   liveClock,
   markAsking,
+  markCompleting,
   markOlder,
   nextSetupStep,
   parseKitCodeHealth,
   parseKitCodeImpact,
+  parseKitCodeQuickImpact,
+  quickAnswerFrom,
   sameTree,
   settleAnswer,
+  settleFull,
   setupFromReason,
   touchFollowed,
   treeOf,
   unseenByProvider,
+  type FollowAnswer,
   type FollowProblem,
   type FollowState,
   type ImpactOutcome,
+  type Question,
   type Seen,
   type WorkTree,
 } from '@agentic-mods/core'
@@ -57,7 +63,7 @@ const READERS = new Set(['Read', 'Grep', 'Glob', 'LS', 'WebFetch', 'WebSearch', 
 export const UNCHECKED: RfeSetup = { state: 'unchecked', problem: null }
 
 export const follow = atom({ plugin: 'rfe-explorer', key: 'follow' } as const, EMPTY_FOLLOW, {
-  shape: 'rfe-follow-1',
+  shape: 'rfe-follow-2',
 })
 export const setup = atom({ plugin: 'rfe-explorer', key: 'setup' } as const, UNCHECKED, {
   shape: 'rfe-setup-1',
@@ -79,6 +85,7 @@ let isTreeSuspect = false
 let baseTree: WorkTree | null = null
 let lastSeen: Seen | null = null
 let isAsking = false
+let isCompleting = false
 
 async function exists($: EngineInterface, path: string): Promise<boolean> {
   try {
@@ -152,10 +159,31 @@ async function fullSetup($: EngineInterface): Promise<FollowProblem | null> {
   return health.status === 'ok' ? null : setupFromReason(health.message)
 }
 
-async function askKit($: EngineInterface, path: string, query: string): Promise<ImpactOutcome> {
+type Failure = Exclude<ImpactOutcome, { status: 'ok' }>
+type Asked = { status: 'ok'; answer: FollowAnswer } | Failure
+type Trees = { before: WorkTree | null; after: WorkTree | null }
+
+async function askFull($: EngineInterface, path: string, query: string): Promise<Asked> {
   const argv = kitCodeChangedImpactArgv(path, query, '.')
   const res = await $.process.run(argv, { timeoutMs: IMPACT_TIMEOUT_MS })
-  return parseKitCodeImpact(res.exitCode, res.stdout, res.stderr)
+  const outcome = parseKitCodeImpact(res.exitCode, res.stdout, res.stderr)
+  return outcome.status === 'ok' ? { status: 'ok', answer: answerFrom(outcome.impact) } : outcome
+}
+
+/** The quick question, unless the kit or its provider turned out not to have it: then the full one. */
+async function askCurrent($: EngineInterface, path: string, query: string): Promise<Asked> {
+  if ((await read($, follow)).quick === 'no') return askFull($, path, query)
+  const argv = kitCodeChangedImpactArgv(path, query, '.', true)
+  const res = await $.process.run(argv, { timeoutMs: IMPACT_TIMEOUT_MS })
+  const outcome = parseKitCodeQuickImpact(res.exitCode, res.stdout, res.stderr)
+  const isQuick = outcome.status === 'ok' && !outcome.isFull
+  if (isQuick) await update($, follow, (state) => ({ ...state, quick: 'yes' as const }))
+  if (isQuick) return { status: 'ok', answer: quickAnswerFrom(outcome.impact) }
+  if (outcome.status !== 'ok' && outcome.status !== 'no-quick') return outcome
+  await update($, follow, (state) => ({ ...state, quick: 'no' as const }))
+  return outcome.status === 'ok'
+    ? { status: 'ok', answer: answerFrom(outcome.impact) }
+    : askFull($, path, query)
 }
 
 /** The kit cannot be asked at all until the person does one thing; the question stays owed. */
@@ -164,29 +192,35 @@ async function block($: EngineInterface, problem: FollowProblem): Promise<void> 
   await update($, follow, (state) => ({ ...state, asking: null }))
 }
 
-async function record(
-  $: EngineInterface,
-  path: string,
-  outcome: ImpactOutcome,
-  trees: { before: WorkTree | null; after: WorkTree | null; since: number },
-): Promise<void> {
-  if (outcome.status === 'disabled' || outcome.status === 'unavailable')
-    return block($, setupFromReason(outcome.message))
-  const at = await $.clock.now()
-  const took = at - trees.since
-  if (outcome.status !== 'ok') {
-    const problem = { text: outcome.message, step: 'kit codeintel doctor' }
-    await update($, follow, (state) => settleAnswer(state, path, { problem, at, took }))
-    return
-  }
-  const answer = answerFrom(outcome.impact)
+/** Whether the app changed while the provider read it, and whether the provider missed a change. */
+function ageOfAnswer(answer: FollowAnswer, trees: Trees): { isMoved: boolean; isUnseen: boolean } {
   const seen: Seen = { tree: trees.after, revision: answer.revision }
   const isUnseen = unseenByProvider(lastSeen, seen)
   lastSeen = seen
   // Without git there is no tree to compare, and the view says the age is unknown.
   const isMoved =
     trees.before !== null && trees.after !== null && !sameTree(trees.before, trees.after)
-  if (trees.after !== null) baseTree = trees.after
+  return { isMoved, isUnseen }
+}
+
+async function record(
+  $: EngineInterface,
+  path: string,
+  outcome: Asked,
+  asked: Trees & { since: number },
+): Promise<void> {
+  if (outcome.status === 'disabled' || outcome.status === 'unavailable')
+    return block($, setupFromReason(outcome.message))
+  const at = await $.clock.now()
+  const took = at - asked.since
+  if (outcome.status !== 'ok') {
+    const problem = { text: outcome.message, step: 'kit codeintel doctor' }
+    await update($, follow, (state) => settleAnswer(state, path, { problem, at, took }))
+    return
+  }
+  const { answer } = outcome
+  const { isMoved, isUnseen } = ageOfAnswer(answer, asked)
+  if (asked.after !== null) baseTree = asked.after
   await update($, follow, (state) =>
     settleAnswer(state, path, { answer, isOlder: isMoved || isUnseen, isDue: isMoved, at, took }),
   )
@@ -197,25 +231,61 @@ async function ask($: EngineInterface, path: string): Promise<void> {
   const query = followQuery(path)
   if (query === null || isAsking) return
   isAsking = true
-  const since = await $.clock.now()
+  const start = await $.clock.now()
   try {
-    await update($, follow, (state) => markAsking(state, path, since))
+    await update($, follow, (state) => markAsking(state, path, start))
     if ((await read($, setup)).state !== 'ok') {
       const problem = await fullSetup($)
       if (problem !== null) return await block($, problem)
       await putSetup($, null)
     }
+    const since = await $.clock.now()
     const before = await readTree($)
-    const outcome = await askKit($, path, query)
+    const outcome = await askCurrent($, path, query)
     await record($, path, outcome, { before, after: await readTree($), since })
   } catch (cause) {
     const at = await $.clock.now()
     const problem = { text: errorMessage(cause), step: 'kit codeintel doctor' }
-    await update($, follow, (state) => settleAnswer(state, path, { problem, at, took: at - since }))
+    await update($, follow, (state) => settleAnswer(state, path, { problem, at, took: at - start }))
   } finally {
     isAsking = false
     startClock($)
   }
+}
+
+/** The full question after a quick answer. It runs beside the quick ones, and a failure keeps the quick answer. */
+async function complete($: EngineInterface, path: string): Promise<void> {
+  const query = followQuery(path)
+  if (query === null || isCompleting) return
+  isCompleting = true
+  try {
+    const since = await $.clock.now()
+    await update($, follow, (state) => markCompleting(state, path, since))
+    const before = await readTree($)
+    const outcome = await askFull($, path, query)
+    if (outcome.status !== 'ok') {
+      const problem = setupFromReason(outcome.message)
+      await update($, follow, (state) => settleFull(state, path, { problem }))
+      return
+    }
+    const { answer } = outcome
+    const { isMoved, isUnseen } = ageOfAnswer(answer, { before, after: await readTree($) })
+    await update($, follow, (state) =>
+      settleFull(state, path, { answer, isMoved: isMoved || isUnseen }),
+    )
+  } catch (cause) {
+    const problem = { text: errorMessage(cause), step: 'kit codeintel doctor' }
+    await update($, follow, (state) => settleFull(state, path, { problem }))
+  } finally {
+    isCompleting = false
+    startClock($)
+  }
+}
+
+function put($: EngineInterface, question: Question, hasQuick: boolean): void {
+  // The engine lets `$` go only to functions declared by name, so each is called by its own.
+  if (!question.isQuick && hasQuick) void complete($, question.path).catch(() => undefined)
+  else void ask($, question.path).catch(() => undefined)
 }
 
 async function isPaneShown($: EngineInterface): Promise<boolean> {
@@ -233,8 +303,8 @@ async function tick($: EngineInterface): Promise<boolean> {
   if (!isFollowing(state)) return false
   const at = await $.clock.now()
   await update($, now, () => at)
-  const path = dueFile(state, at)
-  if (path !== null) void ask($, path).catch(() => undefined)
+  const question = dueQuestion(state, at)
+  if (question !== null) put($, question, state.quick !== 'no')
   return true
 }
 
@@ -250,8 +320,13 @@ export async function startFollowing($: EngineInterface, folder: string): Promis
   cwd = folder
   const state = await read($, follow)
   if (state.files.length === 0) return
-  if (!isAsking && state.asking !== null)
-    await update($, follow, (all) => ({ ...all, asking: null }))
+  // The person may have updated the kit since, so the quick mode is looked for again.
+  await update($, follow, (all) => ({
+    ...all,
+    quick: 'unknown' as const,
+    asking: isAsking ? all.asking : null,
+    completing: isCompleting ? all.completing : null,
+  }))
   isTreeSuspect = true
   startClock($)
 }
@@ -260,6 +335,11 @@ export async function startFollowing($: EngineInterface, folder: string): Promis
 export async function recheckSetup($: EngineInterface): Promise<void> {
   if ((await read($, setup)).state === 'blocked') await update($, setup, () => UNCHECKED)
   startClock($)
+}
+
+/** `/rfe`: the person may have updated the kit to one with the quick mode. */
+export async function lookForQuick($: EngineInterface): Promise<void> {
+  await update($, follow, (state) => ({ ...state, quick: 'unknown' as const }))
 }
 
 /** Files may have changed outside Claude's own edits, for example between two turns. */

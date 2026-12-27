@@ -205,9 +205,10 @@ test('an answer keeps its counts, a few labelled rows, and says when the provide
   assert.deepEqual(small.direct, {
     count: 1,
     rows: ['StoriesController  app/controllers/stories_controller.rb  [explicit]'],
+    keys: ['app/controllers/stories_controller.rb'],
   })
-  assert.match(small.transitive.rows[0] ?? '', /\[inferred\]$/)
-  assert.match(small.data.rows[0] ?? '', /\[inferred\]$/)
+  assert.match(small.transitive?.rows[0] ?? '', /\[inferred\]$/)
+  assert.match(small.data?.rows[0] ?? '', /\[inferred\]$/)
   const many = structuredClone(RAW)
   const one = many.relatedTests[0]
   assert.ok(one)
@@ -263,9 +264,9 @@ test('an edit marks every answer older at once, keeps it, and asks only after ed
   assert.equal(dueFile(more, T0 + 126_000), STORY)
 })
 
-test('the end of the turn settles edits', () => {
+test('without the quick mode the end of the turn settles edits', () => {
   const edited = markOlder(answered(touched(STORY), STORY, T0 + 10_000, 28_000), T0 + 100_000)
-  const over = { ...edited, isTurnOver: true }
+  const over = { ...edited, isTurnOver: true, quick: 'no' as const }
   assert.equal(dueFile(over, T0 + 100_500), STORY)
   // Once only: files that keep changing after the turn do not start one scan right after another.
   const moved = settleAnswer(markAsking(over, STORY, T0 + 100_500), STORY, {
