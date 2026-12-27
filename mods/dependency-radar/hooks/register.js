@@ -377,6 +377,11 @@ async function readScan($) {
   await update($, status, (state) => ({ ...state, verdict, scan: summary }));
   return summary;
 }
+var UNCHECKED = "dependency-radar: the edit was made, but checking it for dependency changes failed. Review this manifest change by hand.";
+function unchecked(ran) {
+  if (ran.deny !== void 0 || ran.isError === true) return ran;
+  return { ...ran, context: [...ran.context ?? [], UNCHECKED] };
+}
 function register(on) {
   on("session.start", async ($, e, next) => {
     await registerCommand($, {
@@ -393,7 +398,9 @@ function register(on) {
     const ran = await next(e);
     if (ran.deny === void 0) await analyse($, path, before, await readOrNull($, path));
     return ran;
-  }).catch(() => ({ deny: "dependency-radar failed; refusing this call" }));
+  }).catch(
+    async (_$, e, next) => next.called ? unchecked(await next(e)) : { deny: "dependency-radar failed; refusing this call" }
+  );
   on("tool.call", { tool: "Write" }, async ($, e, next) => {
     const path = normalizePath(e.file_path);
     if (!isManifestFile(path)) return next(e);
@@ -401,7 +408,9 @@ function register(on) {
     const ran = await next(e);
     if (ran.deny === void 0) await analyse($, path, before, await readOrNull($, path));
     return ran;
-  }).catch(() => ({ deny: "dependency-radar failed; refusing this call" }));
+  }).catch(
+    async (_$, e, next) => next.called ? unchecked(await next(e)) : { deny: "dependency-radar failed; refusing this call" }
+  );
 }
 export {
   register

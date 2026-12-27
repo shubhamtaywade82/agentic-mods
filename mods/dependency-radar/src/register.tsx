@@ -1,5 +1,5 @@
 import { atom, update } from 'claude-code'
-import type { EngineInterface, On } from 'claude-code'
+import type { EngineInterface, On, ToolCallResult } from 'claude-code'
 
 import {
   diffDependencies,
@@ -90,6 +90,16 @@ async function readScan($: EngineInterface): Promise<string> {
   return summary
 }
 
+const UNCHECKED =
+  'dependency-radar: the edit was made, but checking it for dependency changes failed. ' +
+  'Review this manifest change by hand.'
+
+/** Says the check is missing. A call that was refused or errored changed nothing to report. */
+function unchecked<R extends ToolCallResult>(ran: R): R {
+  if (ran.deny !== undefined || ran.isError === true) return ran
+  return { ...ran, context: [...(ran.context ?? []), UNCHECKED] }
+}
+
 export function register(on: On): void {
   on('session.start', async ($, e, next) => {
     await registerCommand($, {
@@ -108,7 +118,11 @@ export function register(on: On): void {
     const ran = await next(e)
     if (ran.deny === undefined) await analyse($, path, before, await readOrNull($, path))
     return ran
-  }).catch(() => ({ deny: 'dependency-radar failed; refusing this call' }))
+  }).catch(async (_$, e, next) =>
+    next.called
+      ? unchecked(await next(e))
+      : { deny: 'dependency-radar failed; refusing this call' },
+  )
 
   on('tool.call', { tool: 'Write' }, async ($, e, next) => {
     const path = normalizePath(e.file_path)
@@ -117,5 +131,9 @@ export function register(on: On): void {
     const ran = await next(e)
     if (ran.deny === undefined) await analyse($, path, before, await readOrNull($, path))
     return ran
-  }).catch(() => ({ deny: 'dependency-radar failed; refusing this call' }))
+  }).catch(async (_$, e, next) =>
+    next.called
+      ? unchecked(await next(e))
+      : { deny: 'dependency-radar failed; refusing this call' },
+  )
 }

@@ -52,6 +52,10 @@
 
 ### Fixed
 
+- `dependency-radar` no longer tells the agent an edit was refused when its analysis fails after the
+  edit went through. It says the edit was made and needs checking by hand.
+- `migration-sentinel`, `switchboard` and `contract-compatibility-guard` no longer report their own
+  refusal when the failure was in what ran after them.
 - `trace` 0.3.0 draws a tool call and a subagent when they start, and counts their time up. It used
   to draw a call only after it had finished.
 - `trace` marks a tool call that ended in an error as failed. It used to show it as completed.
