@@ -6,8 +6,8 @@ import {
   answerFrom,
   currentFile,
   dueFile,
+  mergedList,
   type FollowAnswer,
-  type FollowList,
   type FollowProblem,
   type FollowState,
 } from './rfe-follow'
@@ -96,8 +96,6 @@ export function markCompleting(state: FollowState, path: string, at: number): Fo
   return { ...state, completing: { path, since: at } }
 }
 
-const longer = (a: FollowList, b: FollowList): FollowList => (a.count > b.count ? a : b)
-
 /**
  * The full answer, with what the quick one confirmed on the same tree. The provider's graph has no class
  * for some files, such as serializers, and then says nothing about them: that is not "no callers".
@@ -105,12 +103,12 @@ const longer = (a: FollowList, b: FollowList): FollowList => (a.count > b.count 
 function completed(quick: FollowAnswer | null, full: FollowAnswer): FollowAnswer {
   if (quick === null || quick.revision !== full.revision) return full
   const isKnown =
-    quick.symbols.count === 0 || full.symbols.rows.some((row) => quick.symbols.rows.includes(row))
+    quick.symbols.count === 0 || full.symbols.keys.some((key) => quick.symbols.keys.includes(key))
   return {
     ...full,
-    symbols: longer(quick.symbols, full.symbols),
-    direct: longer(quick.direct, full.direct),
-    tests: longer(quick.tests, full.tests),
+    symbols: mergedList(full.symbols, quick.symbols),
+    direct: mergedList(full.direct, quick.direct),
+    tests: mergedList(full.tests, quick.tests),
     ...(isKnown ? {} : { transitive: null, data: null }),
   }
 }

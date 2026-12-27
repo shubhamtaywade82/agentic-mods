@@ -30,7 +30,7 @@ const LIST_FRAME_ROWS = 3
 const DEFAULT_BODY_COLUMNS = 80
 const TITLE = 'RFE live'
 /** Draws no section; `restOf` says why. */
-const NOT_KNOWN: FollowList = { count: 0, rows: [] }
+const NOT_KNOWN: FollowList = { count: 0, rows: [], keys: [] }
 const SLOWER = 'Answers come faster after each edit with a newer Kit and rfe-mcp.'
 
 type LiveInput = {

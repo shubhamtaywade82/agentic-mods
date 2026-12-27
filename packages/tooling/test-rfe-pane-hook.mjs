@@ -123,7 +123,8 @@ function fakeKit({
         if (sourceOnly === true && !hasQuick)
           return {
             exitCode: 1,
-            stdout: JSON.stringify({ ok: false, tool: 'changed_impact', error: OLD_KIT }),
+            // As a real kit prints a refusal: the answer on one line, then the text for a person.
+            stdout: `${JSON.stringify({ ok: false, tool: 'changed_impact', error: OLD_KIT })}\n\n${OLD_KIT}\n`,
           }
         if (hasQuick) kit.kinds.push(`${sourceOnly === true ? 'quick' : 'full'} ${files.join(',')}`)
         kit.asked.push(`${query} ${files.join(',')}`)

@@ -205,6 +205,7 @@ test('an answer keeps its counts, a few labelled rows, and says when the provide
   assert.deepEqual(small.direct, {
     count: 1,
     rows: ['StoriesController  app/controllers/stories_controller.rb  [explicit]'],
+    keys: ['app/controllers/stories_controller.rb'],
   })
   assert.match(small.transitive?.rows[0] ?? '', /\[inferred\]$/)
   assert.match(small.data?.rows[0] ?? '', /\[inferred\]$/)

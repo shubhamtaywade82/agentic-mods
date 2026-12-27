@@ -61,7 +61,7 @@ export type RfeLiveState = { query: string | null; outcome: RfeLiveOutcome | nul
 
 // The live view: the Rails files of the session, each with the kit's last answer in compact form. `isOlder`
 // means the working tree changed after that answer. Mirrors packages/core/src/rfe-follow.ts.
-export type RfeFollowList = { count: number; rows: string[] }
+export type RfeFollowList = { count: number; rows: string[]; keys: string[] }
 
 export type RfeFollowAnswer = {
   revision: string

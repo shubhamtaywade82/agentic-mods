@@ -150,18 +150,23 @@ function envelopeOutcome(env: Record<string, unknown>): KitCodeAnswer {
   return failed(`unknown status: ${env.status}`)
 }
 
+function jsonOf(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * Reads the envelope every `kit code` command prints. Exit code and stdout decide the result. Stderr is never shown
  * as a result; it is read only to recognise a kit that has no `kit code` command.
  */
 export function parseKitCodeAnswer(exitCode: number, stdout: string, stderr: string): KitCodeAnswer {
   if (exitCode !== 0 && KIT_WITHOUT_CODE.test(stderr)) return { status: 'unsupported', message: UNSUPPORTED_MESSAGE }
-  let doc: unknown
-  try {
-    doc = JSON.parse(stdout)
-  } catch {
-    return failed(exitCode === 0 ? 'the kit did not print JSON' : `kit code exited ${exitCode}`)
-  }
+  // A failed command prints its answer on the first line, and then the same text for a person.
+  const doc = jsonOf(stdout) ?? (exitCode === 0 ? undefined : jsonOf(stdout.split('\n', 1)[0] ?? ''))
+  if (doc === undefined) return failed(exitCode === 0 ? 'the kit did not print JSON' : `kit code exited ${exitCode}`)
   if (!isRecord(doc)) return failed('the kit printed a value that is not an object')
   if (doc.ok === false) return failed(typeof doc.error === 'string' ? doc.error : 'the tool failed')
   if (doc.ok !== true || !isRecord(doc.result)) return failed('the kit printed an unexpected shape')

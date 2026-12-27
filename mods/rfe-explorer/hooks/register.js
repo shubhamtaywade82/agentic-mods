@@ -364,14 +364,17 @@ function envelopeOutcome(env) {
   }
   return failed(`unknown status: ${env.status}`);
 }
+function jsonOf(text2) {
+  try {
+    return JSON.parse(text2);
+  } catch {
+    return void 0;
+  }
+}
 function parseKitCodeAnswer(exitCode, stdout, stderr) {
   if (exitCode !== 0 && KIT_WITHOUT_CODE.test(stderr)) return { status: "unsupported", message: UNSUPPORTED_MESSAGE };
-  let doc;
-  try {
-    doc = JSON.parse(stdout);
-  } catch {
-    return failed(exitCode === 0 ? "the kit did not print JSON" : `kit code exited ${exitCode}`);
-  }
+  const doc = jsonOf(stdout) ?? (exitCode === 0 ? void 0 : jsonOf(stdout.split("\n", 1)[0] ?? ""));
+  if (doc === void 0) return failed(exitCode === 0 ? "the kit did not print JSON" : `kit code exited ${exitCode}`);
   if (!isRecord2(doc)) return failed("the kit printed a value that is not an object");
   if (doc.ok === false) return failed(typeof doc.error === "string" ? doc.error : "the tool failed");
   if (doc.ok !== true || !isRecord2(doc.result)) return failed("the kit printed an unexpected shape");
@@ -437,13 +440,25 @@ function followedPath(path, cwd2) {
   const root = `${normalizePath(cwd2).replace(/\/$/, "")}/`;
   return clean.startsWith(root) ? clean.slice(root.length) : clean;
 }
-function listOf2(items, row) {
-  return { count: items.length, rows: items.slice(0, LIVE_ROWS).map(row) };
+function listOf2(items, row, key = row) {
+  return {
+    count: items.length,
+    rows: items.slice(0, LIVE_ROWS).map(row),
+    keys: items.map(key)
+  };
+}
+function mergedList(list, extra) {
+  const known = new Set(list.keys);
+  const isNew = (index) => !known.has(extra.keys[index] ?? "");
+  const keys = [...list.keys, ...extra.keys.filter((_, index) => isNew(index))];
+  const rows = [...list.rows, ...extra.rows.filter((_, index) => isNew(index))];
+  return { count: keys.length, rows: rows.slice(0, LIVE_ROWS), keys };
 }
 function countLabel(list) {
   return list.count >= MAX_ROWS_PER_LIST ? `${MAX_ROWS_PER_LIST}+` : String(list.count);
 }
 var place = (item) => item.file === void 0 || item.file === item.label ? item.label : `${item.label}  ${item.file}`;
+var fileOf = (item) => item.file ?? item.label;
 var caller = (item) => `${place(item)}  [${item.confidence}]`;
 var UNREAD_NOTE = " Rails Flow Explorer can't tell what changed here";
 var MAX_REASON = 300;
@@ -462,13 +477,13 @@ function answerFrom(impact) {
     stale,
     ...unread === null ? {} : { unread },
     symbols: listOf2(impact.matchedSymbols, (item) => `${item.label}  ${item.kind}`),
-    direct: listOf2(impact.invocationCallers.direct, caller),
+    direct: listOf2(impact.invocationCallers.direct, caller, fileOf),
     transitive: listOf2(impact.invocationCallers.transitive, caller),
     data: listOf2(
       impact.dataDependencies,
       (item) => `${item.label}  ${item.relation}  [${item.confidence}]`
     ),
-    tests: listOf2(impact.relatedTests, place)
+    tests: listOf2(impact.relatedTests, place, fileOf)
   };
 }
 function currentFile(state) {
@@ -607,15 +622,14 @@ function dueQuestion(state, at) {
 function markCompleting(state, path, at) {
   return { ...state, completing: { path, since: at } };
 }
-var longer = (a, b) => a.count > b.count ? a : b;
 function completed(quick, full) {
   if (quick === null || quick.revision !== full.revision) return full;
-  const isKnown = quick.symbols.count === 0 || full.symbols.rows.some((row) => quick.symbols.rows.includes(row));
+  const isKnown = quick.symbols.count === 0 || full.symbols.keys.some((key) => quick.symbols.keys.includes(key));
   return {
     ...full,
-    symbols: longer(quick.symbols, full.symbols),
-    direct: longer(quick.direct, full.direct),
-    tests: longer(quick.tests, full.tests),
+    symbols: mergedList(full.symbols, quick.symbols),
+    direct: mergedList(full.direct, quick.direct),
+    tests: mergedList(full.tests, quick.tests),
     ...isKnown ? {} : { transitive: null, data: null }
   };
 }
@@ -1097,7 +1111,7 @@ var FIXED_ROWS = 9;
 var LIST_FRAME_ROWS = 3;
 var DEFAULT_BODY_COLUMNS = 80;
 var TITLE = "RFE live";
-var NOT_KNOWN = { count: 0, rows: [] };
+var NOT_KNOWN = { count: 0, rows: [], keys: [] };
 var SLOWER = "Answers come faster after each edit with a newer Kit and rfe-mcp.";
 var isUndated = (answer) => answer.revision.startsWith("working-tree");
 function ageOf(file) {

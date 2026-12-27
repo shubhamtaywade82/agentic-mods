@@ -124,6 +124,30 @@ test('a kit without the quick mode is told apart from any other failure', () => 
   assert.equal(refusal('code intelligence is required by this project'), 'failed')
 })
 
+test('what Kit 2.17.0 prints when it does not know the argument is recognised', () => {
+  // Recorded: the answer on one line, then the same text for a person, all on stdout.
+  const error = `invalid input: ${JSON.stringify(
+    [
+      {
+        code: 'unrecognized_keys',
+        keys: ['sourceOnly'],
+        path: [],
+        message: 'Unrecognized key: "sourceOnly"',
+      },
+    ],
+    null,
+    2,
+  )}`
+  const stdout = `${JSON.stringify({ ok: false, tool: 'changed_impact', error })}\n\n${error}\n`
+  assert.equal(parseKitCodeQuickImpact(1, stdout).status, 'no-quick')
+  const other = `${JSON.stringify({ ok: false, tool: 'changed_impact', error: 'no profile' })}\n\nno profile\n`
+  const failure = parseKitCodeQuickImpact(1, other)
+  assert.ok(failure.status === 'failed')
+  assert.equal(failure.message, 'no profile')
+  assert.equal(parseKitCodeQuickImpact(0, stdout).status, 'failed')
+  assert.equal(parseKitCodeQuickImpact(1, 'Error: boom\n').status, 'failed')
+})
+
 test('a quick answer that does not name what it left out is refused, not read as empty', () => {
   const { notComputed: _, ...silent } = quickRaw()
   assert.equal(parseKitCodeQuickImpact(0, printed(silent)).status, 'failed')
@@ -201,6 +225,66 @@ test('callers that the quick answer confirmed do not vanish when the full one la
   assert.equal(answer?.data, null)
   assert.equal(currentFile(done)?.isFullDue, false)
   assert.equal(dueQuestion(done, T0 + 900_000), null)
+})
+
+/** The full answer with these files as its direct callers, named by class as the graph names them. */
+const fullWithCallers = (files: string[], symbols = [symbol('Story', STORY)]): FollowAnswer => {
+  const raw = fullRaw({ symbols })
+  raw.invocationCallers.direct = files.map((file) => ({
+    ...symbol(`Class of ${file}`, file, 'service'),
+    confidence: 'explicit',
+  }))
+  const parsed = impactOf(raw)
+  assert.ok(parsed.ok)
+  return answerFrom(parsed.value)
+}
+const merged = (before: FollowAnswer, after: FollowAnswer): FollowAnswer => {
+  const done = settleFull(turnOver(settled(start(), before)), STORY, {
+    answer: after,
+    isMoved: false,
+  })
+  const answer = currentFile(done)?.answer
+  assert.ok(answer)
+  return answer
+}
+
+test('a caller only the full answer finds is kept beside the ones only the quick one finds', () => {
+  const association = 'app/models/user.rb'
+  const answer = merged(quick(3), fullWithCallers(['app/services/caller0.rb', association]))
+  assert.equal(answer.direct.count, 4)
+  assert.deepEqual(
+    answer.direct.rows.map((row) => row.match(/\S+\.rb(?= {2}\[)/)?.[0]),
+    ['app/services/caller0.rb', association, 'app/services/caller1.rb', 'app/services/caller2.rb'],
+  )
+  assert.equal(answer.transitive?.count, 1)
+})
+
+test('callers past the rows on screen are merged by file too, none counted twice', () => {
+  const files = Array.from({ length: 30 }, (_, i) => `app/services/caller${i}.rb`)
+  assert.equal(merged(quick(30), fullWithCallers(files)).direct.count, 30)
+  const answer = merged(quick(30), fullWithCallers([...files.slice(5), 'app/models/user.rb']))
+  assert.equal(answer.direct.count, 31)
+  assert.equal(merged(quick(2), fullWithCallers(files)).direct.count, 30)
+})
+
+test('tests are merged the same way', () => {
+  const raw = fullRaw()
+  raw.relatedTests = [symbol('spec/0', 'spec/0', 'test'), symbol('spec/x', 'spec/x', 'test')]
+  const parsed = impactOf(raw)
+  assert.ok(parsed.ok)
+  assert.deepEqual(merged(quick(2, 3), answerFrom(parsed.value)).tests.rows, [
+    'spec/0',
+    'spec/x',
+    'spec/1',
+    'spec/2',
+  ])
+})
+
+test('the class is known to the full answer wherever it stands in a long list of symbols', () => {
+  const others = Array.from({ length: 20 }, (_, i) => symbol(`Story#m${i}`, STORY, 'method'))
+  const answer = merged(quick(), fullWithCallers([], [...others, symbol('Story', STORY)]))
+  assert.equal(answer.symbols.count, 21)
+  assert.equal(answer.transitive?.count, 1)
 })
 
 test('a full question that fails keeps the quick answer beside the reason, and is not repeated', () => {
