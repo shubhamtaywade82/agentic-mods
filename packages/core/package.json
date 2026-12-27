@@ -1,6 +1,7 @@
 {
   "name": "@agentic-mods/core",
   "version": "0.1.0",
+  "private": true,
   "description": "Pure, dependency-free shared logic bundled into every agentic-mods hooks module.",
   "type": "module",
   "main": "./src/index.ts",
