@@ -17,7 +17,7 @@
       "name": "behavior-lock",
       "source": "./mods/behavior-lock",
       "description": "Captures the exported surface of TypeScript or JavaScript files before a refactoring, then compares it afterwards. Removed or changed exports fail the gate; added exports are reported as additive. The surface is read as text, not type-checked.",
-      "version": "0.3.0"
+      "version": "0.4.0"
     },
     {
       "name": "boss-fight",
@@ -35,13 +35,13 @@
       "name": "change-planner",
       "source": "./mods/change-planner",
       "description": "Records the change plan (objective, files, tests, risks) and turns it into a change contract. Publishes the plan gate for the delivery workflows.",
-      "version": "0.3.0"
+      "version": "0.4.0"
     },
     {
       "name": "ci-triage",
       "source": "./mods/ci-triage",
       "description": "Classifies a CI failure log (compilation, unit, integration, flaky, infrastructure, credentials, lint, security, performance) and recommends the next action. It stops the loop when the cause is infrastructure or credentials, because more code edits cannot fix those.",
-      "version": "0.3.0"
+      "version": "0.4.0"
     },
     {
       "name": "code-pet",
@@ -53,7 +53,7 @@
       "name": "command-guard",
       "source": "./mods/command-guard",
       "description": "Holds destructive shell commands for a decision, refuses the unsafe ones outright, and keeps secret files out of edits and reads.",
-      "version": "0.4.0"
+      "version": "0.5.0"
     },
     {
       "name": "commentary",
@@ -65,25 +65,25 @@
       "name": "contract-compatibility-guard",
       "source": "./mods/contract-compatibility-guard",
       "description": "Runs the compatibility tools configured for this repository (OpenAPI diff, buf breaking, GraphQL inspector, Pact and similar) and records their results. It does not analyse schemas itself. Publishes the compatibility gate.",
-      "version": "0.3.0"
+      "version": "0.4.0"
     },
     {
       "name": "debug-timeline",
       "source": "./mods/debug-timeline",
       "description": "Records the commands run during debugging, the hypotheses proposed and their outcomes, and flags repeated commands so circular investigation is visible.",
-      "version": "0.3.0"
+      "version": "0.4.0"
     },
     {
       "name": "defect-protocol",
       "source": "./mods/defect-protocol",
       "description": "Tracks a defect from symptom to root cause to fix and regression test. A defect counts as reproduced only with a reproduction or a documented reason it cannot be reproduced. Publishes the defect gate.",
-      "version": "0.3.0"
+      "version": "0.4.0"
     },
     {
       "name": "dependency-radar",
       "source": "./mods/dependency-radar",
       "description": "Diffs direct dependencies when a manifest or lockfile is edited (added, removed, major-version changes), and reads scanner results saved under .agentic-mods/scans. It never contacts the network.",
-      "version": "0.3.0"
+      "version": "0.4.0"
     },
     {
       "name": "design-patterns",
@@ -113,7 +113,7 @@
       "name": "incident-timeline",
       "source": "./mods/incident-timeline",
       "description": "Records an incident as an append-only timeline, holds destructive commands for a typed code while it is open, and writes the postmortem.",
-      "version": "0.4.0"
+      "version": "0.5.0"
     },
     {
       "name": "kit-bridge",
@@ -125,7 +125,7 @@
       "name": "learning-ledger",
       "source": "./mods/learning-ledger",
       "description": "Keeps repository lessons as reviewable records. A lesson is proposed, then approved by the person, and goes stale when a file it cites changes.",
-      "version": "0.3.0"
+      "version": "0.4.0"
     },
     {
       "name": "markdown-preview",
@@ -137,7 +137,7 @@
       "name": "migration-sentinel",
       "source": "./mods/migration-sentinel",
       "description": "Reviews SQL and Rails ActiveRecord migration edits for destructive and table-locking changes, records the verdict for release readiness, and never executes SQL.",
-      "version": "0.3.0"
+      "version": "0.4.0"
     },
     {
       "name": "mission-control",
@@ -149,7 +149,7 @@
       "name": "mod-firewall",
       "source": "./mods/mod-firewall",
       "description": "Watches network requests and process launches made by other mods, enforces an allowlist, and keeps an audit trail.",
-      "version": "0.4.0"
+      "version": "0.5.0"
     },
     {
       "name": "mod-template",
@@ -161,7 +161,7 @@
       "name": "observability-verifier",
       "source": "./mods/observability-verifier",
       "description": "Checks the health endpoints configured in .agentic-mods/observability.json after a change, and publishes the observability gate. It makes GET requests only, through the host's network policy.",
-      "version": "0.3.0"
+      "version": "0.4.0"
     },
     {
       "name": "performance-budget",
@@ -197,7 +197,7 @@
       "name": "review-tracker",
       "source": "./mods/review-tracker",
       "description": "Turns review findings into tracked records with a lifecycle and a required reason or evidence at each resolution. Unresolved high-severity findings fail the review gate.",
-      "version": "0.3.0"
+      "version": "0.4.0"
     },
     {
       "name": "rfe-explorer",
@@ -221,25 +221,25 @@
       "name": "specification-guard",
       "source": "./mods/specification-guard",
       "description": "Checks acceptance criteria are written as Given/When/Then scenarios with the non-functional sections. Publishes the specification gate for the delivery workflows.",
-      "version": "0.3.0"
+      "version": "0.4.0"
     },
     {
       "name": "switchboard",
       "source": "./mods/switchboard",
       "description": "Warns when two sessions edit the same file at once, lists current file claims, and sends a message to another session only when the person asks.",
-      "version": "0.3.0"
+      "version": "0.4.0"
     },
     {
       "name": "task-orientation",
       "source": "./mods/task-orientation",
       "description": "Keeps the goal, current task, blocker and next step visible in a pane, captured from the first prompt and set with commands.",
-      "version": "0.3.0"
+      "version": "0.4.0"
     },
     {
       "name": "tdd-conductor",
       "source": "./mods/tdd-conductor",
       "description": "Runs the RED, GREEN and REFACTOR cycle. RED counts only when the test fails for a behavioral reason. Inside a cycle, production edits wait for a verified RED; with no cycle in progress the Kit's write verdict advises instead of refusing (Kit ADR-0052), unless a Kit run is active or strictness is lockdown. Publishes the TDD gate.",
-      "version": "0.5.0"
+      "version": "0.6.0"
     },
     {
       "name": "test-impact",
@@ -263,7 +263,7 @@
       "name": "workflow-conductor",
       "source": "./mods/workflow-conductor",
       "description": "Runs delivery workflows. Feature development and bug fixes are run by the Agentic SDLC Kit, which owns their state and evidence; this mod asks the kit what is next and runs the phase it names.",
-      "version": "0.5.0"
+      "version": "0.6.0"
     },
     {
       "name": "worktree-orchestrator",
