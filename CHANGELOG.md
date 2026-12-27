@@ -33,7 +33,7 @@
   the answer on screen as older at once, and the new one replaces it. The Kit reads the whole app for
   each answer: about 8 seconds on a mid-size app and 30 on a very large one. Nothing is asked while
   the pane is closed or behind another one.
-- With Kit 2.18.0 and `rfe-mcp` 0.8.0 or later, `rfe-explorer` shows direct callers and
+- With Kit 2.18.0 and `rfe-mcp` 0.8.0 or later, `rfe-explorer` 0.4.1 shows direct callers and
   related tests about 5 seconds after an edit, also on a very large app, and asks for the full answer
   once, when Claude's turn ends. Until then the pane says that indirect callers and data links are
   still to be checked. With older versions it works as described above and names those two.
