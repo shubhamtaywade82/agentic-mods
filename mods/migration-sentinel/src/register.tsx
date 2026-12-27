@@ -72,16 +72,12 @@ export function register(on: On): void {
       await publish($, e.file_path, classifyMigrationSql(e.new_string))
     }
     return next(e)
-  }).catch((_$, e, next) =>
-    next.called ? next(e) : { deny: 'migration-sentinel failed; refusing this call' },
-  )
+  }).catch(() => ({ deny: 'migration-sentinel failed; refusing this call' }))
 
   on('tool.call', { tool: 'Write' }, async ($, e, next) => {
     if (MIGRATION_PATH.test(e.file_path)) {
       await publish($, e.file_path, classifyMigrationSql(e.content))
     }
     return next(e)
-  }).catch((_$, e, next) =>
-    next.called ? next(e) : { deny: 'migration-sentinel failed; refusing this call' },
-  )
+  }).catch(() => ({ deny: 'migration-sentinel failed; refusing this call' }))
 }

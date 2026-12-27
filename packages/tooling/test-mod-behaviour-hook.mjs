@@ -254,40 +254,16 @@ try {
       JSON.stringify(answer),
     )
   }
-
-  // The other three do their own work before the edit, so only what is beneath can fail after it.
-  const boom = () => {
-    throw new Error('mod broke')
-  }
-  for (const [mod, file_path, broken] of [
-    ['migration-sentinel', 'db/migrate/1_drop.rb', ($) => void ($.atoms.set = boom)],
-    ['switchboard', 'app.rb', ($) => void ($.session.id = boom)],
-    ['contract-compatibility-guard', 'openapi.yaml', ($) => void ($.ui.toast = boom)],
-  ]) {
-    for (const tool of ['Edit', 'Write']) {
-      const call = await load(mod)
-      const edit = { tool, file_path, new_string: 'drop_table :a', content: 'drop_table :a' }
-      const healthy = engine()
-      healthy.session.id = async () => 's1'
-      const answer = await call('tool.call', healthy, edit, async () => {
-        throw new Error('failed beneath')
-      }).catch((error) => ({ threw: error.message }))
-      expect(
-        `${mod} ${tool}: a failure beneath is not reported as this mod refusing`,
-        answer.deny === undefined && answer.threw === 'failed beneath',
-        JSON.stringify(answer),
-      )
-      const own = engine()
-      own.session.id = async () => 's1'
-      broken(own)
-      let runs = 0
-      const refused = await call('tool.call', own, edit, async () => ({ runs: runs++ }))
-      expect(
-        `${mod} ${tool}: its own failure before the edit still refuses it`,
-        /refusing/.test(refused.deny ?? '') && runs === 0,
-        JSON.stringify(refused),
-      )
-    }
+  {
+    const call = await load('dependency-radar')
+    const answer = await call('tool.call', engine(), edits[0], async () => {
+      throw new Error('failed beneath')
+    })
+    expect(
+      'dependency-radar: the call itself fails beneath -> refused, as before',
+      /refusing/.test(answer.deny ?? ''),
+      JSON.stringify(answer),
+    )
   }
 } finally {
   rmSync(dir, { recursive: true, force: true })

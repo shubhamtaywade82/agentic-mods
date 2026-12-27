@@ -100,6 +100,22 @@ function unchecked<R extends ToolCallResult>(ran: R): R {
   return { ...ran, context: [...(ran.context ?? []), UNCHECKED] }
 }
 
+const REFUSAL = 'dependency-radar failed; refusing this call'
+
+/**
+ * The answer when the hook fails after the call went on. If the call settled with a result, the
+ * failure was here, so that result stands with a note. If the call itself failed, it is refused.
+ */
+async function afterFailure<R extends ToolCallResult>(
+  ran: Promise<R>,
+): Promise<R | { deny: string }> {
+  try {
+    return unchecked(await ran)
+  } catch {
+    return { deny: REFUSAL }
+  }
+}
+
 export function register(on: On): void {
   on('session.start', async ($, e, next) => {
     await registerCommand($, {
@@ -118,11 +134,7 @@ export function register(on: On): void {
     const ran = await next(e)
     if (ran.deny === undefined) await analyse($, path, before, await readOrNull($, path))
     return ran
-  }).catch(async (_$, e, next) =>
-    next.called
-      ? unchecked(await next(e))
-      : { deny: 'dependency-radar failed; refusing this call' },
-  )
+  }).catch((_$, e, next) => (next.called ? afterFailure(next(e)) : { deny: REFUSAL }))
 
   on('tool.call', { tool: 'Write' }, async ($, e, next) => {
     const path = normalizePath(e.file_path)
@@ -131,9 +143,5 @@ export function register(on: On): void {
     const ran = await next(e)
     if (ran.deny === undefined) await analyse($, path, before, await readOrNull($, path))
     return ran
-  }).catch(async (_$, e, next) =>
-    next.called
-      ? unchecked(await next(e))
-      : { deny: 'dependency-radar failed; refusing this call' },
-  )
+  }).catch((_$, e, next) => (next.called ? afterFailure(next(e)) : { deny: REFUSAL }))
 }

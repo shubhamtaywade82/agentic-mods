@@ -89,9 +89,7 @@ export function register(on: On): void {
       )
     }
     return next(e)
-  }).catch((_$, e, next) =>
-    next.called ? next(e) : { deny: 'contract-compatibility-guard failed; refusing this call' },
-  )
+  }).catch(() => ({ deny: 'contract-compatibility-guard failed; refusing this call' }))
 
   on('tool.call', { tool: 'Write' }, async ($, e, next) => {
     if (CONTRACT_FILE.test(e.file_path)) {
@@ -100,7 +98,5 @@ export function register(on: On): void {
       )
     }
     return next(e)
-  }).catch((_$, e, next) =>
-    next.called ? next(e) : { deny: 'contract-compatibility-guard failed; refusing this call' },
-  )
+  }).catch(() => ({ deny: 'contract-compatibility-guard failed; refusing this call' }))
 }
