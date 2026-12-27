@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Every mod whose code changed after its last version bump has a new version, so Claude Code now
+  offers installed copies what 0.4.0 changed, and the change below.
 - When `dependency-radar`, `migration-sentinel`, `switchboard` or `contract-compatibility-guard`
   crashes, the edit still goes in, a notice says it went unchecked and Claude is told the same.
   `dependency-radar` and `migration-sentinel` also stop showing the last PASS. A failure elsewhere in
