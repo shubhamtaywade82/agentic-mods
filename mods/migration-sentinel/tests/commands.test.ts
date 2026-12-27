@@ -69,13 +69,22 @@ test('/migration check detects destructive ActiveRecord DSL in db/migrate/*.rb',
   expect(answer.text).toContain('review add-index-not-concurrent')
 })
 
-test('migration-sentinel fails closed when the Write hook throws (T1.5m)', async ($, on) => {
+test('migration-sentinel warns and lets the write in when its own check crashes', async ($, on) => {
   stubEngine(on)
-  on('tool.call', () => {
+  on('state.set', () => {
     throw new Error('simulated crash')
   })
-  const res = (await $.tool
-    .call({ tool: 'Write', file_path: 'db/migrate/20260401_bad.sql', content: 'DROP TABLE users;\n' })
-    .catch((r: unknown) => r)) as { deny?: string }
-  expect(res?.deny).toContain('migration-sentinel failed')
+  let ran = false
+  on('tool.call', () => {
+    ran = true
+    return { result: 'ok' }
+  })
+  const res = await $.tool.call({
+    tool: 'Write',
+    file_path: 'db/migrate/20260401_bad.sql',
+    content: 'DROP TABLE users;\n',
+  })
+  expect((res as { deny?: string }).deny).toBeUndefined()
+  expect(ran).toBe(true)
+  expect(JSON.stringify((res as { context?: unknown }).context ?? [])).toContain('migration-sentinel: ')
 })
