@@ -4,8 +4,9 @@
 
 ### Breaking
 
-- The minimum Claude Code version is 2.1.358 (was 2.1.330). Before it, a hook's `.catch` handler
-  shares the failing hook's time budget.
+- The minimum Claude Code version is 2.1.358 (was 2.1.330), and CI no longer tests older versions.
+  Before Claude Code 2.1.339, a hook's `.catch` handler had 1 second to run; from 2.1.339 it has 15
+  ([Mods reference, Limits](https://code.claude.com/docs/en/plugins/mods/reference#limits)).
 
 - Five mods are removed, because Claude Code or another mod already does their job. When Claude Code
   next reads the marketplace it drops them from your settings and says so. Nothing replaces them
