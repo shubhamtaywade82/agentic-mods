@@ -69,8 +69,9 @@ export type RfeFollowAnswer = {
   stale: boolean
   symbols: RfeFollowList
   direct: RfeFollowList
-  transitive: RfeFollowList
-  data: RfeFollowList
+  // Null in a quick answer, read from source alone: unknown, not none.
+  transitive: RfeFollowList | null
+  data: RfeFollowList | null
   tests: RfeFollowList
 }
 
@@ -82,12 +83,15 @@ export type RfeFollowedFile = {
   answer: RfeFollowAnswer | null
   isOlder: boolean
   isDue: boolean
+  isFullDue: boolean
   problem: RfeProblem | null
 }
 
 export type RfeFollowState = {
   files: RfeFollowedFile[]
   asking: { path: string; since: number } | null
+  completing: { path: string; since: number } | null
+  quick: 'unknown' | 'yes' | 'no'
   lastChangeAt: number
   lastDoneAt: number
   lastTookMs: number

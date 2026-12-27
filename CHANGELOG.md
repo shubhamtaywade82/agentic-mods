@@ -33,6 +33,10 @@
   the answer on screen as older at once, and the new one replaces it. The Kit reads the whole app for
   each answer: about 8 seconds on a mid-size app and 30 on a very large one. Nothing is asked while
   the pane is closed or behind another one.
+- With a Kit and an `rfe-mcp` that have the quick answer, `rfe-explorer` shows direct callers and
+  related tests about 5 seconds after an edit, also on a very large app, and asks for the full answer
+  once, when Claude's turn ends. Until then the pane says that indirect callers and data links are
+  still to be checked. With older versions it works as described above and says a newer one is faster.
 - `rfe-explorer` opens its pane by itself, once per session, at the first such file, without taking
   focus. Where something is missing it names the one command to run next. `/rfe manual` stops it from
   opening by itself, and `/rfe off` stops it from following at all.

@@ -35,6 +35,7 @@ import {
   follow,
   isRailsApp,
   localSetup,
+  lookForQuick,
   noteToolCall,
   now,
   putSetup,
@@ -366,6 +367,7 @@ async function openLive($: EngineInterface): Promise<string> {
   const problem = await localSetup($)
   if (problem === null) await update($, setup, () => UNCHECKED)
   else await putSetup($, problem)
+  await lookForQuick($)
   await $.ui.open({ id: PANE, title: 'RFE impact' })
   startClock($)
   const live =
