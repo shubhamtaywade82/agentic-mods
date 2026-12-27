@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Changed
+
+- When `dependency-radar`, `migration-sentinel`, `switchboard` or `contract-compatibility-guard`
+  crashes, the edit still goes in, a notice says it went unchecked and Claude is told the same.
+  `dependency-radar` and `migration-sentinel` also stop showing the last PASS. A failure elsewhere in
+  the call is passed on as it is. In 0.4.0 these four refused the edit.
+
+## 0.4.0
+
 ### Breaking
 
 - The minimum Claude Code version is 2.1.358 (was 2.1.330), and CI no longer tests older versions.
@@ -25,10 +34,6 @@
 
 ### Changed
 
-- When `dependency-radar`, `migration-sentinel`, `switchboard` or `contract-compatibility-guard`
-  crashes, the edit still goes in, a notice says it went unchecked and Claude is told the same.
-  `dependency-radar` and `migration-sentinel` also stop showing the last PASS. A failure elsewhere in
-  the call is passed on as it is.
 - `rfe-explorer` 0.4.0 follows the Ruby class under `app/` or `lib/` that Claude is reading or
   editing. It shows its symbols, direct and indirect callers, data dependencies and related tests, as
   the Agentic SDLC Kit (1.32.0 or later) answers them, and says whether that still matches the app.
@@ -65,6 +70,8 @@
 
 ### Fixed
 
+- `dependency-radar` no longer tells the agent an edit was refused when its analysis fails after the
+  edit went through. It says the edit was made and needs checking by hand.
 - `trace` 0.3.0 draws a tool call and a subagent when they start, and counts their time up. It used
   to draw a call only after it had finished.
 - `trace` marks a tool call that ended in an error as failed. It used to show it as completed.
