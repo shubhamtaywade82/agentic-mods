@@ -1010,8 +1010,8 @@ async function complete($, path) {
   }
 }
 function put($, question, hasQuick) {
-  const work = !question.isQuick && hasQuick ? complete : ask;
-  void work($, question.path).catch(() => void 0);
+  if (!question.isQuick && hasQuick) void complete($, question.path).catch(() => void 0);
+  else void ask($, question.path).catch(() => void 0);
 }
 async function isPaneShown($) {
   return (await $.ui.panes()).some((pane) => pane.id === PANE && pane.isPlaced && pane.isShown);

@@ -283,8 +283,9 @@ async function complete($: EngineInterface, path: string): Promise<void> {
 }
 
 function put($: EngineInterface, question: Question, hasQuick: boolean): void {
-  const work = !question.isQuick && hasQuick ? complete : ask
-  void work($, question.path).catch(() => undefined)
+  // The engine lets `$` go only to functions declared by name, so each is called by its own.
+  if (!question.isQuick && hasQuick) void complete($, question.path).catch(() => undefined)
+  else void ask($, question.path).catch(() => undefined)
 }
 
 async function isPaneShown($: EngineInterface): Promise<boolean> {
