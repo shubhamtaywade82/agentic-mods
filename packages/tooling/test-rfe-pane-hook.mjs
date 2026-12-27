@@ -749,13 +749,16 @@ try {
     check(has(text, /Caller3Controller/) && has(text, /not known for this file/), show(text))
   })
 
-  await test('a kit without the quick mode works as before, and the pane says a newer one is faster', async (check) => {
+  await test('a kit without the quick mode works as before, and the pane names the versions that are faster', async (check) => {
     const s = await rails()
     await s.edit(STORY)
     await s.$.advance(3000)
     await s.kit.give(s, STORY)
     const text = await s.pane()
-    check(has(text, /GET \/stories/) && has(text, /newer Kit and rfe-mcp/), show(text))
+    check(
+      has(text, /GET \/stories/) && has(text, /Kit 2\.18\.0\+ and rfe-mcp 0\.8\.0\+/),
+      show(text),
+    )
     check(s.kit.asked.length === 1, `asked ${s.kit.asked.length} full questions`)
   })
 
