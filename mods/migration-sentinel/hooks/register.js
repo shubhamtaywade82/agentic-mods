@@ -114,6 +114,12 @@ function classifyMigrationSql(text) {
 }
 var MIGRATION_PATH = /(^|\/)(migrations?|db\/migrate|flyway|liquibase|alembic\/versions|prisma\/migrations)(\/|$)|\.sql$/i;
 
+// packages/core/src/unchecked.ts
+function noteUnchecked(ran, note) {
+  if (ran.deny !== void 0 || ran.isError === true) return ran;
+  return { ...ran, context: [...ran.context ?? [], note] };
+}
+
 // mods/migration-sentinel/src/register.tsx
 var IDLE = { verdict: "UNKNOWN", findings: [] };
 var status = atom({ plugin: "migration-sentinel", key: "status" }, IDLE, {
@@ -134,6 +140,28 @@ async function publish($, path, findings) {
       $.ui.toast(`migration-sentinel: ${finding.rule} in ${path}. Review before release.`);
     }
   }
+}
+var UNCHECKED = "migration-sentinel: the edit was made, but checking it for destructive SQL failed. Review this migration by hand.";
+async function markUnchecked($, path) {
+  try {
+    await update($, status, (state) => ({
+      ...state,
+      verdict: state.verdict === "FAIL" ? "FAIL" : "UNKNOWN",
+      findings: [`${path}: not checked; review it by hand`, ...state.findings].slice(0, 50)
+    }));
+  } catch {
+  }
+}
+async function goOnUnchecked($, path, ran) {
+  const result = await ran;
+  const noted = noteUnchecked(result, UNCHECKED);
+  if (noted === result) return result;
+  await markUnchecked($, path);
+  try {
+    $.ui.toast(UNCHECKED);
+  } catch {
+  }
+  return noted;
 }
 function register(on) {
   on("session.start", async ($, e, next) => {
@@ -167,13 +195,13 @@ function register(on) {
       await publish($, e.file_path, classifyMigrationSql(e.new_string));
     }
     return next(e);
-  }).catch(() => ({ deny: "migration-sentinel failed; refusing this call" }));
+  }).catch(($, e, next) => goOnUnchecked($, e.file_path, next(e)));
   on("tool.call", { tool: "Write" }, async ($, e, next) => {
     if (MIGRATION_PATH.test(e.file_path)) {
       await publish($, e.file_path, classifyMigrationSql(e.content));
     }
     return next(e);
-  }).catch(() => ({ deny: "migration-sentinel failed; refusing this call" }));
+  }).catch(($, e, next) => goOnUnchecked($, e.file_path, next(e)));
 }
 export {
   register

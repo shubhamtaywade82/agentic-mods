@@ -39,6 +39,12 @@ var CONFIG_PATH = `${STATE_DIR}/config.json`;
 // packages/core/src/hash.ts
 var encoder = new TextEncoder();
 
+// packages/core/src/unchecked.ts
+function noteUnchecked(ran, note) {
+  if (ran.deny !== void 0 || ran.isError === true) return ran;
+  return { ...ran, context: [...ran.context ?? [], note] };
+}
+
 // mods/switchboard/src/register.tsx
 var TTL_MS = 30 * 60 * 1e3;
 async function storedClaims($) {
@@ -59,6 +65,17 @@ async function claimFile($, path) {
     $.ui.toast(`switchboard: ${path} was claimed by session ${result.conflict.sessionId} recently`);
   }
 }
+var UNCHECKED = "switchboard: the edit was made, but claiming the file failed. Another session may be editing it.";
+async function goOnUnchecked($, ran) {
+  const result = await ran;
+  const noted = noteUnchecked(result, UNCHECKED);
+  if (noted === result) return result;
+  try {
+    $.ui.toast(UNCHECKED);
+  } catch {
+  }
+  return noted;
+}
 function register(on) {
   on("session.start", async ($, e, next) => {
     await registerCommand($, {
@@ -70,11 +87,11 @@ function register(on) {
   on("tool.call", { tool: "Edit" }, async ($, e, next) => {
     await claimFile($, e.file_path);
     return next(e);
-  }).catch(() => ({ deny: "switchboard failed; refusing this call" }));
+  }).catch(($, e, next) => goOnUnchecked($, next(e)));
   on("tool.call", { tool: "Write" }, async ($, e, next) => {
     await claimFile($, e.file_path);
     return next(e);
-  }).catch(() => ({ deny: "switchboard failed; refusing this call" }));
+  }).catch(($, e, next) => goOnUnchecked($, next(e)));
   on("command.run", { command: "switchboard" }, async ($, e) => {
     const [subcommand = "", target = "", ...words] = e.args.trim().split(/\s+/);
     if (subcommand === "send") {

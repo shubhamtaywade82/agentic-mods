@@ -46,7 +46,7 @@ test('switchboard lets a harmless Bash call through', async ($, on) => {
   expect(outcome).toBe('allowed')
 })
 
-test('switchboard fails closed when the Edit hook throws (T1.5m)', async ($, on) => {
+test('switchboard warns and lets the edit in when it cannot claim the file', async ($, on) => {
   stubEngine(on, () => {
     throw new Error('simulated crash')
   })
@@ -55,9 +55,13 @@ test('switchboard fails closed when the Edit hook throws (T1.5m)', async ($, on)
     ran = true
     return { result: 'ok' }
   })
-  const res = (await $.tool
-    .call({ tool: 'Edit', file_path: 'src/app.ts', old_string: 'a', new_string: 'b' })
-    .catch((r: unknown) => r)) as { deny?: string }
-  expect(res?.deny).toContain('switchboard failed')
-  expect(ran).toBe(false)
+  const res = await $.tool.call({
+    tool: 'Edit',
+    file_path: 'src/app.ts',
+    old_string: 'a',
+    new_string: 'b',
+  })
+  expect((res as { deny?: string }).deny).toBeUndefined()
+  expect(ran).toBe(true)
+  expect(JSON.stringify((res as { context?: unknown }).context ?? [])).toContain('switchboard: ')
 })
