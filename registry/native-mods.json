@@ -250,7 +250,7 @@
     },
     {
       "name": "rfe-explorer",
-      "version": "0.4.0",
+      "version": "0.4.1",
       "description": "A live pane for Rails apps: the symbols, callers, data dependencies and related tests of the file Claude is reading or editing, as the Agentic SDLC Kit answers them, with the age of each answer. /rfe saved shows the impact snapshot of the last verify. It opens by itself at the first Rails file; /rfe off stops it. Read-only; no model calls.",
       "types": "./types/index.d.ts",
       "path": "mods/rfe-explorer"

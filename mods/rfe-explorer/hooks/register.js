@@ -447,9 +447,14 @@ function listOf2(items, row, key = row) {
     keys: items.map(key)
   };
 }
+var classKey = (key) => (followQuery(key) ?? key).replace(/_/g, "").toLowerCase();
 function mergedList(list, extra) {
-  const known = new Set(list.keys);
-  const isNew = (index) => !known.has(extra.keys[index] ?? "");
+  const classes = list.keys.filter((key) => !key.includes("/")).map(classKey);
+  const known = /* @__PURE__ */ new Set([...list.keys, ...classes]);
+  const isNew = (index) => {
+    const key = extra.keys[index] ?? "";
+    return !known.has(key) && !known.has(classKey(key));
+  };
   const keys = [...list.keys, ...extra.keys.filter((_, index) => isNew(index))];
   const rows = [...list.rows, ...extra.rows.filter((_, index) => isNew(index))];
   return { count: keys.length, rows: rows.slice(0, LIVE_ROWS), keys };
@@ -1112,7 +1117,7 @@ var LIST_FRAME_ROWS = 3;
 var DEFAULT_BODY_COLUMNS = 80;
 var TITLE = "RFE live";
 var NOT_KNOWN = { count: 0, rows: [], keys: [] };
-var SLOWER = "Answers come faster after each edit with a newer Kit and rfe-mcp.";
+var SLOWER = "Faster answers need Kit 2.18.0+ and rfe-mcp 0.8.0+.";
 var isUndated = (answer) => answer.revision.startsWith("working-tree");
 function ageOf(file) {
   const { answer } = file;

@@ -119,10 +119,20 @@ function listOf<T>(
   }
 }
 
-/** Everything in `list`, then what only `extra` has. */
+/** A class and the file named after it, in one form: `Oauth::APIToken`, `app/models/oauth/api_token.rb`. */
+const classKey = (key: string): string => (followQuery(key) ?? key).replace(/_/g, '').toLowerCase()
+
+/**
+ * Everything in `list`, then what only `extra` has. An item without a file goes by its class, so it also
+ * stands for the file named after that class.
+ */
 export function mergedList(list: FollowList, extra: FollowList): FollowList {
-  const known = new Set(list.keys)
-  const isNew = (index: number): boolean => !known.has(extra.keys[index] ?? '')
+  const classes = list.keys.filter((key) => !key.includes('/')).map(classKey)
+  const known = new Set([...list.keys, ...classes])
+  const isNew = (index: number): boolean => {
+    const key = extra.keys[index] ?? ''
+    return !known.has(key) && !known.has(classKey(key))
+  }
   const keys = [...list.keys, ...extra.keys.filter((_, index) => isNew(index))]
   const rows = [...list.rows, ...extra.rows.filter((_, index) => isNew(index))]
   return { count: keys.length, rows: rows.slice(0, LIVE_ROWS), keys }

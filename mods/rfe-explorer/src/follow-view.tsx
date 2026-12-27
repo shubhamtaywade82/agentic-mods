@@ -31,7 +31,7 @@ const DEFAULT_BODY_COLUMNS = 80
 const TITLE = 'RFE live'
 /** Draws no section; `restOf` says why. */
 const NOT_KNOWN: FollowList = { count: 0, rows: [], keys: [] }
-const SLOWER = 'Answers come faster after each edit with a newer Kit and rfe-mcp.'
+const SLOWER = 'Faster answers need Kit 2.18.0+ and rfe-mcp 0.8.0+.'
 
 type LiveInput = {
   follow: FollowState

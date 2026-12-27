@@ -267,6 +267,45 @@ test('callers past the rows on screen are merged by file too, none counted twice
   assert.equal(merged(quick(2), fullWithCallers(files)).direct.count, 30)
 })
 
+test('a caller the full answer gives without a file is not listed again by its file', () => {
+  const raw = fullRaw()
+  const byName = (label: string) => ({
+    id: `model:${label}`,
+    kind: 'model',
+    label,
+    confidence: 'explicit',
+  })
+  raw.invocationCallers.direct = ['Caller0', 'Oauth::APIToken', 'User'].map(
+    byName,
+  ) as unknown as typeof raw.invocationCallers.direct
+  const parsed = impactOf(raw)
+  assert.ok(parsed.ok)
+  const quickAnswer = quickRaw(2)
+  quickAnswer.invocationCallers.direct.push({
+    ...symbol('app/models/oauth/api_token.rb', 'app/models/oauth/api_token.rb', 'file'),
+    confidence: 'explicit',
+  })
+  const before = parseKitCodeQuickImpact(0, printed(quickAnswer))
+  assert.ok(before.status === 'ok')
+  const answer = merged(quickAnswerFrom(before.impact), answerFrom(parsed.value))
+  // Caller1 is the only one that the full answer lacks.
+  assert.equal(answer.direct.count, 4)
+  assert.match(answer.direct.rows[3] ?? '', /caller1\.rb/)
+})
+
+test('two files that name the same class are both kept', () => {
+  const raw = quickRaw(1)
+  raw.invocationCallers.direct.push({
+    ...symbol('lib/user.rb', 'lib/user.rb', 'file'),
+    confidence: 'explicit',
+  })
+  const before = parseKitCodeQuickImpact(0, printed(raw))
+  assert.ok(before.status === 'ok')
+  const files = ['app/services/caller0.rb', 'app/models/user.rb']
+  const answer = merged(quickAnswerFrom(before.impact), fullWithCallers(files))
+  assert.equal(answer.direct.count, 3)
+})
+
 test('tests are merged the same way', () => {
   const raw = fullRaw()
   raw.relatedTests = [symbol('spec/0', 'spec/0', 'test'), symbol('spec/x', 'spec/x', 'test')]
