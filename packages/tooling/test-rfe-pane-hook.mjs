@@ -517,6 +517,39 @@ try {
     check(has(await s.pane(), /older: from before/), show(await s.pane()))
   })
 
+  await test('an answer about a checkout that was only partly read is not called current', async (check) => {
+    const s = await rails()
+    await s.read(STORY)
+    await s.$.advance(3000)
+    const stopped = REFUSED.replace(/^.*?setting\./, 'Git was stopped before it finished.')
+    await s.kit.give(s, STORY, { revision: 'aaa1111+dirty.0a1b2c3d', risks: [stopped] })
+    const text = await s.pane()
+    check(has(text, /unknown: Git was stopped before it finished\.$/m), show(text))
+    check(!has(text, /✓ current/), show(text))
+    await s.read(TAG)
+    check(has(await s.pane(), /story\.rb.*\n?.*unknown/), show(await s.pane()))
+  })
+
+  await test('a reason that wraps takes its rows from the lists, not from below the pane', async (check) => {
+    const s = await rails()
+    await s.read(STORY)
+    await s.$.advance(3000)
+    const refused = { revision: 'working-tree+dirty.0a1b2c3d', risks: [REFUSED], callers: 40 }
+    await s.kit.give(s, STORY, refused)
+    const rowsAt = async (columns) => {
+      const lines = (await s.pane(38, columns)).split('\n')
+      const reason = lines.find((line) => /unknown: Git.*setting\.$/.test(line))
+      check(reason !== undefined, `the reason is cut at ${columns} columns`)
+      // The least a line of this length can take. Every other line is cut to one row.
+      return lines.length - 1 + Math.ceil((reason?.length ?? 0) / columns)
+    }
+    const wide = await rowsAt(300)
+    for (const columns of [120, 80, 45, 30]) {
+      const rows = await rowsAt(columns)
+      check(rows <= wide, `${rows} rows at ${columns} columns, ${wide} when it takes one`)
+    }
+  })
+
   await test('a folder without git keeps its own wording, whatever else the answer warns of', async (check) => {
     const s = await rails()
     s.kit.head = null

@@ -117,7 +117,10 @@ const MAX_REASON = 300
 function unreadReason(risks: readonly string[]): string | null {
   const note = risks.find((risk) => risk.startsWith('Git ') && risk.includes(UNREAD_NOTE))
   if (note === undefined) return null
-  const reason = note.slice(0, note.indexOf(UNREAD_NOTE)).replace(/[\s\p{Cc}]+/gu, ' ')
+  const reason = note
+    .slice(0, note.indexOf(UNREAD_NOTE))
+    .replace(/\p{Cf}/gu, '')
+    .replace(/[\s\p{Cc}]+/gu, ' ')
   return reason.length > MAX_REASON ? `${reason.slice(0, MAX_REASON - 1)}…` : reason
 }
 
@@ -223,6 +226,21 @@ export function dueFile(state: FollowState, at: number): string | null {
 /** True while something is owed or on its way, which is when the pane's clock has to run. */
 export function isFollowing(state: FollowState): boolean {
   return state.asking !== null || currentFile(state)?.isDue === true
+}
+
+/** How many rows a text takes when it wraps at words, as the pane draws it. */
+export function wrappedRows(text: string, width: number): number {
+  let rows = 1
+  let used = 0
+  for (const word of text.split(' ')) {
+    const isFitting = used === 0 || used + 1 + word.length <= width
+    if (!isFitting) rows++
+    used = isFitting && used > 0 ? used + 1 + word.length : word.length
+    // A word longer than the pane breaks where the pane ends.
+    rows += Math.max(0, Math.ceil(used / width) - 1)
+    used = used > width ? used % width || width : used
+  }
+  return rows
 }
 
 /** How many rows each list gets: one each, then one more in turn while there is room and need. */

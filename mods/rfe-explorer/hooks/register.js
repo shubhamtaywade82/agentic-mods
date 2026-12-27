@@ -448,7 +448,7 @@ var MAX_REASON = 300;
 function unreadReason(risks) {
   const note = risks.find((risk) => risk.startsWith("Git ") && risk.includes(UNREAD_NOTE));
   if (note === void 0) return null;
-  const reason = note.slice(0, note.indexOf(UNREAD_NOTE)).replace(/[\s\p{Cc}]+/gu, " ");
+  const reason = note.slice(0, note.indexOf(UNREAD_NOTE)).replace(/\p{Cf}/gu, "").replace(/[\s\p{Cc}]+/gu, " ");
   return reason.length > MAX_REASON ? `${reason.slice(0, MAX_REASON - 1)}…` : reason;
 }
 function answerFrom(impact) {
@@ -524,6 +524,18 @@ function dueFile(state, at) {
 }
 function isFollowing(state) {
   return state.asking !== null || currentFile(state)?.isDue === true;
+}
+function wrappedRows(text2, width) {
+  let rows = 1;
+  let used = 0;
+  for (const word of text2.split(" ")) {
+    const isFitting = used === 0 || used + 1 + word.length <= width;
+    if (!isFitting) rows++;
+    used = isFitting && used > 0 ? used + 1 + word.length : word.length;
+    rows += Math.max(0, Math.ceil(used / width) - 1);
+    used = used > width ? used % width || width : used;
+  }
+  return rows;
 }
 function shareRows(lengths, room) {
   const shares = lengths.map((length) => Math.min(1, length));
@@ -942,7 +954,7 @@ async function noteToolCall($, tool, call) {
 var DEFAULT_BODY_ROWS = 30;
 var FIXED_ROWS = 9;
 var LIST_FRAME_ROWS = 3;
-var REASON_ROWS = 4;
+var DEFAULT_BODY_COLUMNS = 80;
 var TITLE = "RFE live";
 var isUndated = (answer) => answer.revision.startsWith("working-tree");
 function ageOf(file) {
@@ -952,10 +964,10 @@ function ageOf(file) {
     return { word: "stale", verdict: "STALE", text: `the provider calls ${answer.revision} stale` };
   if (file.isOlder)
     return { word: "older", verdict: "STALE", text: "from before the last change to the app" };
-  if (isUndated(answer)) {
-    const text2 = answer.unread ?? "no git here, so its age is not known";
-    return { word: "unknown", verdict: "UNKNOWN", text: text2 };
-  }
+  if (answer.unread !== void 0)
+    return { word: "unknown", verdict: "UNKNOWN", text: answer.unread };
+  if (isUndated(answer))
+    return { word: "unknown", verdict: "UNKNOWN", text: "no git here, so its age is not known" };
   return { word: "current", verdict: "PASS", text: `matches the app at ${answer.revision}` };
 }
 function badge(kit, input, file) {
@@ -1028,10 +1040,12 @@ function renderFollow(kit, input) {
   const others = input.follow.files.slice(0, -1).reverse();
   const drawn = file.answer !== null ? file : others.find((other) => other.answer !== null) ?? null;
   const age = ageOf(file);
-  const hasReason = age.text === file.answer?.unread;
-  const taken = FIXED_ROWS + others.length + (hasReason ? REASON_ROWS : 0);
+  const hasReason = file.answer !== null && age.text === file.answer.unread;
+  const ageLine = `${verdictLook(age.verdict).glyph} ${age.word}: ${age.text}`;
+  const extra = hasReason ? wrappedRows(ageLine, input.columns ?? DEFAULT_BODY_COLUMNS) - 1 : 0;
+  const taken = FIXED_ROWS + others.length + extra;
   const rows = (input.rows ?? DEFAULT_BODY_ROWS) - taken;
-  return /* @__PURE__ */ h(Box, { flexDirection: "column" }, header(kit, { title: TITLE, badge: badge(kit, input, file) }), /* @__PURE__ */ h(Text, { wrap: "truncate-end" }, /* @__PURE__ */ h(Text, { weight: "bold" }, file.path), /* @__PURE__ */ h(Text, { dimColor: true }, file.changed ? "  edited" : "  read")), file.answer === null ? null : /* @__PURE__ */ h(Text, { color: verdictLook(age.verdict).tone, wrap: hasReason ? "wrap" : "truncate-end" }, `${verdictLook(age.verdict).glyph} ${age.word}: ${age.text}`), file.problem === null ? null : problemLines(kit, file.problem.text, file.problem.step), drawn === null || drawn === file ? null : /* @__PURE__ */ h(Box, { marginTop: 1 }, /* @__PURE__ */ h(Text, { dimColor: true, wrap: "truncate-end" }, `Last answer, for ${drawn.path}:`)), drawn?.answer == null ? null : details(kit, drawn.answer, rows), others.length === 0 ? null : /* @__PURE__ */ h(Box, { flexDirection: "column", marginTop: 1 }, /* @__PURE__ */ h(Text, { weight: "bold" }, "Earlier in this session"), others.map((other) => otherRow(kit, other))), /* @__PURE__ */ h(Box, { marginTop: 1 }, /* @__PURE__ */ h(Text, { dimColor: true, wrap: "wrap" }, "Static analysis: [inferred] links are not runtime facts.")));
+  return /* @__PURE__ */ h(Box, { flexDirection: "column" }, header(kit, { title: TITLE, badge: badge(kit, input, file) }), /* @__PURE__ */ h(Text, { wrap: "truncate-end" }, /* @__PURE__ */ h(Text, { weight: "bold" }, file.path), /* @__PURE__ */ h(Text, { dimColor: true }, file.changed ? "  edited" : "  read")), file.answer === null ? null : /* @__PURE__ */ h(Text, { color: verdictLook(age.verdict).tone, wrap: hasReason ? "wrap" : "truncate-end" }, ageLine), file.problem === null ? null : problemLines(kit, file.problem.text, file.problem.step), drawn === null || drawn === file ? null : /* @__PURE__ */ h(Box, { marginTop: 1 }, /* @__PURE__ */ h(Text, { dimColor: true, wrap: "truncate-end" }, `Last answer, for ${drawn.path}:`)), drawn?.answer == null ? null : details(kit, drawn.answer, rows), others.length === 0 ? null : /* @__PURE__ */ h(Box, { flexDirection: "column", marginTop: 1 }, /* @__PURE__ */ h(Text, { weight: "bold" }, "Earlier in this session"), others.map((other) => otherRow(kit, other))), /* @__PURE__ */ h(Box, { marginTop: 1 }, /* @__PURE__ */ h(Text, { dimColor: true, wrap: "wrap" }, "Static analysis: [inferred] links are not runtime facts.")));
 }
 function followLine(state) {
   const file = currentFile(state);
@@ -1390,7 +1404,8 @@ function register(on) {
       follow: state,
       setup: await read2($, setup),
       at: await $.clock.now(),
-      rows: e.props.scroll?.bodyRows
+      rows: e.props.scroll?.bodyRows,
+      columns: e.props.bodyColumns
     });
   });
 }

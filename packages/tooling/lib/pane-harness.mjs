@@ -265,13 +265,13 @@ export async function session(mod, options) {
       )
       await $.settle()
     },
-    pane: (bodyRows = 40) =>
+    pane: (bodyRows = 40, bodyColumns = 80) =>
       $.drawing(() =>
         call('ui.render', $, {
           component: 'Pane',
           requestId: mod,
           surface: 'terminal',
-          props: { bodyColumns: 80, scroll: { offset: 0, bodyRows } },
+          props: { bodyColumns, scroll: { offset: 0, bodyRows } },
         }),
       ),
     band: () =>
