@@ -1,6 +1,7 @@
 /**
  * One minimum Claude Code version, the same in CI and in every document that states it.
- * Before 2.1.358 a `.catch` handler shares the failing hook's time budget.
+ * The floor must stay at or above 2.1.339: before it a `.catch` handler had 1 second to run, not 15
+ * (https://code.claude.com/docs/en/plugins/mods/reference#limits).
  *
  *   node --test packages/tooling/engine-floor.test.mjs
  */
