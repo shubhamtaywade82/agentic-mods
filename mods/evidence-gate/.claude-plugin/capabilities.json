@@ -3,19 +3,21 @@
   "capabilities": {
     "filesystem": {
       "read": [
-        "mods/evidence-gate/**"
+        "**"
       ],
       "write": []
     },
     "process": {
-      "execute": false
+      "execute": true
     },
     "network": {
       "access": false
     },
     "hooks": [
+      "command.run",
+      "session.start",
       "tool.call",
-      "tool.check"
+      "ui.render"
     ]
   },
   "permissions": {

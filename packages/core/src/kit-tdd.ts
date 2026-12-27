@@ -38,9 +38,77 @@ const candidate = (kitGate as Record<string, unknown>)['tddWriteVerdict']
 export const kitTddWriteVerdict: KitTddWriteVerdictFn | null =
   typeof candidate === 'function' ? (candidate as KitTddWriteVerdictFn) : null
 
-/** `.agentic-mods/tdd.json` `strictness`; anything else is the default, advisory. */
-export function parseTddStrictness(value: unknown): KitTddStrictness {
-  return value === 'enforced' || value === 'lockdown' ? value : 'advisory'
+const STRICTNESS_MODES: readonly KitTddStrictness[] = ['advisory', 'enforced', 'lockdown']
+
+function isStrictness(value: unknown): value is KitTddStrictness {
+  return STRICTNESS_MODES.includes(value as KitTddStrictness)
+}
+
+/** What `.agentic-mods/tdd.json` may ask the Kit for: only a valid mode, and the Kit applies it tighten-only. */
+export function hostStrictnessOf(value: unknown): KitTddStrictness | undefined {
+  return isStrictness(value) ? value : undefined
+}
+
+/**
+ * Strictness with no Kit able to answer: the Kit's own default (enforced), tightened to lockdown by
+ * tdd.json. A repository file can raise the gate but never lower it.
+ */
+export function legacyStrictness(value: unknown): KitTddStrictness {
+  return value === 'lockdown' ? 'lockdown' : 'enforced'
+}
+
+/** The first Kit release that ships `kit tdd-gate status`. */
+export const KIT_TDD_GATE_MIN_VERSION = '2.15.0'
+
+export function kitTddGateArgv(hostStrictness?: KitTddStrictness): string[] {
+  const host = hostStrictness === undefined ? [] : ['--host-strictness', hostStrictness]
+  return ['kit', 'tdd-gate', 'status', '--json', ...host]
+}
+
+export type KitGateStatus =
+  | {
+      ok: true
+      mode: KitTddStrictness
+      source: string
+      ignored: string[]
+      governedRunActive: boolean
+    }
+  | { ok: false; reason: string }
+
+type Json = Record<string, unknown>
+const asObject = (value: unknown): Json | null =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Json) : null
+
+/**
+ * Strict parse of `kit tdd-gate status` (schemaVersion 1). Anything else is a failure, never a
+ * reason to fall back to a looser source: the caller denies production writes.
+ */
+export function parseGateStatus(exitCode: number, stdout: string): KitGateStatus {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(stdout.trim())
+  } catch {
+    return { ok: false, reason: `exit ${exitCode} with no JSON on stdout` }
+  }
+  const body = asObject(parsed)
+  if (body === null || body['schemaVersion'] !== 1) {
+    return { ok: false, reason: 'the answer is not schemaVersion-1 JSON' }
+  }
+  const error = asObject(body['error'])
+  if (error !== null) return { ok: false, reason: String(error['message'] ?? 'unspecified Kit error') }
+  const strictness = asObject(body['strictness'])
+  const mode = strictness?.['mode']
+  if (exitCode !== 0 || !isStrictness(mode) || typeof body['governedRunActive'] !== 'boolean') {
+    return { ok: false, reason: `exit ${exitCode} with an incomplete or unknown answer` }
+  }
+  const ignored = Array.isArray(strictness?.['ignored']) ? (strictness['ignored'] as unknown[]) : []
+  return {
+    ok: true,
+    mode,
+    source: String(strictness?.['source'] ?? 'unknown'),
+    ignored: ignored.map((item) => (typeof item === 'string' ? item : JSON.stringify(item))),
+    governedRunActive: body['governedRunActive'],
+  }
 }
 
 /** Where the Kit keeps feature-run state (`<state>/state/feature-runs`), relative inside the repository. */

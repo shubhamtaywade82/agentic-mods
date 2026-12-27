@@ -1,10 +1,28 @@
-import { readdirSync, readFileSync, existsSync } from 'node:fs';
+import { readdirSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import {
+  capabilitiesFor,
+  capabilityProblems,
+  observedCapabilities,
+} from './lib/capabilities.mjs';
+
+// `--write` rewrites each mod's `capabilities` from its built bundle. Trust and permissions are
+// declarations a person makes and are never generated.
+const write = process.argv.includes('--write');
 
 const SAFETY_MODS = new Set(['command-guard', 'mod-firewall', 'secret-guard']);
 const modsDir = 'mods';
 const mods = readdirSync(modsDir, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name);
 const errors = [];
+if (write) {
+  for (const m of mods) {
+    const capPath = join(modsDir, m, '.claude-plugin', 'capabilities.json');
+    const manifest = JSON.parse(readFileSync(capPath, 'utf8'));
+    const bundle = readFileSync(join(modsDir, m, 'hooks', 'register.js'), 'utf8');
+    manifest.capabilities = capabilitiesFor(observedCapabilities(bundle));
+    writeFileSync(capPath, `${JSON.stringify(manifest, null, 2)}\n`);
+  }
+}
 for (const m of mods) {
   const capPath = join(modsDir, m, '.claude-plugin', 'capabilities.json');
   if (!existsSync(capPath)) { errors.push(`${m}: missing capabilities.json`); continue; }
@@ -19,6 +37,14 @@ for (const m of mods) {
   else {
     for (const c of ['filesystem', 'process', 'network', 'hooks']) {
       if (!(c in cap.capabilities)) errors.push(`${m}: missing capabilities.${c}`);
+    }
+    const bundlePath = join(modsDir, m, 'hooks', 'register.js');
+    if (!existsSync(bundlePath)) errors.push(`${m}: missing hooks/register.js`);
+    else {
+      const observed = observedCapabilities(readFileSync(bundlePath, 'utf8'));
+      for (const problem of capabilityProblems(cap.capabilities, observed)) {
+        errors.push(`${m}: ${problem}`);
+      }
     }
   }
   if (!cap.trust || !['reviewed','unreviewed','trusted'].includes(cap.trust.level)) {

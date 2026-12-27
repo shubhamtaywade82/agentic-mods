@@ -42,3 +42,19 @@ test('mod-firewall lets a harmless Bash call through', async ($, on) => {
   )
   expect(outcome).toBe('allowed')
 })
+
+test('/firewall lists what your own settings allow, and nothing a repository asks for', async ($, on) => {
+  stubEngine(on)
+  on('settings.read', (_$, e) => ({
+    value:
+      (e as { source?: string }).source === 'user'
+        ? {
+            pluginConfigs: {
+              'mod-firewall@agentic-mods': { options: { allowHosts: ['api.example.com'] } },
+            },
+          }
+        : {},
+  }))
+  const answer = await $.command.run(commandInput('firewall'))
+  expect(answer.text).toContain('api.example.com')
+})

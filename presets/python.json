@@ -1,6 +1,6 @@
 {
   "id": "python",
-  "description": "Python projects with pytest selection, dependency diffs and migrations.",
+  "description": "Python projects with dependency diffs and migrations.",
   "mods": [
     "evidence-gate",
     "change-contract",

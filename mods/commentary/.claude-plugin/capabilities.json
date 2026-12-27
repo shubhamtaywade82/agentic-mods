@@ -2,9 +2,7 @@
   "name": "commentary",
   "capabilities": {
     "filesystem": {
-      "read": [
-        "mods/commentary/**"
-      ],
+      "read": [],
       "write": []
     },
     "process": {
@@ -14,8 +12,10 @@
       "access": false
     },
     "hooks": [
+      "command.run",
+      "session.start",
       "tool.call",
-      "tool.check"
+      "ui.render"
     ]
   },
   "permissions": {

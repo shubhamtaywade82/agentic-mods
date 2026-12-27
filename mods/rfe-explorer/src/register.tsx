@@ -1,16 +1,19 @@
-// The RFE explorer pane. Shows the Rails Flow Explorer impact snapshot that the Agentic SDLC Kit
-// saves under .ai-kit/runs when a feature is verified, and whether it still describes this
-// checkout. It reads files and runs `git rev-parse`; `/rfe search <query>` runs the kit's read-only
-// `kit code search` and shows its answer. No model call, no MCP client, and no graph is ever sent into
-// the conversation. It opens itself once per snapshot (never taking focus) and
-// once when an rfe_* tool is used, so a pane the person closed stays closed until the next run.
+// The RFE explorer pane. Its live view follows the Rails file Claude reads or edits and shows what the
+// Agentic SDLC Kit answers for it (`kit code changed_impact`): symbols, callers, data dependencies and
+// tests, with the age of the answer. Its saved view shows the impact snapshot the kit keeps under
+// .ai-kit/runs when a feature is verified. `/rfe search <query>` runs `kit code search`. All of it is
+// read-only: no model call, no MCP client, no analysis of its own, and nothing is sent into the
+// conversation. The pane opens itself once, at the first Rails file Claude touches, and once per new
+// snapshot. It never takes focus, and a pane the person closed stays closed until the next snapshot.
 
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 import {
+  aside,
   RFE_RUNS_DIR,
   RFE_SNAPSHOT_FILE,
   editedAfterSnapshot,
+  isFollowing,
   isRfeToolCall,
   kitStateRootArgv,
   parseKitStateRoot,
@@ -26,9 +29,25 @@ import {
 } from '@agentic-mods/core'
 import { chip, empty, header, mark, verdictLook, type Kit } from '../../../packages/core/src/ui'
 import type { RfeExplorerState } from '../types'
+import {
+  PANE,
+  UNCHECKED,
+  follow,
+  isRailsApp,
+  localSetup,
+  noteToolCall,
+  now,
+  putSetup,
+  recheckSetup,
+  settleTurn,
+  setup,
+  startClock,
+  startFollowing,
+  suspectTree,
+} from './follow'
+import { followLine, renderFollow } from './follow-view'
 import { IDLE_LIVE, liveView, renderLive, runLiveSearch } from './live'
 
-const PANE = 'rfe-explorer'
 const GIT_TIMEOUT_MS = 10_000
 const MAX_RUNS_READ = 20
 const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
@@ -44,17 +63,17 @@ const IDLE: RfeExplorerState = {
 }
 
 const view = atom({ plugin: 'rfe-explorer', key: 'view' } as const, IDLE, { shape: 'rfe-view-1' })
+// `live` follows the file Claude is on; `saved` is the snapshot of the last verify.
+const shown = atom({ plugin: 'rfe-explorer', key: 'shown' } as const, 'live' as 'live' | 'saved')
+const hasOpened = atom({ plugin: 'rfe-explorer', key: 'hasOpened' } as const, false as boolean)
 
 async function currentMode($: EngineInterface): Promise<RfeMode> {
   return parseRfeMode(String((await $.store.get('mode')) ?? '')) ?? 'auto'
 }
 
-// The profile key is nested YAML; written on one line it is invalid and would be pasted as-is.
-const ENABLE_SNIPPET = ['codeIntelligence:', '  provider: rails-flow-explorer'] as const
-
 let inFlight: Promise<RfeExplorerState> | null = null
 let openedFor = ''
-let openedByTool = false
+let isOpening = false
 
 async function readText($: EngineInterface, path: string): Promise<string | null> {
   try {
@@ -197,7 +216,7 @@ async function openPane($: EngineInterface): Promise<void> {
 
 function summaryLine(state: RfeExplorerState): string {
   if (state.status === 'disabled') {
-    return `RFE is not enabled for this project. Add to .ai-kit/project.yml:\n${ENABLE_SNIPPET.join('\n')}`
+    return 'RFE is not enabled for this project. Next: kit codeintel setup'
   }
   if (state.status === 'empty') return 'No impact snapshot yet: run `kit feature <ID> verify`.'
   if (state.impact === null || state.freshness === null) {
@@ -244,7 +263,7 @@ function renderImpact(kit: Kit, state: RfeExplorerState, impact: ImpactSnapshot)
   return (
     <Box flexDirection="column">
       {header(kit, {
-        title: 'RFE impact',
+        title: 'RFE impact, saved at verify',
         meta: `${state.runId ?? ''} · ${impact.provenance.revision}`,
         badge: freshnessChip(kit, state),
       })}
@@ -269,35 +288,23 @@ function renderImpact(kit: Kit, state: RfeExplorerState, impact: ImpactSnapshot)
   )
 }
 
-const IDLE_TEXT = ['Looking for an impact snapshot.', '/rfe'] as const
+const IDLE_TEXT = ['Looking for an impact snapshot.', '/rfe saved'] as const
 
 const EMPTY_TEXT: Record<string, readonly [string, string]> = {
-  disabled: ['RFE is not enabled for this project.', 'add to .ai-kit/project.yml:'],
+  disabled: ['RFE is not enabled for this project.', 'kit codeintel setup'],
   empty: ['No impact snapshot has been saved yet.', 'kit feature <ID> verify'],
-}
-
-function snippet(kit: Kit) {
-  const { Box, Text } = kit
-  return (
-    <Box flexDirection="column" paddingLeft={2}>
-      {ENABLE_SNIPPET.map((line) => (
-        <Text color="suggestion">{line}</Text>
-      ))}
-    </Box>
-  )
 }
 
 function renderEmpty(kit: Kit, state: RfeExplorerState) {
   const { Box } = kit
   const [text, hint] =
     state.status === 'unavailable'
-      ? [`No readable snapshot: ${state.reason ?? 'unknown reason'}`, '/rfe to retry']
+      ? [`No readable snapshot: ${state.reason ?? 'unknown reason'}`, '/rfe saved to retry']
       : (EMPTY_TEXT[state.status] ?? IDLE_TEXT)
   return (
     <Box flexDirection="column">
       {header(kit, { title: 'RFE impact', badge: chip(kit, state.status, verdictLook('UNKNOWN')) })}
       {empty(kit, text, hint)}
-      {state.status === 'disabled' ? snippet(kit) : null}
       {state.status === 'unavailable'
         ? mark(kit, 'a snapshot is never shown unparsed', verdictLook('WARN'))
         : null}
@@ -305,39 +312,101 @@ function renderEmpty(kit: Kit, state: RfeExplorerState) {
   )
 }
 
+/** Runs the pane's own work beside an event. A failure goes to the debug log, never to the event. */
+function beside($: EngineInterface, work: () => unknown): Promise<unknown> {
+  return aside(work, (text) => $.ui.log(text, { to: 'debug' }))
+}
+
+/** Opens the pane once per session, never taking focus. One the person closed stays closed. */
+async function openByItself($: EngineInterface): Promise<void> {
+  if (isOpening || (await read($, hasOpened)) || (await currentMode($)) !== 'auto') return
+  if (isOpening) return
+  isOpening = true
+  try {
+    await update($, hasOpened, () => true)
+    await openPane($)
+  } finally {
+    isOpening = false
+  }
+}
+
+/** A tool call is over: follow the file it touched. Never awaited by the call. */
+async function afterToolCall($: EngineInterface, tool: string, call: object): Promise<void> {
+  if ((await currentMode($)) === 'off') return
+  const isTouched = await noteToolCall($, tool, call)
+  if (isTouched) await update($, shown, () => 'live')
+  if (isTouched || isRfeToolCall(tool)) await openByItself($)
+  if (isTouched) startClock($)
+}
+
+/** A new saved snapshot opens the pane once; the live view keeps the pane once it has a file. */
+async function afterTurnStart($: EngineInterface): Promise<void> {
+  const mode = await currentMode($)
+  if (mode === 'off') return
+  if ((await read($, follow)).files.length > 0) {
+    suspectTree($)
+    await recheckSetup($)
+  }
+  const state = await refresh($)
+  const key = `${state.runId}@${state.impact?.provenance.generatedAt}`
+  if (mode !== 'auto' || state.status !== 'ready' || key === openedFor) return
+  openedFor = key
+  if ((await read($, follow)).files.length === 0) await update($, shown, () => 'saved')
+  await update($, hasOpened, () => true)
+  await openPane($)
+}
+
+/** `/rfe`: the live view, and in the chat what it shows or the one step it waits for. */
+async function openLive($: EngineInterface): Promise<string> {
+  await update($, liveView, () => IDLE_LIVE)
+  await update($, shown, () => 'live')
+  await update($, hasOpened, () => true)
+  if (!(await isRailsApp($, true)))
+    return 'RFE follows Rails apps, and this folder has no config/routes.rb.'
+  const problem = await localSetup($)
+  if (problem === null) await update($, setup, () => UNCHECKED)
+  else await putSetup($, problem)
+  await $.ui.open({ id: PANE, title: 'RFE impact' })
+  startClock($)
+  const live =
+    problem === null
+      ? followLine(await read($, follow))
+      : `${problem.text}${problem.step === null ? '' : ` Next: ${problem.step}`}`
+  const saved = await refresh($)
+  const isWorthSaying = saved.status === 'ready' || saved.status === 'unavailable'
+  return isWorthSaying ? `${live}\nSaved at verify: ${summaryLine(saved)}` : live
+}
+
+const USAGE = 'Usage: /rfe [saved|search <query>|auto|manual|off]'
+
 export function register(on: On): void {
   on('session.start', async ($, e, next) => {
     await registerCommand($, {
       name: 'rfe',
-      description: 'Refresh and open the Rails Flow Explorer impact pane',
+      description: 'Live Rails impact of the file Claude is on: callers, data and tests',
+      argumentHint: '[saved|search <query>|auto|manual|off]',
+      immediate: true,
     })
-    await refresh($)
+    void beside($, () => refresh($))
+    await beside($, () => startFollowing($, e.cwd))
     return next(e)
   })
 
-  // The kit saves a snapshot at verify time, so a new turn is when a new one can appear. The read
-  // is a few small files and runs in the background: it never delays the turn.
+  // Everything below runs in the background: neither a turn nor a tool call waits for it.
   on('turn.start', async ($, e, next) => {
-    const mode = await currentMode($)
-    if (mode === 'off') return next(e)
-    void refresh($)
-      .then(async (state) => {
-        const key = `${state.runId}@${state.impact?.provenance.generatedAt}`
-        if (mode !== 'auto' || state.status !== 'ready' || key === openedFor) return
-        openedFor = key
-        await openPane($)
-      })
-      .catch(() => undefined)
+    if (e.agentId === undefined) void beside($, () => afterTurnStart($))
+    return next(e)
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    if (e.agentId === undefined) void beside($, () => settleTurn($))
     return next(e)
   })
 
   on('tool.call', async ($, e, next) => {
     const result = await next(e)
-    if (isRfeToolCall(e.tool) && !openedByTool && (await currentMode($)) === 'auto') {
-      openedByTool = true
-      await refresh($)
-      await openPane($)
-    }
+    if (result.deny === undefined && result.isError !== true)
+      void beside($, () => afterToolCall($, e.tool, e))
     return result
   })
 
@@ -348,25 +417,42 @@ export function register(on: On): void {
       await $.ui.open({ id: PANE, title: 'RFE impact' })
       return { text }
     }
+    if (args === 'saved') {
+      await update($, liveView, () => IDLE_LIVE)
+      await update($, shown, () => 'saved')
+      const state = await refresh($)
+      await $.ui.open({ id: PANE, title: 'RFE impact' })
+      return { text: summaryLine(state) }
+    }
     if (args !== '') {
       const mode = parseRfeMode(args)
-      if (mode === null) return { text: 'Usage: /rfe [auto|manual|off|search <query>]' }
+      if (mode === null) return { text: USAGE }
       await $.store.set('mode', mode)
       return { text: `RFE pane mode: ${mode}` }
     }
-    await update($, liveView, () => IDLE_LIVE)
-    const state = await refresh($)
-    await $.ui.open({ id: PANE, title: 'RFE impact' })
-    return { text: summaryLine(state) }
+    return { text: await openLive($) }
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const kit = $.ui.resolve(e)
     const live = await read($, liveView)
     if (live.outcome !== null) return renderLive(kit, live)
-    const state = await read($, view)
-    return state.status === 'ready' && state.impact !== null
-      ? renderImpact(kit, state, state.impact)
-      : renderEmpty(kit, state)
+    if ((await read($, shown)) === 'saved') {
+      const state = await read($, view)
+      return state.status === 'ready' && state.impact !== null
+        ? renderImpact(kit, state, state.impact)
+        : renderEmpty(kit, state)
+    }
+    const state = await read($, follow)
+    await read($, now) // the clock writes it each second, which draws the pane again
+    // Bringing the pane back into view goes on with a question that is still owed.
+    if (isFollowing(state)) startClock($)
+    return renderFollow(kit, {
+      follow: state,
+      setup: await read($, setup),
+      at: await $.clock.now(),
+      rows: e.props.scroll?.bodyRows,
+      columns: e.props.bodyColumns,
+    })
   })
 }

@@ -1,3 +1,30 @@
+// packages/core/src/log.ts
+var SECRET_PATTERNS = [
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+  /gh[pousr]_[A-Za-z0-9]{20,}/g,
+  /github_pat_[A-Za-z0-9_]{20,}/g,
+  /sk-[A-Za-z0-9_-]{16,}/g,
+  /AKIA[0-9A-Z]{16}/g,
+  /xox[baprs]-[A-Za-z0-9-]{10,}/g,
+  /Bearer\s+[A-Za-z0-9._~+/-]{16,}/gi,
+  /\b(api[_-]?key|access[_-]?token|secret|password|passwd)\b(\s*[:=]\s*)\S+/gi
+];
+function redact(text) {
+  let out = text;
+  for (const pattern of SECRET_PATTERNS) {
+    out = out.replace(pattern, (_match, ...rest) => {
+      const label = typeof rest[0] === "string" && rest[0].length < 40 ? rest[0] : "";
+      const separator = typeof rest[1] === "string" ? rest[1] : "";
+      return label.length > 0 ? `${label}${separator}[redacted]` : "[redacted]";
+    });
+  }
+  return out;
+}
+function truncate(text, max) {
+  if (text.length <= max) return text;
+  return `${text.slice(0, Math.max(0, max - 1))}…`;
+}
+
 // packages/core/src/paths.ts
 var STATE_DIR = ".agentic-mods";
 function normalizePath(input) {
@@ -27,33 +54,6 @@ var CONFIG_PATH = `${STATE_DIR}/config.json`;
 
 // packages/core/src/hash.ts
 var encoder = new TextEncoder();
-
-// packages/core/src/log.ts
-var SECRET_PATTERNS = [
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
-  /gh[pousr]_[A-Za-z0-9]{20,}/g,
-  /github_pat_[A-Za-z0-9_]{20,}/g,
-  /sk-[A-Za-z0-9_-]{16,}/g,
-  /AKIA[0-9A-Z]{16}/g,
-  /xox[baprs]-[A-Za-z0-9-]{10,}/g,
-  /Bearer\s+[A-Za-z0-9._~+/-]{16,}/gi,
-  /\b(api[_-]?key|access[_-]?token|secret|password|passwd)\b(\s*[:=]\s*)\S+/gi
-];
-function redact(text) {
-  let out = text;
-  for (const pattern of SECRET_PATTERNS) {
-    out = out.replace(pattern, (_match, ...rest) => {
-      const label = typeof rest[0] === "string" && rest[0].length < 40 ? rest[0] : "";
-      const separator = typeof rest[1] === "string" ? rest[1] : "";
-      return label.length > 0 ? `${label}${separator}[redacted]` : "[redacted]";
-    });
-  }
-  return out;
-}
-function truncate(text, max) {
-  if (text.length <= max) return text;
-  return `${text.slice(0, Math.max(0, max - 1))}…`;
-}
 
 // packages/core/src/ci.ts
 var RULES = [

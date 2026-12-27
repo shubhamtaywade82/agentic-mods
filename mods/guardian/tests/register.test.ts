@@ -119,3 +119,13 @@ test('a secret in a tool result is redacted before the model sees it', async ($,
   }
   expect(String(res.result)).not.toContain('AKIAIOSFODNN7EXAMPLE')
 })
+
+test('guardian fails closed when a Write hook throws (T1.5m)', async ($, on) => {
+  on('tool.call', () => {
+    throw new Error('simulated crash')
+  })
+  const res = (await $.tool
+    .call({ tool: 'Write', file_path: 'notes.txt', content: 'hello' })
+    .catch((r: unknown) => r)) as { deny?: string }
+  expect(res?.deny).toMatch(/guardian (?:failed|could not check the result)/)
+})

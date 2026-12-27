@@ -1,6 +1,6 @@
 {
   "id": "dotnet",
-  "description": ".NET solutions with test selection and layer rules.",
+  "description": ".NET solutions with layer rules.",
   "mods": [
     "evidence-gate",
     "change-contract",

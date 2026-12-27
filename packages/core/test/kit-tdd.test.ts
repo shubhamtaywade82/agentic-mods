@@ -80,11 +80,100 @@ test('with a Kit that ships the verdict, an idle write is advised and lockdown d
   assert.equal(verdict('red', { strictness: 'lockdown', governedRunActive: true }).verdict, 'allow')
 })
 
-test('strictness defaults to advisory for anything but enforced or lockdown', () => {
-  assert.equal(bridge.parseTddStrictness('lockdown'), 'lockdown')
-  assert.equal(bridge.parseTddStrictness('enforced'), 'enforced')
+test('strictness defaults to enforced when neither the Kit nor tdd.json sets it', () => {
+  for (const value of [undefined, 'advisory', 'relaxed', 3, null, 'enforced']) {
+    assert.equal(bridge.legacyStrictness(value), 'enforced')
+  }
+})
+
+test('tdd.json may tighten the gate and never loosen it', () => {
+  assert.equal(bridge.legacyStrictness('lockdown'), 'lockdown')
+  assert.equal(bridge.legacyStrictness('advisory'), 'enforced')
+  assert.equal(bridge.hostStrictnessOf('lockdown'), 'lockdown')
+  assert.equal(bridge.hostStrictnessOf('advisory'), 'advisory')
   for (const value of [undefined, 'relaxed', 3, null]) {
-    assert.equal(bridge.parseTddStrictness(value), 'advisory')
+    assert.equal(bridge.hostStrictnessOf(value), undefined)
+  }
+})
+
+test('kit tdd-gate status is asked with the host strictness only when there is one', () => {
+  assert.deepEqual(bridge.kitTddGateArgv(), ['kit', 'tdd-gate', 'status', '--json'])
+  assert.deepEqual(bridge.kitTddGateArgv('lockdown'), [
+    'kit',
+    'tdd-gate',
+    'status',
+    '--json',
+    '--host-strictness',
+    'lockdown',
+  ])
+  assert.equal(bridge.KIT_TDD_GATE_MIN_VERSION, '2.15.0')
+})
+
+const statusJson = (over: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    schemaVersion: 1,
+    projectRoot: '/repo',
+    strictness: { mode: 'lockdown', source: 'task', ignored: [] },
+    governedRunActive: true,
+    activeRuns: ['FEAT-1'],
+    unreadableRuns: [],
+    ...over,
+  })
+
+test('a schemaVersion-1 status answer is read as the Kit gave it', () => {
+  assert.deepEqual(bridge.parseGateStatus(0, `${statusJson()}\n`), {
+    ok: true,
+    mode: 'lockdown',
+    source: 'task',
+    ignored: [],
+    governedRunActive: true,
+  })
+})
+
+test('a status answer that is not schemaVersion-1 JSON is failing, never a looser source', () => {
+  const failing: Array<[number, string]> = [
+    [0, 'kit: command not found'],
+    [0, statusJson({ schemaVersion: 2 })],
+    [1, statusJson()],
+    [0, statusJson({ strictness: { mode: 'relaxed', source: 'x', ignored: [] } })],
+    [0, statusJson({ governedRunActive: 'yes' })],
+    [0, '[]'],
+  ]
+  for (const [exit, out] of failing) assert.equal(bridge.parseGateStatus(exit, out).ok, false)
+})
+
+test('the Kit error JSON is quoted as the reason', () => {
+  const error = JSON.stringify({
+    schemaVersion: 1,
+    error: { message: 'strictness: relaxed is invalid' },
+  })
+  const result = bridge.parseGateStatus(1, error)
+  assert.equal(result.ok, false)
+  if (!result.ok) assert.match(result.reason, /strictness: relaxed is invalid/)
+})
+
+test('ignored requests are listed as text', () => {
+  const ignored = [{ layer: 'task', requested: 'advisory' }, 'repo asked for advisory']
+  const result = bridge.parseGateStatus(
+    0,
+    statusJson({ strictness: { mode: 'enforced', source: 'default', ignored } }),
+  )
+  assert.equal(result.ok, true)
+  if (result.ok) assert.equal(result.ignored.length, 2)
+})
+
+// The Kit default is enforced where the mod used to default to advisory; that is invisible only
+// because the Kit's verdict treats the two the same. This pins it for every phase.
+test('advisory and enforced give the same write verdict for every phase', () => {
+  const verdict = bridge.kitTddWriteVerdict
+  if (verdict === null) return
+  for (const phase of ['idle', 'red', 'green', 'refactor', 'complete'] as const) {
+    for (const governedRunActive of [false, true]) {
+      assert.deepEqual(
+        verdict(phase, { strictness: 'enforced', governedRunActive }),
+        verdict(phase, { strictness: 'advisory', governedRunActive }),
+      )
+    }
   }
 })
 

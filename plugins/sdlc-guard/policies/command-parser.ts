@@ -18,7 +18,10 @@ export interface SimpleCommand {
   piped: boolean;
 }
 
-type Token = { kind: 'word'; value: string } | { kind: 'sep'; value: 'pipe' | 'seq' };
+type Token =
+  | { kind: 'word'; value: string }
+  | { kind: 'sep'; value: 'pipe' | 'seq' }
+  | { kind: 'sql'; client: string; text: string };
 
 function isBlank(c: string): boolean {
   return c === ' ' || c === '\t';
@@ -52,6 +55,13 @@ function separatorAt(input: string, i: number): { value: 'pipe' | 'seq'; width: 
     return { value: 'seq', width: 1 };
   }
   return null;
+}
+
+/** At a newline, reads the pending heredoc bodies. SQL bodies become tokens. Returns the index to resume at. */
+function pushHeredocEnd(tokens: Token[], input: string, start: number, pending: HeredocSpec[]): number {
+  const end = endHeredocLine(input, start, pending);
+  for (const body of end.sql) tokens.push({ kind: 'sql', client: body.client, text: body.text });
+  return end.next;
 }
 
 export function tokenize(input: string): Token[] {
@@ -94,7 +104,7 @@ export function tokenize(input: string): Token[] {
       flush();
       tokens.push({ kind: 'sep', value: sep.value });
       i += sep.width;
-      if (c === '\n') i = endHeredocLine(input, i, pending);
+      if (c === '\n') i = pushHeredocEnd(tokens, input, i, pending);
       continue;
     }
     if (isBlank(c) || c === '\r') {
@@ -120,6 +130,11 @@ export function parseCommand(input: string): SimpleCommand[] {
   for (const token of tokenize(input)) {
     if (token.kind === 'word') {
       argv.push(token.value);
+      continue;
+    }
+    if (token.kind === 'sql') {
+      // A SQL body is its own command: the client named on the operator's line, with the body as its input.
+      commands.push({ argv: [token.client, token.text], piped: false });
       continue;
     }
     endCommand();

@@ -34,16 +34,60 @@ const steps = [
     'evidence-gate hook end to end (Kit decision for commit, push, PR)',
     ['node', 'packages/tooling/test-evidence-gate-hook.mjs'],
   ],
+  [
+    'mod-firewall hook end to end (spawned programs, config writes)',
+    ['node', 'packages/tooling/test-firewall-hook.mjs'],
+  ],
+  [
+    'incident-timeline hook end to end (strict command profile)',
+    ['node', 'packages/tooling/test-incident-hook.mjs'],
+  ],
+  [
+    'guard integrity hooks end to end (redaction failure, who may loosen a gate)',
+    ['node', 'packages/tooling/test-guard-integrity-hook.mjs'],
+  ],
+  [
+    'mod behaviour end to end (spinner suffix, trace cancellation, Kit gate fallback)',
+    ['node', 'packages/tooling/test-mod-behaviour-hook.mjs'],
+  ],
+  [
+    'one minimum Claude Code version in CI and the docs',
+    ['node', '--test', 'packages/tooling/engine-floor.test.mjs'],
+  ],
+  [
+    'live panes end to end (running calls, clock, files, opening by itself)',
+    ['node', 'packages/tooling/test-live-panes-hook.mjs'],
+  ],
+  [
+    'rfe pane end to end (follows edits, age of answers, setup steps, never delays a call)',
+    ['node', 'packages/tooling/test-rfe-pane-hook.mjs'],
+  ],
+  [
+    'kit-bridge to pr-readiness end to end (constitution verdict)',
+    ['node', 'packages/tooling/test-kit-bridge-hook.mjs'],
+  ],
   ['lint (JavaScript tooling)', ['./node_modules/.bin/eslint', '.']],
   [
     'validate (engine validator, command checks)',
     ['node', 'packages/tooling/validate-mods.mjs', ...(offline ? ['--offline'] : [])],
   ],
   ['validate (capability manifests)', ['node', 'scripts/validate-capabilities.mjs']],
+  [
+    'capability manifests match the hooks bundles',
+    ['node', '--test', 'packages/tooling/capability-manifests.test.mjs'],
+  ],
   ['registry, marketplace and READMEs', ['node', 'packages/tooling/generate-registry.mjs']],
   [
     'README counts match the registry, README defines its terms',
     ['node', '--test', 'packages/tooling/readme-counts.test.mjs'],
+  ],
+  [
+    'docs and presets claim only what the code does',
+    ['node', '--test', 'packages/tooling/docs-claims.test.mjs'],
+  ],
+  [
+    'retired mods leave nothing behind',
+    ['node', '--test', 'packages/tooling/retired-mods.test.mjs'],
   ],
   ...(enforceDrift
     ? [['registry and READMEs match committed', () => noDrift('registry', 'mods')]]

@@ -3,9 +3,11 @@
   "capabilities": {
     "filesystem": {
       "read": [
-        "mods/change-contract/**"
+        "**"
       ],
-      "write": []
+      "write": [
+        ".agentic-mods/**"
+      ]
     },
     "process": {
       "execute": false
@@ -14,8 +16,10 @@
       "access": false
     },
     "hooks": [
+      "command.run",
+      "session.start",
       "tool.call",
-      "tool.check"
+      "ui.render"
     ]
   },
   "permissions": {

@@ -32,7 +32,13 @@ export function appendCapped<T>(list: readonly T[], item: T, cap: number): T[] {
   return next.length > cap ? next.slice(next.length - cap) : next
 }
 
-type CommandSpec = { name: string; description: string }
+type CommandSpec = {
+  name: string
+  description: string
+  argumentHint?: string
+  /** Runs at once when typed while Claude is working, instead of waiting for the turn to end. */
+  immediate?: true
+}
 type CommandHost = {
   command: { register(spec: CommandSpec): Promise<unknown> }
   ui: { toast(text: string): unknown }

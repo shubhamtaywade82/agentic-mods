@@ -3,9 +3,11 @@
   "capabilities": {
     "filesystem": {
       "read": [
-        "mods/review-tracker/**"
+        "**"
       ],
-      "write": []
+      "write": [
+        ".agentic-mods/**"
+      ]
     },
     "process": {
       "execute": false
@@ -14,8 +16,9 @@
       "access": false
     },
     "hooks": [
-      "tool.call",
-      "tool.check"
+      "command.run",
+      "session.start",
+      "ui.render"
     ]
   },
   "permissions": {

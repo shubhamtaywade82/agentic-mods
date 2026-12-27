@@ -36,7 +36,7 @@ export function register(on: On): void {
   on('ui.render', { component: 'Spinner' }, async (_$, e, next) => {
     return next({
       ...e,
-      props: { ...e.props, suffix: ` · ${LABELS.counter}: ${counter.value}…` },
+      props: { ...e.props, suffix: `${e.props.suffix ?? ''} · ${LABELS.counter}: ${counter.value}…` },
     })
   })
 }

@@ -1,4 +1,9 @@
+import { readGitActions } from './git-actions'
 import { isProtectedPath } from './paths'
+import { gitInvocation, readShell, unwrap } from './shell-commands'
+
+export { gitActionOf } from './git-actions'
+export { gitInvocation } from './shell-commands'
 
 /** The checks a repository can be verified with. Evidence is recorded per check. */
 export const CHECKS = ['build', 'test', 'lint', 'typecheck', 'security'] as const
@@ -64,21 +69,14 @@ export function tokenize(segment: string): string[] {
   return tokens
 }
 
-const WRAPPERS = new Set(['env', 'time', 'sudo', 'nohup', 'command', 'exec', 'nice'])
-
 /** The argv of a simple command after wrappers and `VAR=value` prefixes. */
 export function argvOf(segment: string): string[] {
-  const tokens = tokenize(segment)
-  let index = 0
-  while (index < tokens.length) {
-    const token = tokens[index] ?? ''
-    if (WRAPPERS.has(token) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(token) || token.startsWith('-')) {
-      index++
-      continue
-    }
-    break
-  }
-  return tokens.slice(index)
+  return programOf(tokenize(segment))
+}
+
+/** `argvOf` for words that are already tokenized. */
+export function programOf(tokens: readonly string[]): string[] {
+  return [...unwrap(tokens).program]
 }
 
 const SCRIPT_CHECKS: Readonly<Record<string, CheckName>> = {
@@ -207,37 +205,8 @@ function checkOf(argv: readonly string[]): CheckName | null {
   }
 }
 
-/** The git or gh action a simple command performs, if it is one of the gated actions. */
-export function gitActionOf(argv: readonly string[]): GitAction | null {
-  if (argv[0] === 'gh') {
-    return argv[1] === 'pr' && argv[2] === 'create' ? 'pr-create' : null
-  }
-  if (argv[0] !== 'git') return null
-  let index = 1
-  while (index < argv.length) {
-    const token = argv[index] ?? ''
-    if (token === '-C' || token === '-c' || token === '--git-dir' || token === '--work-tree') {
-      index += 2
-      continue
-    }
-    if (token.startsWith('-')) {
-      index++
-      continue
-    }
-    break
-  }
-  const subcommand = argv[index]
-  if (subcommand === 'commit') return 'commit'
-  if (subcommand === 'push') return 'push'
-  return null
-}
-
 function gitSubcommand(argv: readonly string[]): string | null {
-  if (argv[0] !== 'git') return null
-  for (const token of argv.slice(1)) {
-    if (!token.startsWith('-')) return token
-  }
-  return null
+  return argv[0] === 'git' ? (gitInvocation(argv).subcommand ?? null) : null
 }
 
 /** Short flags of a command, as one string: `-rf` gives `rf`, `--force` gives nothing. */
@@ -349,10 +318,9 @@ const DANGER_RULES: readonly DangerRule[] = [
   },
 ]
 
-/** Classifies every simple command in a shell line. */
+/** Classifies every program a shell line runs, through wrappers, nested shells and substitutions. */
 export function analyzeCommand(command: string): CommandAnalysis {
   const checks: CheckName[] = []
-  const gitActions: GitAction[] = []
   const dangers: DangerHit[] = []
   const seenRules = new Set<string>()
 
@@ -366,18 +334,15 @@ export function analyzeCommand(command: string): CommandAnalysis {
     if (rule.matches([], command)) addDanger(rule)
   }
 
-  for (const segment of splitSegments(command)) {
-    const argv = argvOf(segment)
+  for (const { argv } of readShell(command).invocations) {
     const check = checkOf(argv)
     if (check !== null && !checks.includes(check)) checks.push(check)
-    const action = gitActionOf(argv)
-    if (action !== null && !gitActions.includes(action)) gitActions.push(action)
     for (const rule of DANGER_RULES) {
-      if (rule.matches(argv, segment)) addDanger(rule)
+      if (rule.matches(argv, argv.join(' '))) addDanger(rule)
     }
   }
 
-  return { checks, gitActions, dangers }
+  return { checks, gitActions: readGitActions(command).actions, dangers }
 }
 
 const READ_VERBS = new Set([

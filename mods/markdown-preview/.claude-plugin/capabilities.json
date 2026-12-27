@@ -3,7 +3,7 @@
   "capabilities": {
     "filesystem": {
       "read": [
-        "mods/markdown-preview/**"
+        "**"
       ],
       "write": []
     },
@@ -14,8 +14,9 @@
       "access": false
     },
     "hooks": [
-      "tool.call",
-      "tool.check"
+      "command.run",
+      "session.start",
+      "ui.render"
     ]
   },
   "permissions": {

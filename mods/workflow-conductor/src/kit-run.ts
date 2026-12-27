@@ -3,12 +3,15 @@
 // its own beyond a pointer to the feature id.
 
 import {
+  checkKitVersion,
   deniedPlanCommands,
   executesVerification,
   KIT_BACKED_WORKFLOWS,
   KIT_ID_PATTERN,
+  KIT_ORCHESTRATE_MIN_VERSION,
   kitDisposition,
   kitOrchestrationArgv,
+  kitVersionArgv,
   parseKitNextAction,
   parseKitVersion,
   type KitDisposition,
@@ -237,6 +240,14 @@ export async function kitOrchestrate(launch: Launch, request: string): Promise<K
   if (request.trim().length === 0) {
     return { ok: false, message: 'a request is required' }
   }
+  const version = await safeLaunch(launch, kitVersionArgv())
+  const check = checkKitVersion(
+    version.exitCode,
+    version.stdout,
+    KIT_ORCHESTRATE_MIN_VERSION,
+    'kit work orchestrate',
+  )
+  if (check.status !== 'ok') return { ok: false, message: check.message }
   const result = await safeLaunch(launch, ['kit', 'work', 'orchestrate', request, '--json'])
   if (result.exitCode !== 0) {
     return {

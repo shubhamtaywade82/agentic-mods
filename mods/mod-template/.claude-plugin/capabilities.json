@@ -2,9 +2,7 @@
   "name": "mod-template",
   "capabilities": {
     "filesystem": {
-      "read": [
-        "mods/mod-template/**"
-      ],
+      "read": [],
       "write": []
     },
     "process": {
@@ -14,8 +12,10 @@
       "access": false
     },
     "hooks": [
+      "command.run",
+      "session.start",
       "tool.call",
-      "tool.check"
+      "ui.render"
     ]
   },
   "permissions": {

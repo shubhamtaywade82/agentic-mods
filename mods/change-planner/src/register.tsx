@@ -1,7 +1,13 @@
 import { atom, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
-import { normalizePath, stateRelativePath, truncate, registerCommand } from '@agentic-mods/core'
+import {
+  normalizePath,
+  stateRelativePath,
+  truncate,
+  registerCommand,
+  personOnly,
+} from '@agentic-mods/core'
 import type { GateState } from '../types'
 
 type Plan = {
@@ -85,6 +91,9 @@ export function register(on: On): void {
     if (plan === null) return { text: 'No plan recorded. Use /change-plan set first.' }
 
     if (subcommand === 'contract') {
+      // It replaces the change contract with a warn-mode one.
+      const refusal = personOnly(e.origin, '/change-plan contract')
+      if (refusal !== null) return { text: refusal }
       const contract = {
         objective: plan.objective,
         allowed: plan.files,

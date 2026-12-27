@@ -45,6 +45,7 @@ const IDLE: ConductorState = {
   stage: '',
   status: 'none',
   blockers: [],
+  source: 'kit',
 }
 const conductor = atom({ plugin: 'workflow-conductor', key: 'conductor' } as const, IDLE, {
   shape: 'conductor-1',
@@ -85,7 +86,7 @@ async function publishKit(
   featureId: string,
   state: KitState,
 ): Promise<void> {
-  await update($, conductor, () => {
+  await update($, conductor, (): ConductorState => {
     if (!state.ok) {
       return {
         active: true,
@@ -94,6 +95,7 @@ async function publishKit(
         stage: '',
         status: 'active' as const,
         blockers: [state.message],
+        source: 'kit' as const,
       }
     }
     const action: KitNextAction = state.action
@@ -108,6 +110,7 @@ async function publishKit(
           : action.requiredAction,
       status: completed ? ('completed' as const) : ('active' as const),
       blockers: [...action.blockingQuestions],
+      source: 'kit' as const,
     }
   })
 }
@@ -151,7 +154,8 @@ async function kitAdvance(
   if (rest.length > 0) return 'A kit run advances by itself. Run /workflow advance with no target.'
   const state = await currentKit($, stored.featureId)
   if (!state.ok) return state.message
-  if (state.action.requiredAction === 'run.completed') return `Kit run ${stored.featureId} is complete.`
+  if (state.action.requiredAction === 'run.completed')
+    return `Kit run ${stored.featureId} is complete.`
   const mode = kitModeOf(stored.workflow) ?? 'feature'
   const outcome = await runKitPhase(kitLaunch($), kitReadFile($), mode, state.action)
   const after = await currentKit($, stored.featureId)
@@ -163,7 +167,8 @@ async function kitAdvance(
 async function kitRunLoop($: EngineInterface, stored: StoredKitRun): Promise<string> {
   const state = await currentKit($, stored.featureId)
   if (!state.ok) return state.message
-  if (state.action.requiredAction === 'run.completed') return `Kit run ${stored.featureId} is complete.`
+  if (state.action.requiredAction === 'run.completed')
+    return `Kit run ${stored.featureId} is complete.`
   const mode = kitModeOf(stored.workflow) ?? 'feature'
   const outcome = await runKitOrchestration(kitLaunch($), kitReadFile($), mode, stored.featureId)
   const after = await currentKit($, stored.featureId)
@@ -250,6 +255,12 @@ async function routeText($: EngineInterface, rest: readonly string[]): Promise<s
   return lines.join('\n')
 }
 
+function formatLimitation(item: string | { description?: string; impact?: string }): string {
+  if (typeof item === 'string') return item
+  const text = item.description ?? 'unspecified limitation'
+  return item.impact && item.impact !== 'none' ? `${text} (${item.impact})` : text
+}
+
 async function orchestrateText($: EngineInterface, rest: readonly string[]): Promise<string> {
   const request = rest.join(' ').trim()
   if (request === '') return 'Usage: /workflow orchestrate <request>'
@@ -262,8 +273,12 @@ async function orchestrateText($: EngineInterface, rest: readonly string[]): Pro
       autonomyCeiling?: string
       riskCeiling?: string
     }
-    context?: { existingArtifacts?: unknown[]; selectedCapabilities?: unknown[]; limitations?: string[] }
-    plan?: { tasks?: { id: string; title?: string }[] }
+    context?: {
+      existingArtifacts?: unknown[]
+      selectedCapabilities?: unknown[]
+      limitations?: (string | { description?: string; impact?: string })[]
+    }
+    plan?: { tasks?: { id: string; description?: string; title?: string }[] }
   }
   const lines = ['=== Universal Work Orchestration ===', '']
   const primary = result.intent?.primary
@@ -271,18 +286,19 @@ async function orchestrateText($: EngineInterface, rest: readonly string[]): Pro
     lines.push(`Intent: ${primary.kind ?? ''} (${((primary.confidence ?? 0) * 100).toFixed(0)}%)`)
   }
   if (result.intent?.desiredMaturity) lines.push('Maturity: ' + result.intent.desiredMaturity)
-  if (result.intent?.autonomyCeiling) lines.push('Autonomy ceiling: ' + result.intent.autonomyCeiling)
+  if (result.intent?.autonomyCeiling)
+    lines.push('Autonomy ceiling: ' + result.intent.autonomyCeiling)
   if (result.intent?.riskCeiling) lines.push('Risk ceiling: ' + result.intent.riskCeiling)
   lines.push('', 'Context:')
   lines.push('  Artifacts: ' + (result.context?.existingArtifacts?.length ?? 0))
   lines.push('  Capabilities: ' + (result.context?.selectedCapabilities?.length ?? 0))
   const limitations = result.context?.limitations ?? []
   lines.push('  Limitations: ' + limitations.length)
-  for (const limitation of limitations) lines.push('    - ' + limitation)
+  for (const limitation of limitations) lines.push('    - ' + formatLimitation(limitation))
   lines.push('', 'Plan:')
   const tasks = result.plan?.tasks ?? []
   lines.push('  Tasks: ' + tasks.length)
-  for (const task of tasks) lines.push(`    - ${task.id}: ${task.title ?? ''}`)
+  for (const task of tasks) lines.push(`    - ${task.id}: ${task.description ?? task.title ?? ''}`)
   return lines.join('\n')
 }
 
@@ -290,7 +306,7 @@ export function register(on: On): void {
   on('session.start', async ($, e, next) => {
     await registerCommand($, {
       name: 'workflow',
-      description: 'Delivery workflow: /workflow start|status|advance|run',
+      description: 'Delivery workflow: /workflow start|status|advance|run|route|orchestrate',
     })
     await registerCommand($, {
       name: 'record',

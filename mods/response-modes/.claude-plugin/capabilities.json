@@ -2,9 +2,7 @@
   "name": "response-modes",
   "capabilities": {
     "filesystem": {
-      "read": [
-        "mods/response-modes/**"
-      ],
+      "read": [],
       "write": []
     },
     "process": {
@@ -14,8 +12,9 @@
       "access": false
     },
     "hooks": [
-      "tool.call",
-      "tool.check"
+      "command.run",
+      "prompt.compose",
+      "session.start"
     ]
   },
   "permissions": {

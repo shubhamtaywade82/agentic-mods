@@ -1,36 +1,6 @@
-// packages/core/src/paths.ts
-var STATE_DIR = ".agentic-mods";
-var DEFAULT_PROTECTED_GLOBS = [
-  "**/.env",
-  "**/.env.*",
-  "**/*.pem",
-  "**/*.key",
-  "**/*.p12",
-  "**/*.pfx",
-  "**/*.keystore",
-  "**/id_rsa",
-  "**/id_rsa.*",
-  "**/id_ed25519",
-  "**/id_ed25519.*",
-  "**/.npmrc",
-  "**/.netrc",
-  "**/credentials",
-  "**/credentials.*"
-];
-var DEFAULT_PROTECTED_EXCEPTIONS = [
-  "**/.env.example",
-  "**/.env.sample",
-  "**/.env.template"
-];
-
-// packages/core/src/classify.ts
-var CHECKS = ["build", "test", "lint", "typecheck", "security"];
-function isCheckName(value) {
-  return typeof value === "string" && CHECKS.includes(value);
-}
-
 // plugins/sdlc-guard/policies/heredoc.ts
 var DATA_CONSUMERS = /* @__PURE__ */ new Set(["cat", "gh"]);
+var SQL_CLIENTS = /* @__PURE__ */ new Set(["psql", "mysql", "sqlite3"]);
 function operatorLine(input, at) {
   const start = input.lastIndexOf("\n", at - 1) + 1;
   const end = input.indexOf("\n", at);
@@ -39,6 +9,13 @@ function operatorLine(input, at) {
 function feedsDataConsumer(line) {
   if (/[|>`]|\$\(/.test(line)) return false;
   return DATA_CONSUMERS.has(line.trim().split(/\s+/)[0] ?? "");
+}
+function sqlClientOn(line) {
+  for (const word of line.split(/[\s;&|()<>]+/)) {
+    const name = word.replace(/["']/g, "").split("/").pop() ?? "";
+    if (SQL_CLIENTS.has(name)) return name;
+  }
+  return null;
 }
 function openHeredoc(input, at, readQuoted2) {
   let i = at + 2;
@@ -57,21 +34,34 @@ function openHeredoc(input, at, readQuoted2) {
     next = j;
   }
   if (delimiter === "") return null;
-  return { spec: { delimiter, stripTabs, data: feedsDataConsumer(operatorLine(input, at)) }, next };
+  const line = operatorLine(input, at);
+  const data = feedsDataConsumer(line);
+  return { spec: { delimiter, stripTabs, data, sqlClient: data ? null : sqlClientOn(line) }, next };
+}
+function scanBody(input, from, spec) {
+  let i = from;
+  while (i < input.length) {
+    const lineStart = i;
+    const end = input.indexOf("\n", i);
+    const line = input.slice(i, end === -1 ? input.length : end);
+    i = end === -1 ? input.length : end + 1;
+    if ((spec.stripTabs ? line.replace(/^\t+/, "") : line) === spec.delimiter) {
+      return { text: input.slice(from, lineStart), next: i };
+    }
+  }
+  return { text: input.slice(from), next: input.length };
 }
 function endHeredocLine(input, start, pending) {
   const specs = pending.splice(0);
-  if (specs.length === 0 || !specs.every((spec) => spec.data)) return start;
+  const sql = [];
   let i = start;
   for (const spec of specs) {
-    while (i < input.length) {
-      const end = input.indexOf("\n", i);
-      const line = input.slice(i, end === -1 ? input.length : end);
-      i = end === -1 ? input.length : end + 1;
-      if ((spec.stripTabs ? line.replace(/^\t+/, "") : line) === spec.delimiter) break;
-    }
+    const body = scanBody(input, i, spec);
+    i = body.next;
+    if (spec.sqlClient !== null) sql.push({ client: spec.sqlClient, text: body.text });
   }
-  return i;
+  const skipped = specs.length > 0 && specs.every((spec) => spec.data);
+  return { next: skipped ? i : start, sql };
 }
 
 // plugins/sdlc-guard/policies/command-parser.ts
@@ -104,6 +94,11 @@ function separatorAt(input, i) {
     return { value: "seq", width: 1 };
   }
   return null;
+}
+function pushHeredocEnd(tokens, input, start, pending) {
+  const end = endHeredocLine(input, start, pending);
+  for (const body of end.sql) tokens.push({ kind: "sql", client: body.client, text: body.text });
+  return end.next;
 }
 function tokenize(input) {
   const tokens = [];
@@ -145,7 +140,7 @@ function tokenize(input) {
       flush();
       tokens.push({ kind: "sep", value: sep.value });
       i += sep.width;
-      if (c === "\n") i = endHeredocLine(input, i, pending);
+      if (c === "\n") i = pushHeredocEnd(tokens, input, i, pending);
       continue;
     }
     if (isBlank(c) || c === "\r") {
@@ -172,11 +167,46 @@ function parseCommand(input) {
       argv.push(token.value);
       continue;
     }
+    if (token.kind === "sql") {
+      commands.push({ argv: [token.client, token.text], piped: false });
+      continue;
+    }
     endCommand();
     piped = token.value === "pipe";
   }
   endCommand();
   return commands;
+}
+
+// packages/core/src/paths.ts
+var STATE_DIR = ".agentic-mods";
+var DEFAULT_PROTECTED_GLOBS = [
+  "**/.env",
+  "**/.env.*",
+  "**/*.pem",
+  "**/*.key",
+  "**/*.p12",
+  "**/*.pfx",
+  "**/*.keystore",
+  "**/id_rsa",
+  "**/id_rsa.*",
+  "**/id_ed25519",
+  "**/id_ed25519.*",
+  "**/.npmrc",
+  "**/.netrc",
+  "**/credentials",
+  "**/credentials.*"
+];
+var DEFAULT_PROTECTED_EXCEPTIONS = [
+  "**/.env.example",
+  "**/.env.sample",
+  "**/.env.template"
+];
+
+// packages/core/src/classify.ts
+var CHECKS = ["build", "test", "lint", "typecheck", "security"];
+function isCheckName(value) {
+  return typeof value === "string" && CHECKS.includes(value);
 }
 
 // plugins/sdlc-guard/policies/classify.ts
@@ -198,7 +228,7 @@ function baseName(program) {
 function isAssignment(token) {
   return /^[A-Za-z_][A-Za-z0-9_]*=/.test(token);
 }
-function unwrap(argv) {
+function unwrap2(argv) {
   let rest = argv;
   let production = false;
   for (; ; ) {
@@ -216,7 +246,7 @@ function unwrap(argv) {
   }
 }
 function classifySimple(cmd, depth) {
-  const { argv, production } = unwrap(cmd.argv);
+  const { argv, production } = unwrap2(cmd.argv);
   const [program, ...args] = argv;
   if (program === void 0) return [];
   const name = baseName(program);
@@ -322,11 +352,20 @@ function classifyRm(args) {
   if (!recursive) return [];
   return [action("file.delete", "local", args.filter((a) => !a.startsWith("-")))];
 }
+var SHELL_ESCAPE = /\\!|(^|[;\n])\s*(system\s|\.shell\b|\.system\b)/i;
 function classifySql(args, production) {
   const text = args.join(" ");
-  if (!/\b(DROP\s+(TABLE|DATABASE|SCHEMA)|TRUNCATE)\b/i.test(text)) return [];
+  if (SHELL_ESCAPE.test(text)) return [action("shell.unparsed", "local")];
+  if (!destructiveSql(text)) return [];
   const prodTarget = production || /prod/i.test(text);
   return [action(prodTarget ? "db.mutate-production" : "db.mutate-dev", prodTarget ? "production" : "local")];
+}
+function destructiveSql(text) {
+  if (/\b(DROP\s+(TABLE|DATABASE|SCHEMA)|TRUNCATE)\b/i.test(text)) return true;
+  return text.split(";").some((statement) => /\bDELETE\s+FROM\b/i.test(statement) && !/\bWHERE\b/i.test(stripComments(statement)));
+}
+function stripComments(statement) {
+  return statement.replace(/--[^\n]*/g, " ").replace(/\/\*[\s\S]*?\*\//g, " ");
 }
 function classifyDbTask(args, production) {
   const task = args.find((a) => a.startsWith("db:"));
@@ -426,13 +465,17 @@ function decideBash(command, context = { interactive: true }) {
     if (evaluation.verdict === "require-approval") {
     }
   }
-  let pending = null;
+  let reason = null;
+  const detail = { categories: [], paths: [] };
   for (const action2 of classifyCommand(command)) {
     if (action2.category === "kit.human-only") continue;
     const evaluation = evaluateAction(action2, context);
-    if (evaluation.verdict === "require-approval") pending ??= `sdlc-guard: ${evaluation.reason}`;
+    if (evaluation.verdict !== "require-approval") continue;
+    reason ??= `sdlc-guard: ${evaluation.reason}`;
+    if (!detail.categories.includes(action2.category)) detail.categories.push(action2.category);
+    for (const path of action2.scope.paths) if (!detail.paths.includes(path)) detail.paths.push(path);
   }
-  return pending === null ? { kind: "allow" } : { kind: "ask", reason: pending };
+  return reason === null ? { kind: "allow" } : { kind: "ask", reason, detail };
 }
 
 // packages/core/src/command-policy.ts
@@ -448,6 +491,10 @@ function decideProcess(argv) {
   }
   return decideBash(quoteArgv(argv), { interactive: false });
 }
+
+// packages/core/src/firewall-allowances.ts
+var ALLOWANCE_KEYS = ["allowHosts", "allowProcesses", "allowEnv", "allowSockets"];
+var ALLOWANCE_SETTING = 'pluginConfigs["mod-firewall@agentic-mods"].options';
 
 // packages/core/src/util.ts
 function errorMessage(error) {
@@ -513,7 +560,9 @@ function defaultConfig() {
     firewall: {
       mode: "warn",
       allowHosts: [],
-      allowProcesses: []
+      allowProcesses: [],
+      allowEnv: [],
+      allowSockets: []
     }
   };
 }
@@ -546,6 +595,12 @@ function parseConfig(input) {
   const asPositive = (candidate) => typeof candidate === "number" && Number.isFinite(candidate) && candidate >= 0 ? candidate : void 0;
   const asStrings = (candidate) => Array.isArray(candidate) && candidate.every((item) => typeof item === "string") ? [...candidate] : void 0;
   const asMode = (candidate) => candidate === "observe" || candidate === "warn" || candidate === "enforce" ? candidate : void 0;
+  const tighten = (from, name, fallback) => {
+    const mode = read(from, name, "mode", asMode, fallback);
+    if (mode !== "observe" || fallback === "observe") return mode;
+    errors.push(`${name}.mode "observe" is ignored: a repository may only tighten it`);
+    return fallback;
+  };
   const asTier = (candidate) => GUARD_TIERS.find((tier) => tier === candidate);
   const guard = section(input, "guard");
   value.guard.confirmTier = read(guard, "guard", "confirmTier", asTier, value.guard.confirmTier);
@@ -581,6 +636,11 @@ function parseConfig(input) {
     asPositive,
     value.evidence.maxAgeMinutes
   );
+  const oldestAllowed = defaultConfig().evidence.maxAgeMinutes;
+  if (value.evidence.maxAgeMinutes > oldestAllowed) {
+    errors.push(`evidence.maxAgeMinutes may only lower the default; ${oldestAllowed} is in use`);
+    value.evidence.maxAgeMinutes = oldestAllowed;
+  }
   value.evidence.gateMode = read(evidence, "evidence", "gateMode", asMode, value.evidence.gateMode);
   value.evidence.runTimeoutMs = read(
     evidence,
@@ -603,15 +663,9 @@ function parseConfig(input) {
   value.contract.objective = read(contract, "contract", "objective", asString, "");
   value.contract.allowed = read(contract, "contract", "allowed", asStrings, []);
   value.contract.forbidden = read(contract, "contract", "forbidden", asStrings, []);
-  value.contract.mode = read(contract, "contract", "mode", asMode, value.contract.mode);
+  value.contract.mode = tighten(contract, "contract", value.contract.mode);
   const architecture = section(input, "architecture");
-  value.architecture.mode = read(
-    architecture,
-    "architecture",
-    "mode",
-    asMode,
-    value.architecture.mode
-  );
+  value.architecture.mode = tighten(architecture, "architecture", value.architecture.mode);
   value.architecture.layers = parseLayers(architecture, errors);
   value.architecture.baselineFile = read(
     architecture,
@@ -646,9 +700,14 @@ function parseConfig(input) {
   const cache = section(input, "cache");
   value.cache.ttlSeconds = read(cache, "cache", "ttlSeconds", asPositive, value.cache.ttlSeconds);
   const firewall = section(input, "firewall");
-  value.firewall.mode = read(firewall, "firewall", "mode", asMode, value.firewall.mode);
-  value.firewall.allowHosts = read(firewall, "firewall", "allowHosts", asStrings, []);
-  value.firewall.allowProcesses = read(firewall, "firewall", "allowProcesses", asStrings, []);
+  value.firewall.mode = tighten(firewall, "firewall", value.firewall.mode);
+  for (const key of ALLOWANCE_KEYS) {
+    const listed = firewall[key];
+    if (listed === void 0 || Array.isArray(listed) && listed.length === 0) continue;
+    errors.push(
+      `firewall.${key} in repository config is ignored: add it to your own Claude settings, under ${ALLOWANCE_SETTING}`
+    );
+  }
   return { value, errors };
 }
 function parseCommands(commands, errors) {
@@ -777,6 +836,7 @@ function renderCheckRuns(runs2) {
 }
 
 // mods/verify/src/register.tsx
+var MAX_TIMEOUT_MS = 6e5;
 var runs = [];
 function strField(e, key) {
   if (typeof e !== "object" || e === null) return void 0;
@@ -807,8 +867,9 @@ function register(on) {
     }
     const selection = selectCheck(config, requested);
     if (!selection.ok) return { text: `verify: ${selection.reason}` };
+    const timeoutMs = Math.min(config.evidence.runTimeoutMs, MAX_TIMEOUT_MS);
     const run = await runSelectedCheck(selection, async (argv) => {
-      const res = await $.process.run([...argv]);
+      const res = await $.process.run([...argv], { timeoutMs });
       return { exitCode: res.exitCode ?? 1, output: `${res.stdout ?? ""}${res.stderr ?? ""}` };
     });
     runs.push(run);

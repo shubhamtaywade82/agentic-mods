@@ -1,6 +1,12 @@
 // mods/change-planner/src/register.tsx
 import { atom, update } from "claude-code";
 
+// packages/core/src/log.ts
+function truncate(text, max) {
+  if (text.length <= max) return text;
+  return `${text.slice(0, Math.max(0, max - 1))}…`;
+}
+
 // packages/core/src/paths.ts
 var STATE_DIR = ".agentic-mods";
 var PathGuardError = class extends Error {
@@ -50,10 +56,10 @@ var CONFIG_PATH = `${STATE_DIR}/config.json`;
 // packages/core/src/hash.ts
 var encoder = new TextEncoder();
 
-// packages/core/src/log.ts
-function truncate(text, max) {
-  if (text.length <= max) return text;
-  return `${text.slice(0, Math.max(0, max - 1))}…`;
+// packages/core/src/origin.ts
+function personOnly(origin, command) {
+  if (origin?.kind === "composer" || origin?.kind === "bridge") return null;
+  return `${command}: only you can run this, because it loosens a gate or settles a record. Type it yourself.`;
 }
 
 // mods/change-planner/src/register.tsx
@@ -110,6 +116,8 @@ function register(on) {
     const plan = await loadPlan($);
     if (plan === null) return { text: "No plan recorded. Use /change-plan set first." };
     if (subcommand === "contract") {
+      const refusal = personOnly(e.origin, "/change-plan contract");
+      if (refusal !== null) return { text: refusal };
       const contract = {
         objective: plan.objective,
         allowed: plan.files,

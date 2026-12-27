@@ -9,6 +9,7 @@ import {
   transitionFinding,
   truncate,
   registerCommand,
+  personOnly,
 } from '@agentic-mods/core'
 import type { ReviewGate } from '../types'
 import { card, chip, empty, header, verdictLook } from '../../../packages/core/src/ui'
@@ -94,6 +95,11 @@ export function register(on: On): void {
       .trim()
       .split(/\s+/)
       .filter((word) => word.length > 0)
+    // Settling a finding opens the gate that waits on it.
+    if (subcommand === 'set' && ['verify', 'reject', 'defer'].includes(rest[1] ?? '')) {
+      const refusal = personOnly(e.origin, `/finding set ${rest[1]}`)
+      if (refusal !== null) return { text: refusal }
+    }
     const loaded = await loadFindings($)
     if (!loaded.ok) return { text: loaded.reason }
     const findings = loaded.findings

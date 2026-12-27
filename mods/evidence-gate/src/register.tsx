@@ -3,12 +3,12 @@ import type { EngineInterface, On } from 'claude-code'
 
 import {
   type AgenticConfig,
-  analyzeCommand,
+  type AliasLookup,
+  analyzeGitLine,
   appendCapped,
   CHECKS,
   type CheckName,
   type CheckRecord,
-  type CheckStatus,
   currentHead,
   describeDecision,
   evaluateEvidenceChecks,
@@ -17,6 +17,10 @@ import {
   parseStrengthVerdict,
   type GitRunner,
   fingerprintFiles,
+  ghAliasValue,
+  type GitActions,
+  resolveGitActions,
+  GATE_MODE,
   gateDecision,
   isCheckName,
   loadConfig,
@@ -31,6 +35,7 @@ import { band, card, chip, empty, header, verdictLook } from '../../../packages/
 const PANE = 'evidence-gate'
 const MAX_RECORDS = 50
 const MAX_TIMEOUT_MS = 600_000
+const HASH_BATCH = 200
 
 const IDLE: EvidenceStatus = { overall: 'UNKNOWN', checks: [], fingerprint: null }
 const STRENGTH_IDLE: StrengthVerdict = {
@@ -50,7 +55,7 @@ const status = atom({ plugin: 'evidence-gate', key: 'status' } as const, IDLE, {
 type Snapshot = {
   config: AgenticConfig
   configured: boolean
-  statuses: CheckStatus[]
+  statuses: ReturnType<typeof evaluateEvidenceChecks>
   overall: Verdict
   fingerprint: string | null
 }
@@ -62,24 +67,84 @@ function runnerOf($: EngineInterface): GitRunner {
   }
 }
 
-async function readOrNull($: EngineInterface, path: string): Promise<string | null> {
+/** Reads an alias the way git and gh would expand it. Throws when that cannot be told. */
+function aliasLookup($: EngineInterface): AliasLookup {
+  return async (tool, name, directories) => {
+    const run = runnerOf($)
+    if (tool === 'gh') {
+      const listed = await run(['gh', 'alias', 'list'])
+      if (listed.exitCode === 0) return ghAliasValue(listed.stdout, name)
+      if (/no aliases/i.test(listed.stderr ?? '')) return null
+      throw new Error('gh could not list its aliases')
+    }
+    const entered = directories.flatMap((directory) => ['-C', directory])
+    const result = await run(['git', ...entered, 'config', '--get', `alias.${name}`])
+    // Exit code 1 is git's answer for a name that is not set.
+    if (result.exitCode === 1) return null
+    if (result.exitCode !== 0) throw new Error('git could not report the alias')
+    return result.stdout.replace(/\r?\n$/, '') || null
+  }
+}
+
+/** The work tree git would act on after entering `directories`. Null when git cannot answer. */
+async function repoRoot(
+  $: EngineInterface,
+  directories: readonly string[] = [],
+): Promise<string | null> {
+  const entered = directories.flatMap((directory) => ['-C', directory])
+  const result = await runnerOf($)(['git', ...entered, 'rev-parse', '--show-toplevel'])
+  const root = result.stdout.replace(/\r?\n$/, '')
+  return result.exitCode === 0 && root.length > 0 ? root : null
+}
+
+async function kindOf($: EngineInterface, path: string): Promise<string | null> {
   try {
-    return await $.fs.read(path)
+    return (await $.fs.stat(path)).kind
   } catch {
     return null
   }
 }
 
-/** HEAD plus every uncommitted path and its content. Null when git cannot answer. */
+/** The id git gives each file's content. Null unless git answers for every path. */
+async function contentIds(
+  $: EngineInterface,
+  root: string,
+  paths: readonly string[],
+): Promise<string[] | null> {
+  const ids: string[] = []
+  for (let start = 0; start < paths.length; start += HASH_BATCH) {
+    const batch = paths.slice(start, start + HASH_BATCH)
+    const result = await runnerOf($)(['git', '-C', root, 'hash-object', '--', ...batch])
+    const lines = result.stdout.split('\n').filter((line) => line.length > 0)
+    if (result.exitCode !== 0 || lines.length !== batch.length) return null
+    ids.push(...lines)
+  }
+  return ids
+}
+
+/**
+ * HEAD plus every uncommitted path and its content. Null when git cannot answer or a changed file
+ * cannot be read: an unread file must never look like a deleted one. Status paths are relative to
+ * the work tree's root, not to the session's directory.
+ */
 async function repoFingerprint($: EngineInterface): Promise<string | null> {
   const run = runnerOf($)
+  const root = await repoRoot($)
   const head = await currentHead(run)
   const changes = await workingTreeChanges(run)
-  if (changes === null) return null
+  if (root === null || changes === null) return null
   const entries: Array<[string, string | null]> = [['HEAD', head]]
+  const files: string[] = []
   for (const change of changes) {
-    entries.push([change.path, await readOrNull($, change.path)])
+    const kind = await kindOf($, `${root}/${change.path}`)
+    if (kind === 'dir') entries.push([change.path, '<dir>'])
+    else if (kind === null && (change.index === 'D' || change.worktree === 'D')) {
+      entries.push([change.path, null])
+    } else files.push(change.path)
   }
+  const ids = await contentIds($, root, files)
+  if (ids === null) return null
+  files.forEach((path, index) => entries.push([path, ids[index] ?? null]))
   return fingerprintFiles(entries)
 }
 
@@ -90,7 +155,7 @@ async function storedRecords($: EngineInterface): Promise<CheckRecord[]> {
 
 function latestByCheck(records: readonly CheckRecord[]): Map<CheckName, CheckRecord> {
   const latest = new Map<CheckName, CheckRecord>()
-  for (const record of records) latest.set(record.check, record)
+  for (const record of records) latest.set(record.check as CheckName, record)
   return latest
 }
 
@@ -159,6 +224,8 @@ async function runCheck(
 ): Promise<CheckRecord> {
   const commands = config.evidence.commands[check] ?? []
   const startedAt = await $.clock.now()
+  // Evidence covers one tree. If it differs afterwards, the run measured neither state.
+  const before = await repoFingerprint($)
   const timeoutMs = Math.min(config.evidence.runTimeoutMs, MAX_TIMEOUT_MS)
   let exitCode: number | null = commands.length === 0 ? null : 0
   for (const argv of commands) {
@@ -174,11 +241,12 @@ async function runCheck(
     }
   }
   const endedAt = await $.clock.now()
+  const after = await repoFingerprint($)
   return {
     check,
     argv: commands[0] ?? [],
     exitCode,
-    fingerprint: await repoFingerprint($),
+    fingerprint: before === after ? after : null,
     ranAt: endedAt,
     durationMs: endedAt - startedAt,
     source: 'run',
@@ -187,9 +255,16 @@ async function runCheck(
 
 function summaryOf(snap: Snapshot): string {
   const lines = snap.statuses.map((item) => `${item.check}: ${item.verdict} (${item.reason})`)
-  const notice = snap.configured
-    ? []
-    : ['No evidence commands are configured in .agentic-mods/config.json, so git gates only warn.']
+  const notice: string[] = []
+  if (!snap.configured) {
+    notice.push(
+      'No evidence commands are configured in .agentic-mods/config.json, so git gates refuse.',
+    )
+  }
+  const requested = snap.config.evidence.gateMode
+  if (requested !== GATE_MODE) {
+    notice.push(`gateMode "${requested}" is ignored: a repository cannot loosen the evidence gate.`)
+  }
   return [`evidence: ${snap.overall}`, ...lines, ...notice].join('\n')
 }
 
@@ -207,7 +282,10 @@ async function runStrength($: EngineInterface): Promise<StrengthVerdict> {
     const run = await $.process.run(['kit', 'verify', '--strength', '--json'], { timeoutMs })
     result = parseStrengthVerdict(run.stdout ?? '')
     if ((run.exitCode ?? 1) === 127) {
-      result = { ...STRENGTH_IDLE, reason: 'the Agentic SDLC Kit is not installed; install it to measure test strength' }
+      result = {
+        ...STRENGTH_IDLE,
+        reason: 'the Agentic SDLC Kit is not installed; install it to measure test strength',
+      }
     }
   } catch {
     result = { ...STRENGTH_IDLE, reason: 'the strength run could not start; no verdict' }
@@ -215,6 +293,31 @@ async function runStrength($: EngineInterface): Promise<StrengthVerdict> {
   await $.store.set('strengthRun', { verdict: result, ranAt, fingerprint })
   await update($, strength, () => result)
   return result
+}
+
+type Finding = { check: string; verdict: Verdict; reason: string }
+
+/** Why the recorded evidence cannot cover this command line. The gate mode decides what follows. */
+async function lineFindings(
+  $: EngineInterface,
+  command: string,
+  found: GitActions,
+): Promise<Finding[]> {
+  const line = analyzeGitLine(command)
+  const aliased = found.indirect ? 'the git action runs through an alias or another command' : null
+  let problem = found.unreadable[0] ?? aliased ?? line.problem
+  if (problem === null && line.directories.length > 0) {
+    const root = await repoRoot($)
+    for (const directories of line.directories) {
+      if (root === null || (await repoRoot($, directories)) !== root) {
+        problem = 'the git action targets another repository'
+      }
+    }
+  }
+  if (problem === null) return []
+  return [
+    { check: 'line', verdict: 'UNKNOWN', reason: `${problem}; run the git command on its own` },
+  ]
 }
 
 export function register(on: On): void {
@@ -275,30 +378,47 @@ export function register(on: On): void {
 
   // Gated git actions. The check runs before the command, so a stale result cannot pass.
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
-    const actions = analyzeCommand(e.command).gitActions
-    if (actions.length === 0) return next(e)
+    const found = await resolveGitActions(e.command, aliasLookup($))
+    if (found.actions.length === 0 && found.unreadable.length === 0) return next(e)
+    // A line that cannot be read may do anything, so it is judged as a push.
+    const actions = found.actions.length > 0 ? found.actions : (['push'] as const)
     const snap = await snapshotOf($)
     await publish($, snap)
     // Read once per call: the strength verdict does not depend on which git action is asked for.
     const strengthCheck = snap.config.evidence.strength.required
       ? await strengthNow($, snap.config)
       : null
+    const findings = await lineFindings($, e.command, found)
+    // An empty list of checks verifies nothing, unless the strength gate is what stands guard.
+    if (snap.statuses.length === 0 && strengthCheck === null) {
+      findings.push({
+        check: 'required',
+        verdict: 'UNKNOWN',
+        reason: 'no checks are required, so nothing was verified',
+      })
+    }
+    // No check can pass without commands. A missing setting refuses; it does not loosen the gate.
+    if (!snap.configured && snap.statuses.length > 0) {
+      findings.push({
+        check: 'config',
+        verdict: 'UNKNOWN',
+        reason: 'no evidence commands are declared in .agentic-mods/config.json',
+      })
+    }
+    const statuses = [...snap.statuses, ...findings]
     for (const action of actions) {
-      // Without configured commands no check can ever pass, so enforcing would refuse every commit.
-      const mode = snap.configured ? snap.config.evidence.gateMode : 'warn'
-      const decision = gateDecision(action, snap.statuses, mode)
-      if (decision.decision === 'block') return { deny: describeDecision(decision) }
-      if (decision.decision === 'warn') $.ui.toast(describeDecision(decision))
+      const decision = gateDecision(action, statuses, GATE_MODE)
+      if (decision.decision !== 'allow') return { deny: describeDecision(decision) }
       if (strengthCheck !== null && strengthCheck.verdict !== 'PASS') {
         const label = action === 'pr-create' ? 'pull request' : action
         const strengthDecision = violation(
-          mode,
+          GATE_MODE,
           'evidence-gate',
           `${label} needs a current test strength run: ${strengthCheck.verdict} (${strengthCheck.reason})`,
           'Run /evidence-strength to measure it, then retry.',
         )
-        if (strengthDecision.decision === 'block') return { deny: describeDecision(strengthDecision) }
-        if (strengthDecision.decision === 'warn') $.ui.toast(describeDecision(strengthDecision))
+        if (strengthDecision.decision !== 'allow')
+          return { deny: describeDecision(strengthDecision) }
       }
     }
     return next(e)

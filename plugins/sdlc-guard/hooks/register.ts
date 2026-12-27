@@ -38,6 +38,7 @@
 import type { EngineInterface, On, ToolCallResult } from 'claude-code';
 import { atom, read } from 'claude-code';
 import { decideBashWrites, scanBashWrites } from '../policies/bash-control-plane';
+import { APPROVE, DENY, formatCommandApproval, formatWriteApproval } from '../policies/approval-prompt';
 import { decideBash, strictestDecision, type HookDecision } from '../policies/decision';
 import {
   decideControlPlaneWrite,
@@ -107,23 +108,29 @@ function targetOf(e: { file_path?: unknown; notebook_path?: unknown }): string |
 }
 
 /**
- * Asks one yes/no question; `yes` is the only affirmative answer. A dismissed or unanswered question,
- * or a headless run with nobody to ask, refuses: the answer starts from the safe 'Refuse'.
+ * Asks one yes/no question; APPROVE is the only affirmative answer. A dismissed or unanswered question,
+ * a headless run with nobody to ask, or free text from the host's "Something else" refuses: the answer
+ * starts from DENY.
  */
-async function askApproval($: EngineInterface, question: string, yes: string): Promise<boolean> {
-  let answer = 'Refuse';
+async function askApproval($: EngineInterface, question: string): Promise<boolean> {
+  let answer = DENY;
   try {
-    answer = await $.ui.ask(question, [yes, 'Refuse']);
+    answer = await $.ui.ask(question, [APPROVE, DENY]);
   } catch {
     // Dismissed, or nobody to ask (e.g. a headless run): refuse.
   }
-  return answer === yes;
+  return answer === APPROVE;
 }
 
 /** Asks before a Bash command the policy marks for approval. Returns whether the user approved it. */
-async function confirmCommand($: EngineInterface, command: string, reason: string): Promise<boolean> {
-  $.ui.log(`sdlc-guard: approval required — ${reason}`);
-  const approved = await askApproval($, `${reason} — run this command?\n${command}`, 'Run it');
+async function confirmCommand(
+  $: EngineInterface,
+  command: string,
+  decision: Extract<HookDecision, { kind: 'ask' }>,
+): Promise<boolean> {
+  $.ui.log(`sdlc-guard: approval required — ${decision.reason}`);
+  const question = formatCommandApproval(command, decision.reason, decision.detail);
+  const approved = await askApproval($, question);
   $.ui.log(
     approved ? 'sdlc-guard: user approved the command' : 'sdlc-guard: user refused the command',
   );
@@ -154,7 +161,7 @@ async function governWrite(
     return { deny: decision.reason };
   }
   $.ui.log(`sdlc-guard: approval required — ${decision.reason}`);
-  if (!(await askApproval($, `${decision.reason} — allow this write?\n${target}`, 'Allow write'))) {
+  if (!(await askApproval($, formatWriteApproval(target, decision.reason)))) {
     $.ui.log('sdlc-guard: user refused the write');
     return { deny: `${decision.reason} — declined by the user` };
   }
@@ -208,7 +215,7 @@ function registerBashCall(on: On): void {
       return { deny: decision.reason };
     }
     if (decision.kind === 'ask') {
-      if (!(await confirmCommand($, command, decision.reason))) {
+      if (!(await confirmCommand($, command, decision))) {
         return { deny: `${decision.reason} — declined by the user` };
       }
     }

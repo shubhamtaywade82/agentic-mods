@@ -3,9 +3,13 @@
 // not the kit's documented shape is refused with a reason, never shown as if it were a result.
 
 import { parseKitVersion, type ParseResult } from './kit-bridge'
+import { impactOf, type ImpactSnapshot } from './rfe-snapshot'
 
 /** The first kit release that ships `kit code`. The pane checks the installed version before it searches. */
 export const KIT_CODE_MIN_VERSION = '1.14.0'
+
+/** The first kit release that ships `kit work orchestrate`. */
+export const KIT_ORCHESTRATE_MIN_VERSION = '2.14.0'
 
 export type KitVersionCheck =
   | { status: 'ok'; version: string }
@@ -27,7 +31,12 @@ function compareVersions(a: string, b: string): number {
 }
 
 /** Reads `kit --version`. A kit that does not answer is unavailable; a kit below the minimum is unsupported. */
-export function checkKitVersion(exitCode: number, stdout: string): KitVersionCheck {
+export function checkKitVersion(
+  exitCode: number,
+  stdout: string,
+  minVersion = KIT_CODE_MIN_VERSION,
+  feature = 'kit code',
+): KitVersionCheck {
   const version = exitCode === 0 ? parseKitVersion(stdout) : null
   if (version === null) {
     return {
@@ -36,10 +45,10 @@ export function checkKitVersion(exitCode: number, stdout: string): KitVersionChe
         'the Agentic SDLC Kit is not installed or not on PATH. Install it with: npm install -g @agentic-sdlc-kit/cli',
     }
   }
-  if (compareVersions(version, KIT_CODE_MIN_VERSION) < 0) {
+  if (compareVersions(version, minVersion) < 0) {
     return {
       status: 'unsupported',
-      message: `the installed Agentic SDLC Kit is ${version}; ${KIT_CODE_MIN_VERSION} or later is needed for kit code. Update with: npm install -g @agentic-sdlc-kit/cli`,
+      message: `the installed Agentic SDLC Kit is ${version}; ${minVersion} or later is needed for ${feature}. Update with: npm install -g @agentic-sdlc-kit/cli`,
     }
   }
   return { status: 'ok', version }
@@ -62,7 +71,7 @@ export type LiveSearch = {
  */
 export type LiveOutcome =
   | { status: 'ok'; search: LiveSearch }
-  | { status: 'disabled' | 'unavailable' | 'refused' | 'unsupported' | 'failed'; message: string }
+  | KitFailure
 
 /** What an older kit prints for a command it does not have: the name is the only stable signal. */
 const KIT_WITHOUT_CODE = /kit: unknown command 'code'/
@@ -122,16 +131,19 @@ function parseSearchBody(query: string, body: unknown): ParseResult<LiveSearch> 
   }
 }
 
-function failed(message: string): LiveOutcome {
+type KitFailure = {
+  status: 'disabled' | 'unavailable' | 'refused' | 'unsupported' | 'failed'
+  message: string
+}
+type KitCodeAnswer = { status: 'ok'; body: unknown } | KitFailure
+
+function failed(message: string): KitFailure {
   return { status: 'failed', message }
 }
 
-function envelopeOutcome(query: string, env: Record<string, unknown>): LiveOutcome {
+function envelopeOutcome(env: Record<string, unknown>): KitCodeAnswer {
   if (typeof env.status !== 'string') return failed('the kit answered without a status')
-  if (env.status === 'ok') {
-    const parsed = parseSearchBody(query, env.result)
-    return parsed.ok ? { status: 'ok', search: parsed.value } : failed(parsed.error)
-  }
+  if (env.status === 'ok') return { status: 'ok', body: env.result }
   if (env.status === 'disabled' || env.status === 'unavailable' || env.status === 'refused') {
     return { status: env.status, message: typeof env.reason === 'string' ? env.reason : env.status }
   }
@@ -139,10 +151,10 @@ function envelopeOutcome(query: string, env: Record<string, unknown>): LiveOutco
 }
 
 /**
- * Reads `kit code search` output. Exit code and stdout decide the result. Stderr is never shown as a result; it is
- * read only to recognise a kit that has no `kit code` command.
+ * Reads the envelope every `kit code` command prints. Exit code and stdout decide the result. Stderr is never shown
+ * as a result; it is read only to recognise a kit that has no `kit code` command.
  */
-export function parseKitCodeSearch(query: string, exitCode: number, stdout: string, stderr = ''): LiveOutcome {
+function readKitCode(exitCode: number, stdout: string, stderr: string): KitCodeAnswer {
   if (exitCode !== 0 && KIT_WITHOUT_CODE.test(stderr)) return { status: 'unsupported', message: UNSUPPORTED_MESSAGE }
   let doc: unknown
   try {
@@ -153,5 +165,46 @@ export function parseKitCodeSearch(query: string, exitCode: number, stdout: stri
   if (!isRecord(doc)) return failed('the kit printed a value that is not an object')
   if (doc.ok === false) return failed(typeof doc.error === 'string' ? doc.error : 'the tool failed')
   if (doc.ok !== true || !isRecord(doc.result)) return failed('the kit printed an unexpected shape')
-  return envelopeOutcome(query, doc.result)
+  return envelopeOutcome(doc.result)
+}
+
+/** Reads `kit code search` output. */
+export function parseKitCodeSearch(query: string, exitCode: number, stdout: string, stderr = ''): LiveOutcome {
+  const answer = readKitCode(exitCode, stdout, stderr)
+  if (answer.status !== 'ok') return answer
+  const parsed = parseSearchBody(query, answer.body)
+  return parsed.ok ? { status: 'ok', search: parsed.value } : failed(parsed.error)
+}
+
+/** The first kit release with `kit codeintel setup`, the command the live pane sends people to. */
+export const KIT_LIVE_MIN_VERSION = '1.32.0'
+
+/** One file, asked under one query. Both travel as one JSON value, so no shell quoting is involved. */
+export function kitCodeChangedImpactArgv(file: string, query: string, projectDir: string): string[] {
+  const args = JSON.stringify({ query, files: [file] })
+  return ['kit', 'code', 'changed_impact', '--args', args, '--project', projectDir]
+}
+
+export type ImpactOutcome = { status: 'ok'; impact: ImpactSnapshot } | KitFailure
+
+/** Reads `kit code changed_impact` output with the same strict check as a saved snapshot. */
+export function parseKitCodeImpact(exitCode: number, stdout: string, stderr = ''): ImpactOutcome {
+  const answer = readKitCode(exitCode, stdout, stderr)
+  if (answer.status !== 'ok') return answer
+  const parsed = impactOf(answer.body)
+  return parsed.ok ? { status: 'ok', impact: parsed.value } : failed(parsed.error)
+}
+
+export function kitCodeHealthArgv(projectDir: string): string[] {
+  return ['kit', 'code', 'health', '--project', projectDir]
+}
+
+/** Reads `kit code health`: ok only when the kit says the analyzer behind the provider answers. */
+export function parseKitCodeHealth(exitCode: number, stdout: string, stderr = ''): { status: 'ok' } | KitFailure {
+  const answer = readKitCode(exitCode, stdout, stderr)
+  if (answer.status !== 'ok') return answer
+  const { body } = answer
+  if (!isRecord(body) || typeof body.ok !== 'boolean') return failed('the kit printed an unexpected health shape')
+  if (body.ok) return { status: 'ok' }
+  return { status: 'unavailable', message: typeof body.details === 'string' ? body.details : 'the analyzer did not answer' }
 }

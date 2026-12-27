@@ -188,11 +188,31 @@ function classifyRm(args: string[]): ClassifiedAction[] {
   return [action('file.delete', 'local', args.filter((a) => !a.startsWith('-')))];
 }
 
+/** A SQL client's escape to the shell: psql `\!`, sqlite3 `.shell` or `.system`, mysql `system`. */
+const SHELL_ESCAPE = /\\!|(^|[;\n])\s*(system\s|\.shell\b|\.system\b)/i;
+
 function classifySql(args: string[], production: boolean): ClassifiedAction[] {
   const text = args.join(' ');
-  if (!/\b(DROP\s+(TABLE|DATABASE|SCHEMA)|TRUNCATE)\b/i.test(text)) return [];
+  if (SHELL_ESCAPE.test(text)) return [action('shell.unparsed', 'local')];
+  if (!destructiveSql(text)) return [];
   const prodTarget = production || /prod/i.test(text);
   return [action(prodTarget ? 'db.mutate-production' : 'db.mutate-dev', prodTarget ? 'production' : 'local')];
+}
+
+/**
+ * Removes a table, database or schema, empties a table, or deletes rows with no WHERE clause. A DELETE is
+ * judged per statement, split on `;`. The WHERE check ignores comments, so a commented-out clause does not count.
+ */
+function destructiveSql(text: string): boolean {
+  if (/\b(DROP\s+(TABLE|DATABASE|SCHEMA)|TRUNCATE)\b/i.test(text)) return true;
+  return text
+    .split(';')
+    .some((statement) => /\bDELETE\s+FROM\b/i.test(statement) && !/\bWHERE\b/i.test(stripComments(statement)));
+}
+
+/** Removes `--` and block comments from a statement. */
+function stripComments(statement: string): string {
+  return statement.replace(/--[^\n]*/g, ' ').replace(/\/\*[\s\S]*?\*\//g, ' ');
 }
 
 function classifyDbTask(args: string[], production: boolean): ClassifiedAction[] {

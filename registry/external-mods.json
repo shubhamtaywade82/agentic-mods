@@ -8,7 +8,11 @@
     { "name": "Token Weather", "covered_by": "session-meter", "source": "unverified" },
     { "name": "Burn Meter", "covered_by": "session-meter", "source": "unverified" },
     { "name": "Limit Watch", "covered_by": "session-meter", "source": "unverified" },
-    { "name": "Cache Clock", "covered_by": "cache-clock", "source": "unverified" },
+    {
+      "name": "Cache Clock",
+      "covered_by": "none (retired; in Claude Code, /usage and the status line show cache state)",
+      "source": "unverified"
+    },
     {
       "name": "Cache Keeper",
       "covered_by": "none (keep-warm requests cost tokens; not built)",
@@ -18,12 +22,20 @@
     { "name": "Mission Control", "covered_by": "mission-control", "source": "unverified" },
     { "name": "Review Watch", "covered_by": "mission-control", "source": "unverified" },
     { "name": "Agent Narrator", "covered_by": "mission-control", "source": "unverified" },
-    { "name": "Replay Theater", "covered_by": "turn-replay", "source": "unverified" },
+    {
+      "name": "Replay Theater",
+      "covered_by": "none (retired; in Claude Code, /diff has a view per turn)",
+      "source": "unverified"
+    },
     { "name": "Markdown Preview", "covered_by": "markdown-preview", "source": "unverified" },
     { "name": "Switchboard", "covered_by": "switchboard", "source": "unverified" },
     { "name": "Mod Firewall", "covered_by": "mod-firewall", "source": "unverified" },
     { "name": "Modes Réponse", "covered_by": "response-modes", "source": "unverified" },
-    { "name": "Next Steps", "covered_by": "next-steps", "source": "unverified" },
+    {
+      "name": "Next Steps",
+      "covered_by": "none (retired; in Claude Code, prompt suggestions cover it)",
+      "source": "unverified"
+    },
     {
       "name": "Campagne",
       "covered_by": "task-orientation and change-contract",
@@ -51,7 +63,11 @@
     },
     { "name": "Boss Fight", "covered_by": "boss-fight", "source": "unverified" },
     { "name": "Code Pet", "covered_by": "code-pet", "source": "unverified" },
-    { "name": "Session Wrapped", "covered_by": "session-wrapped", "source": "unverified" },
+    {
+      "name": "Session Wrapped",
+      "covered_by": "none (retired; in Claude Code, /usage and /insights cover it)",
+      "source": "unverified"
+    },
     { "name": "Sportscaster", "covered_by": "commentary", "source": "unverified" },
     { "name": "Inner Monologue", "covered_by": "commentary", "source": "unverified" }
   ]

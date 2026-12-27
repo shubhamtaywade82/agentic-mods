@@ -44,8 +44,8 @@ test('a git commit is refused when strength is required and no run is recorded',
   expect(await commitOutcome($)).toMatch(/test strength/)
 })
 
-test('in warn mode a git commit is not refused when no strength run is recorded', async ($, on) => {
+test('a repository asking to warn does not loosen the gate', async ($, on) => {
   stubWorkspace(on, 'warn')
   on('tool.call', () => ({ result: 'ok' }))
-  expect(await commitOutcome($)).not.toMatch(/test strength/)
+  expect(await commitOutcome($)).toMatch(/test strength/)
 })

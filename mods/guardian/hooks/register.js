@@ -316,7 +316,10 @@ function register(on) {
     stats.resultsRedacted += found;
     mergeKinds(summarize([...scrubbed.findings, ...scrubbedText.findings]));
     return { ...ran, result: scrubbed.result, text };
-  });
+  }).catch(() => ({
+    // Denying after the tool ran withholds its result; an unchecked one may hold a secret.
+    deny: "guardian could not check the result for secrets, so it was withheld."
+  }));
   on("tool.check", { tool: "Bash" }, async ($, e, next) => {
     const input = e.input;
     const command = typeof input.command === "string" ? input.command : "";

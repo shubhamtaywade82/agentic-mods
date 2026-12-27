@@ -108,5 +108,10 @@ export function isProtectedPath(
   protectedGlobs: readonly string[] = DEFAULT_PROTECTED_GLOBS,
   exceptions: readonly string[] = DEFAULT_PROTECTED_EXCEPTIONS,
 ): boolean {
-  return matchesAnyGlob(path, protectedGlobs) && !matchesAnyGlob(path, exceptions)
+  // The default secret files stay protected whatever a repository configures: only their own
+  // exceptions release them. A configured exception releases what the configuration added.
+  const byDefault =
+    matchesAnyGlob(path, DEFAULT_PROTECTED_GLOBS) &&
+    !matchesAnyGlob(path, DEFAULT_PROTECTED_EXCEPTIONS)
+  return byDefault || (matchesAnyGlob(path, protectedGlobs) && !matchesAnyGlob(path, exceptions))
 }

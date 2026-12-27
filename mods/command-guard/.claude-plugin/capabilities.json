@@ -3,9 +3,11 @@
   "capabilities": {
     "filesystem": {
       "read": [
-        "mods/command-guard/**"
+        "**"
       ],
-      "write": []
+      "write": [
+        ".agentic-mods/**"
+      ]
     },
     "process": {
       "execute": false
@@ -14,6 +16,8 @@
       "access": false
     },
     "hooks": [
+      "command.run",
+      "session.start",
       "tool.call",
       "tool.check"
     ]

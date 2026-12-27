@@ -1,6 +1,6 @@
 {
   "id": "rust",
-  "description": "Cargo projects with test selection and dependency diffs.",
+  "description": "Cargo projects with dependency diffs.",
   "mods": [
     "evidence-gate",
     "change-contract",

@@ -13,6 +13,7 @@ import {
   parseContractJson,
   stateRelativePath,
   registerCommand,
+  personOnly,
 } from '@agentic-mods/core'
 import type { ContractStatus } from '../types'
 import { band } from '../../../packages/core/src/ui'
@@ -92,6 +93,13 @@ export function register(on: On): void {
       .split(/\s+/)
       .filter((word) => word.length > 0)
     const text = rest.join(' ')
+    // Widening the contract, dropping it or relaxing its mode is the person's call.
+    const loosens =
+      subcommand === 'allow' ||
+      subcommand === 'close' ||
+      (subcommand === 'mode' && rest[0] !== 'enforce')
+    const refusal = loosens ? personOnly(e.origin, `/contract ${subcommand}`) : null
+    if (refusal !== null) return { text: refusal }
     const spec = await loadContract($)
 
     switch (subcommand) {

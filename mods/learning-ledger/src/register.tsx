@@ -9,6 +9,7 @@ import {
   type LessonAction,
   truncate,
   registerCommand,
+  personOnly,
 } from '@agentic-mods/core'
 
 const FILE = 'ledger.json'
@@ -61,6 +62,10 @@ export function register(on: On): void {
       .trim()
       .split(/\s+/)
       .filter((word) => word.length > 0)
+    if (['approve', 'reject', 'retire'].includes(subcommand)) {
+      const refusal = personOnly(e.origin, `/lesson ${subcommand}`)
+      if (refusal !== null) return { text: refusal }
+    }
     const lessons = await loadLessons($)
 
     if (subcommand === 'propose') {

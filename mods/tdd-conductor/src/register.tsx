@@ -3,25 +3,26 @@ import type { EngineInterface, On } from 'claude-code'
 
 import {
   classifyFailure,
-  featureRunIsActive,
-  featureRunsDirFor,
   kitIsTestPath,
   kitProductionWriteAllowed,
-  kitStateRootArgv,
   kitTddWriteVerdict,
-  parseKitStateRoot,
-  parseTddStrictness,
-  type KitTddStrictness,
   nextTddGatePhase,
   stateRelativePath,
   type TddGatePhase,
   truncate,
   normalizePath,
   registerCommand,
+  personOnly,
 } from '@agentic-mods/core'
 import type { GateState } from '../types'
+import { blockedMessage, gateLines, gateOf } from './kit-gate'
 
-const IDLE: GateState = { verdict: 'UNKNOWN', phase: 'idle', reason: 'no TDD cycle started' }
+const IDLE: GateState = {
+  verdict: 'UNKNOWN',
+  phase: 'idle',
+  reason: 'no TDD cycle started',
+  source: 'kit',
+}
 const gate = atom({ plugin: 'tdd-conductor', key: 'gate' } as const, IDLE, { shape: 'gate-1' })
 
 async function commandOf($: EngineInterface): Promise<string[] | null> {
@@ -42,7 +43,23 @@ async function commandOf($: EngineInterface): Promise<string[] | null> {
   return null
 }
 
+// The TDD phase is presentation state: Kit decides the transition. The `gate` atom is
+// the single host store for it; an older `phase` value is read only as a
+// historical fallback while a session upgrades.
 async function phaseOf($: EngineInterface): Promise<TddGatePhase> {
+  const gateValue = await $.store.get('gate')
+  if (
+    typeof gateValue === 'object' &&
+    gateValue !== null &&
+    'phase' in gateValue &&
+    (gateValue.phase === 'red' ||
+      gateValue.phase === 'green' ||
+      gateValue.phase === 'refactor' ||
+      gateValue.phase === 'complete' ||
+      gateValue.phase === 'idle')
+  ) {
+    return gateValue.phase
+  }
   const value = await $.store.get('phase')
   return value === 'red' || value === 'green' || value === 'refactor' || value === 'complete'
     ? value
@@ -55,8 +72,14 @@ async function publish(
   verdict: GateState['verdict'],
   reason: string,
 ): Promise<void> {
-  await $.store.set('phase', phase)
-  await update($, gate, () => ({ verdict, phase, reason: truncate(reason, 200) }))
+  // The gate atom is the single host store for the TDD phase. The legacy `phase` key is
+  // read only as a historical fallback; it is no longer written by this mod.
+  await update($, gate, () => ({
+    verdict,
+    phase,
+    reason: truncate(reason, 200),
+    source: 'kit' as const,
+  }))
 }
 
 /** Runs the configured test command for one file. Output is returned for classification. */
@@ -79,56 +102,6 @@ async function runTests(
   }
 }
 
-async function strictnessOf($: EngineInterface): Promise<KitTddStrictness> {
-  try {
-    const parsed = JSON.parse(await $.fs.read(stateRelativePath('tdd.json'))) as {
-      strictness?: unknown
-    }
-    return parseTddStrictness(parsed.strictness)
-  } catch {
-    return 'advisory'
-  }
-}
-
-const GOVERNED_TTL_MS = 60_000
-const MAX_RUN_FILES = 20
-
-/**
- * Whether a Kit feature or fix run has an unfinished task, cached for a minute. The Kit says
- * where its state lives (`kit state-root`); without a kit the repository-local default is read.
- * No run directory means no governed run.
- */
-async function governedRunActive($: EngineInterface): Promise<boolean> {
-  const now = await $.clock.now()
-  const cached = (await $.store.get('governed')) as { at: number; active: boolean } | undefined
-  if (cached !== undefined && now - cached.at < GOVERNED_TTL_MS) return cached.active
-  let answer = null
-  try {
-    const res = await $.process.run(kitStateRootArgv(), { timeoutMs: 5000 })
-    const parsed = parseKitStateRoot(res.exitCode, res.stdout ?? '')
-    if (parsed.ok) answer = parsed.value
-  } catch {
-    // no kit on PATH: read the repository-local default below
-  }
-  const dir = featureRunsDirFor(answer)
-  let active = false
-  try {
-    const files = (await $.fs.list(dir)).filter(
-      (e) => e.kind === 'file' && e.name.endsWith('.json'),
-    )
-    for (const file of files.slice(0, MAX_RUN_FILES)) {
-      if (featureRunIsActive(await $.fs.read(`${dir}/${file.name}`).catch(() => '?'))) {
-        active = true
-        break
-      }
-    }
-  } catch {
-    active = false
-  }
-  await $.store.set('governed', { at: now, active })
-  return active
-}
-
 /** Which write rule this build enforces outside a cycle; `/tdd-cycle status` reports it. */
 const WRITE_RULE =
   kitTddWriteVerdict !== null
@@ -146,10 +119,12 @@ const DENIAL = (path: string, phase: string): string =>
 async function guardProduction($: EngineInterface, path: string): Promise<string | null> {
   if (kitIsTestPath(path)) return null
   const phase = await phaseOf($)
+  const gate = await gateOf($)
+  if (gate.kind === 'failing') return blockedMessage(gate.reason)
   if (kitTddWriteVerdict !== null) {
     const verdict = kitTddWriteVerdict(phase, {
-      strictness: await strictnessOf($),
-      governedRunActive: await governedRunActive($),
+      strictness: gate.strictness,
+      governedRunActive: gate.governedRunActive,
     })
     if (verdict.verdict === 'allow') return null
     if (verdict.verdict === 'advise') {
@@ -185,11 +160,14 @@ export function register(on: On): void {
         text: [
           `TDD phase: ${phase}${(await $.store.get('exception')) === true ? ' (exception recorded)' : ''}`,
           WRITE_RULE,
+          ...gateLines(await gateOf($)),
         ].join('\n'),
       }
     }
 
     if (subcommand === 'exception') {
+      const refusal = personOnly(e.origin, '/tdd-cycle exception')
+      if (refusal !== null) return { text: refusal }
       const reason = rest.join(' ').trim()
       if (reason === '') return { text: 'Usage: /tdd-cycle exception <reason>' }
       await $.store.set('exception', true)

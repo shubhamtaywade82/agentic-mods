@@ -10,6 +10,9 @@ import {
   type CheckRun,
 } from '@agentic-mods/core'
 
+// The engine's own ceiling for one process.
+const MAX_TIMEOUT_MS = 600_000
+
 // Verification results for this session. Reset when the session starts.
 const runs: CheckRun[] = []
 
@@ -54,8 +57,9 @@ export function register(on: On): void {
 
     // Each declared command runs once, through the engine's process API, so mod-firewall and the
     // process policy see it. A failure is reported; it is never retried.
+    const timeoutMs = Math.min(config.evidence.runTimeoutMs, MAX_TIMEOUT_MS)
     const run = await runSelectedCheck(selection, async (argv) => {
-      const res = await $.process.run([...argv])
+      const res = await $.process.run([...argv], { timeoutMs })
       return { exitCode: res.exitCode ?? 1, output: `${res.stdout ?? ''}${res.stderr ?? ''}` }
     })
     runs.push(run)

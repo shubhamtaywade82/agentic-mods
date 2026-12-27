@@ -1,3 +1,224 @@
+// packages/core/src/log.ts
+var SECRET_PATTERNS = [
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+  /gh[pousr]_[A-Za-z0-9]{20,}/g,
+  /github_pat_[A-Za-z0-9_]{20,}/g,
+  /sk-[A-Za-z0-9_-]{16,}/g,
+  /AKIA[0-9A-Z]{16}/g,
+  /xox[baprs]-[A-Za-z0-9-]{10,}/g,
+  /Bearer\s+[A-Za-z0-9._~+/-]{16,}/gi,
+  /\b(api[_-]?key|access[_-]?token|secret|password|passwd)\b(\s*[:=]\s*)\S+/gi
+];
+function redact(text) {
+  let out = text;
+  for (const pattern of SECRET_PATTERNS) {
+    out = out.replace(pattern, (_match, ...rest) => {
+      const label = typeof rest[0] === "string" && rest[0].length < 40 ? rest[0] : "";
+      const separator = typeof rest[1] === "string" ? rest[1] : "";
+      return label.length > 0 ? `${label}${separator}[redacted]` : "[redacted]";
+    });
+  }
+  return out;
+}
+function truncate(text, max) {
+  if (text.length <= max) return text;
+  return `${text.slice(0, Math.max(0, max - 1))}…`;
+}
+function appendJsonLine(existing, line, cap) {
+  const lines = existing.split("\n").filter((item) => item.length > 0);
+  lines.push(line);
+  const kept = lines.length > cap ? lines.slice(lines.length - cap) : lines;
+  return `${kept.join("\n")}
+`;
+}
+function auditLine(record3, at) {
+  const safe = { at: new Date(at).toISOString() };
+  for (const [key, value] of Object.entries(record3)) {
+    safe[key] = typeof value === "string" ? truncate(redact(value), 2e3) : value;
+  }
+  return JSON.stringify(safe);
+}
+
+// plugins/sdlc-guard/policies/heredoc.ts
+var DATA_CONSUMERS = /* @__PURE__ */ new Set(["cat", "gh"]);
+var SQL_CLIENTS = /* @__PURE__ */ new Set(["psql", "mysql", "sqlite3"]);
+function operatorLine(input, at) {
+  const start = input.lastIndexOf("\n", at - 1) + 1;
+  const end = input.indexOf("\n", at);
+  return input.slice(start, end === -1 ? input.length : end);
+}
+function feedsDataConsumer(line) {
+  if (/[|>`]|\$\(/.test(line)) return false;
+  return DATA_CONSUMERS.has(line.trim().split(/\s+/)[0] ?? "");
+}
+function sqlClientOn(line) {
+  for (const word of line.split(/[\s;&|()<>]+/)) {
+    const name = word.replace(/["']/g, "").split("/").pop() ?? "";
+    if (SQL_CLIENTS.has(name)) return name;
+  }
+  return null;
+}
+function openHeredoc(input, at, readQuoted2) {
+  let i = at + 2;
+  const stripTabs = input[i] === "-";
+  if (stripTabs) i += 1;
+  while (input[i] === " " || input[i] === "	") i += 1;
+  if (input[i] === "\\") i += 1;
+  let delimiter;
+  let next;
+  if (input[i] === '"' || input[i] === "'") {
+    [delimiter, next] = readQuoted2(input, i + 1, input[i]);
+  } else {
+    let j = i;
+    while (j < input.length && !/[\s;&|()<>`]/.test(input[j])) j += 1;
+    delimiter = input.slice(i, j);
+    next = j;
+  }
+  if (delimiter === "") return null;
+  const line = operatorLine(input, at);
+  const data = feedsDataConsumer(line);
+  return { spec: { delimiter, stripTabs, data, sqlClient: data ? null : sqlClientOn(line) }, next };
+}
+function scanBody(input, from, spec) {
+  let i = from;
+  while (i < input.length) {
+    const lineStart = i;
+    const end = input.indexOf("\n", i);
+    const line = input.slice(i, end === -1 ? input.length : end);
+    i = end === -1 ? input.length : end + 1;
+    if ((spec.stripTabs ? line.replace(/^\t+/, "") : line) === spec.delimiter) {
+      return { text: input.slice(from, lineStart), next: i };
+    }
+  }
+  return { text: input.slice(from), next: input.length };
+}
+function endHeredocLine(input, start, pending) {
+  const specs = pending.splice(0);
+  const sql = [];
+  let i = start;
+  for (const spec of specs) {
+    const body = scanBody(input, i, spec);
+    i = body.next;
+    if (spec.sqlClient !== null) sql.push({ client: spec.sqlClient, text: body.text });
+  }
+  const skipped = specs.length > 0 && specs.every((spec) => spec.data);
+  return { next: skipped ? i : start, sql };
+}
+
+// plugins/sdlc-guard/policies/command-parser.ts
+function isBlank(c) {
+  return c === " " || c === "	";
+}
+function readQuoted(input, start, quote) {
+  let out = "";
+  let i = start;
+  while (i < input.length && input[i] !== quote) {
+    if (quote === '"' && input[i] === "\\" && i + 1 < input.length) {
+      out += input[i + 1];
+      i += 2;
+      continue;
+    }
+    out += input[i];
+    i += 1;
+  }
+  return [out, i + 1];
+}
+function separatorAt(input, i) {
+  const c = input[i];
+  if (c === "|") {
+    if (input[i + 1] === "|") return { value: "seq", width: 2 };
+    if (input[i + 1] === "&") return { value: "pipe", width: 2 };
+    return { value: "pipe", width: 1 };
+  }
+  if (c === "&") return { value: "seq", width: input[i + 1] === "&" ? 2 : 1 };
+  if (c === ";" || c === "(" || c === ")" || c === "`" || c === "\n") {
+    return { value: "seq", width: 1 };
+  }
+  return null;
+}
+function pushHeredocEnd(tokens, input, start, pending) {
+  const end = endHeredocLine(input, start, pending);
+  for (const body of end.sql) tokens.push({ kind: "sql", client: body.client, text: body.text });
+  return end.next;
+}
+function tokenize(input) {
+  const tokens = [];
+  let word = "";
+  let inWord = false;
+  const pending = [];
+  const flush = () => {
+    if (inWord) tokens.push({ kind: "word", value: word });
+    word = "";
+    inWord = false;
+  };
+  let i = 0;
+  while (i < input.length) {
+    const c = input[i];
+    if (c === '"' || c === "'") {
+      const [text, next] = readQuoted(input, i + 1, c);
+      word += text;
+      inWord = true;
+      i = next;
+      continue;
+    }
+    if (c === "\\" && i + 1 < input.length) {
+      word += input[i + 1];
+      inWord = true;
+      i += 2;
+      continue;
+    }
+    if (c === "<" && input[i + 1] === "<" && input[i + 2] !== "<") {
+      const opened = openHeredoc(input, i, readQuoted);
+      if (opened !== null) {
+        flush();
+        pending.push(opened.spec);
+        i = opened.next;
+        continue;
+      }
+    }
+    const sep = separatorAt(input, i);
+    if (sep) {
+      flush();
+      tokens.push({ kind: "sep", value: sep.value });
+      i += sep.width;
+      if (c === "\n") i = pushHeredocEnd(tokens, input, i, pending);
+      continue;
+    }
+    if (isBlank(c) || c === "\r") {
+      flush();
+    } else {
+      word += c;
+      inWord = true;
+    }
+    i += 1;
+  }
+  flush();
+  return tokens;
+}
+function parseCommand(input) {
+  const commands = [];
+  let argv = [];
+  let piped = false;
+  const endCommand = () => {
+    if (argv.length > 0) commands.push({ argv, piped });
+    argv = [];
+  };
+  for (const token of tokenize(input)) {
+    if (token.kind === "word") {
+      argv.push(token.value);
+      continue;
+    }
+    if (token.kind === "sql") {
+      commands.push({ argv: [token.client, token.text], piped: false });
+      continue;
+    }
+    endCommand();
+    piped = token.value === "pipe";
+  }
+  endCommand();
+  return commands;
+}
+
 // packages/core/src/paths.ts
 var STATE_DIR = ".agentic-mods";
 var DEFAULT_PROTECTED_GLOBS = [
@@ -53,156 +274,6 @@ function isCheckName(value) {
   return typeof value === "string" && CHECKS.includes(value);
 }
 
-// plugins/sdlc-guard/policies/heredoc.ts
-var DATA_CONSUMERS = /* @__PURE__ */ new Set(["cat", "gh"]);
-function operatorLine(input, at) {
-  const start = input.lastIndexOf("\n", at - 1) + 1;
-  const end = input.indexOf("\n", at);
-  return input.slice(start, end === -1 ? input.length : end);
-}
-function feedsDataConsumer(line) {
-  if (/[|>`]|\$\(/.test(line)) return false;
-  return DATA_CONSUMERS.has(line.trim().split(/\s+/)[0] ?? "");
-}
-function openHeredoc(input, at, readQuoted2) {
-  let i = at + 2;
-  const stripTabs = input[i] === "-";
-  if (stripTabs) i += 1;
-  while (input[i] === " " || input[i] === "	") i += 1;
-  if (input[i] === "\\") i += 1;
-  let delimiter;
-  let next;
-  if (input[i] === '"' || input[i] === "'") {
-    [delimiter, next] = readQuoted2(input, i + 1, input[i]);
-  } else {
-    let j = i;
-    while (j < input.length && !/[\s;&|()<>`]/.test(input[j])) j += 1;
-    delimiter = input.slice(i, j);
-    next = j;
-  }
-  if (delimiter === "") return null;
-  return { spec: { delimiter, stripTabs, data: feedsDataConsumer(operatorLine(input, at)) }, next };
-}
-function endHeredocLine(input, start, pending) {
-  const specs = pending.splice(0);
-  if (specs.length === 0 || !specs.every((spec) => spec.data)) return start;
-  let i = start;
-  for (const spec of specs) {
-    while (i < input.length) {
-      const end = input.indexOf("\n", i);
-      const line = input.slice(i, end === -1 ? input.length : end);
-      i = end === -1 ? input.length : end + 1;
-      if ((spec.stripTabs ? line.replace(/^\t+/, "") : line) === spec.delimiter) break;
-    }
-  }
-  return i;
-}
-
-// plugins/sdlc-guard/policies/command-parser.ts
-function isBlank(c) {
-  return c === " " || c === "	";
-}
-function readQuoted(input, start, quote) {
-  let out = "";
-  let i = start;
-  while (i < input.length && input[i] !== quote) {
-    if (quote === '"' && input[i] === "\\" && i + 1 < input.length) {
-      out += input[i + 1];
-      i += 2;
-      continue;
-    }
-    out += input[i];
-    i += 1;
-  }
-  return [out, i + 1];
-}
-function separatorAt(input, i) {
-  const c = input[i];
-  if (c === "|") {
-    if (input[i + 1] === "|") return { value: "seq", width: 2 };
-    if (input[i + 1] === "&") return { value: "pipe", width: 2 };
-    return { value: "pipe", width: 1 };
-  }
-  if (c === "&") return { value: "seq", width: input[i + 1] === "&" ? 2 : 1 };
-  if (c === ";" || c === "(" || c === ")" || c === "`" || c === "\n") {
-    return { value: "seq", width: 1 };
-  }
-  return null;
-}
-function tokenize(input) {
-  const tokens = [];
-  let word = "";
-  let inWord = false;
-  const pending = [];
-  const flush = () => {
-    if (inWord) tokens.push({ kind: "word", value: word });
-    word = "";
-    inWord = false;
-  };
-  let i = 0;
-  while (i < input.length) {
-    const c = input[i];
-    if (c === '"' || c === "'") {
-      const [text, next] = readQuoted(input, i + 1, c);
-      word += text;
-      inWord = true;
-      i = next;
-      continue;
-    }
-    if (c === "\\" && i + 1 < input.length) {
-      word += input[i + 1];
-      inWord = true;
-      i += 2;
-      continue;
-    }
-    if (c === "<" && input[i + 1] === "<" && input[i + 2] !== "<") {
-      const opened = openHeredoc(input, i, readQuoted);
-      if (opened !== null) {
-        flush();
-        pending.push(opened.spec);
-        i = opened.next;
-        continue;
-      }
-    }
-    const sep = separatorAt(input, i);
-    if (sep) {
-      flush();
-      tokens.push({ kind: "sep", value: sep.value });
-      i += sep.width;
-      if (c === "\n") i = endHeredocLine(input, i, pending);
-      continue;
-    }
-    if (isBlank(c) || c === "\r") {
-      flush();
-    } else {
-      word += c;
-      inWord = true;
-    }
-    i += 1;
-  }
-  flush();
-  return tokens;
-}
-function parseCommand(input) {
-  const commands = [];
-  let argv = [];
-  let piped = false;
-  const endCommand = () => {
-    if (argv.length > 0) commands.push({ argv, piped });
-    argv = [];
-  };
-  for (const token of tokenize(input)) {
-    if (token.kind === "word") {
-      argv.push(token.value);
-      continue;
-    }
-    endCommand();
-    piped = token.value === "pipe";
-  }
-  endCommand();
-  return commands;
-}
-
 // plugins/sdlc-guard/policies/classify.ts
 var WRAPPERS = /* @__PURE__ */ new Set(["sudo", "doas", "env", "time", "nohup", "nice", "command", "exec", "builtin", "timeout"]);
 var SHELLS = /* @__PURE__ */ new Set(["sh", "bash", "zsh", "dash", "ksh"]);
@@ -222,7 +293,7 @@ function baseName(program) {
 function isAssignment(token) {
   return /^[A-Za-z_][A-Za-z0-9_]*=/.test(token);
 }
-function unwrap(argv) {
+function unwrap2(argv) {
   let rest = argv;
   let production = false;
   for (; ; ) {
@@ -240,7 +311,7 @@ function unwrap(argv) {
   }
 }
 function classifySimple(cmd, depth) {
-  const { argv, production } = unwrap(cmd.argv);
+  const { argv, production } = unwrap2(cmd.argv);
   const [program, ...args] = argv;
   if (program === void 0) return [];
   const name = baseName(program);
@@ -346,11 +417,20 @@ function classifyRm(args) {
   if (!recursive) return [];
   return [action("file.delete", "local", args.filter((a) => !a.startsWith("-")))];
 }
+var SHELL_ESCAPE = /\\!|(^|[;\n])\s*(system\s|\.shell\b|\.system\b)/i;
 function classifySql(args, production) {
   const text = args.join(" ");
-  if (!/\b(DROP\s+(TABLE|DATABASE|SCHEMA)|TRUNCATE)\b/i.test(text)) return [];
+  if (SHELL_ESCAPE.test(text)) return [action("shell.unparsed", "local")];
+  if (!destructiveSql(text)) return [];
   const prodTarget = production || /prod/i.test(text);
   return [action(prodTarget ? "db.mutate-production" : "db.mutate-dev", prodTarget ? "production" : "local")];
+}
+function destructiveSql(text) {
+  if (/\b(DROP\s+(TABLE|DATABASE|SCHEMA)|TRUNCATE)\b/i.test(text)) return true;
+  return text.split(";").some((statement) => /\bDELETE\s+FROM\b/i.test(statement) && !/\bWHERE\b/i.test(stripComments(statement)));
+}
+function stripComments(statement) {
+  return statement.replace(/--[^\n]*/g, " ").replace(/\/\*[\s\S]*?\*\//g, " ");
 }
 function classifyDbTask(args, production) {
   const task = args.find((a) => a.startsWith("db:"));
@@ -450,13 +530,17 @@ function decideBash(command, context = { interactive: true }) {
     if (evaluation.verdict === "require-approval") {
     }
   }
-  let pending = null;
+  let reason = null;
+  const detail = { categories: [], paths: [] };
   for (const action2 of classifyCommand(command)) {
     if (action2.category === "kit.human-only") continue;
     const evaluation = evaluateAction(action2, context);
-    if (evaluation.verdict === "require-approval") pending ??= `sdlc-guard: ${evaluation.reason}`;
+    if (evaluation.verdict !== "require-approval") continue;
+    reason ??= `sdlc-guard: ${evaluation.reason}`;
+    if (!detail.categories.includes(action2.category)) detail.categories.push(action2.category);
+    for (const path of action2.scope.paths) if (!detail.paths.includes(path)) detail.paths.push(path);
   }
-  return pending === null ? { kind: "allow" } : { kind: "ask", reason: pending };
+  return reason === null ? { kind: "allow" } : { kind: "ask", reason, detail };
 }
 
 // packages/core/src/command-policy.ts
@@ -471,6 +555,31 @@ function decideProcess(argv) {
     return { kind: "deny", reason: "process policy: argument contains a NUL byte, nothing was run" };
   }
   return decideBash(quoteArgv(argv), { interactive: false });
+}
+
+// packages/core/src/firewall-allowances.ts
+var ALLOWANCE_KEYS = ["allowHosts", "allowProcesses", "allowEnv", "allowSockets"];
+var PLUGIN_KEYS = ["mod-firewall@agentic-mods", "mod-firewall", "mod-firewall@inline"];
+var ALLOWANCE_SETTING = 'pluginConfigs["mod-firewall@agentic-mods"].options';
+var record = (value) => typeof value === "object" && value !== null ? value : {};
+function allowancesFrom(layers) {
+  const found = { allowHosts: [], allowProcesses: [], allowEnv: [], allowSockets: [] };
+  for (const layer of layers) {
+    const plugins = record(record(layer)["pluginConfigs"]);
+    for (const plugin of PLUGIN_KEYS) {
+      const options = record(record(plugins[plugin])["options"]);
+      for (const key of ALLOWANCE_KEYS) {
+        const list = options[key];
+        if (!Array.isArray(list)) continue;
+        for (const item of list) {
+          if (typeof item === "string" && item !== "" && !found[key].includes(item)) {
+            found[key].push(item);
+          }
+        }
+      }
+    }
+  }
+  return found;
 }
 
 // packages/core/src/util.ts
@@ -537,7 +646,9 @@ function defaultConfig() {
     firewall: {
       mode: "warn",
       allowHosts: [],
-      allowProcesses: []
+      allowProcesses: [],
+      allowEnv: [],
+      allowSockets: []
     }
   };
 }
@@ -570,6 +681,12 @@ function parseConfig(input) {
   const asPositive = (candidate) => typeof candidate === "number" && Number.isFinite(candidate) && candidate >= 0 ? candidate : void 0;
   const asStrings = (candidate) => Array.isArray(candidate) && candidate.every((item) => typeof item === "string") ? [...candidate] : void 0;
   const asMode = (candidate) => candidate === "observe" || candidate === "warn" || candidate === "enforce" ? candidate : void 0;
+  const tighten = (from, name, fallback) => {
+    const mode = read(from, name, "mode", asMode, fallback);
+    if (mode !== "observe" || fallback === "observe") return mode;
+    errors.push(`${name}.mode "observe" is ignored: a repository may only tighten it`);
+    return fallback;
+  };
   const asTier = (candidate) => GUARD_TIERS.find((tier) => tier === candidate);
   const guard = section(input, "guard");
   value.guard.confirmTier = read(guard, "guard", "confirmTier", asTier, value.guard.confirmTier);
@@ -605,6 +722,11 @@ function parseConfig(input) {
     asPositive,
     value.evidence.maxAgeMinutes
   );
+  const oldestAllowed = defaultConfig().evidence.maxAgeMinutes;
+  if (value.evidence.maxAgeMinutes > oldestAllowed) {
+    errors.push(`evidence.maxAgeMinutes may only lower the default; ${oldestAllowed} is in use`);
+    value.evidence.maxAgeMinutes = oldestAllowed;
+  }
   value.evidence.gateMode = read(evidence, "evidence", "gateMode", asMode, value.evidence.gateMode);
   value.evidence.runTimeoutMs = read(
     evidence,
@@ -627,15 +749,9 @@ function parseConfig(input) {
   value.contract.objective = read(contract, "contract", "objective", asString, "");
   value.contract.allowed = read(contract, "contract", "allowed", asStrings, []);
   value.contract.forbidden = read(contract, "contract", "forbidden", asStrings, []);
-  value.contract.mode = read(contract, "contract", "mode", asMode, value.contract.mode);
+  value.contract.mode = tighten(contract, "contract", value.contract.mode);
   const architecture = section(input, "architecture");
-  value.architecture.mode = read(
-    architecture,
-    "architecture",
-    "mode",
-    asMode,
-    value.architecture.mode
-  );
+  value.architecture.mode = tighten(architecture, "architecture", value.architecture.mode);
   value.architecture.layers = parseLayers(architecture, errors);
   value.architecture.baselineFile = read(
     architecture,
@@ -670,9 +786,14 @@ function parseConfig(input) {
   const cache = section(input, "cache");
   value.cache.ttlSeconds = read(cache, "cache", "ttlSeconds", asPositive, value.cache.ttlSeconds);
   const firewall = section(input, "firewall");
-  value.firewall.mode = read(firewall, "firewall", "mode", asMode, value.firewall.mode);
-  value.firewall.allowHosts = read(firewall, "firewall", "allowHosts", asStrings, []);
-  value.firewall.allowProcesses = read(firewall, "firewall", "allowProcesses", asStrings, []);
+  value.firewall.mode = tighten(firewall, "firewall", value.firewall.mode);
+  for (const key of ALLOWANCE_KEYS) {
+    const listed = firewall[key];
+    if (listed === void 0 || Array.isArray(listed) && listed.length === 0) continue;
+    errors.push(
+      `firewall.${key} in repository config is ignored: add it to your own Claude settings, under ${ALLOWANCE_SETTING}`
+    );
+  }
   return { value, errors };
 }
 function parseCommands(commands, errors) {
@@ -738,45 +859,138 @@ async function loadConfig(read) {
 // packages/core/src/hash.ts
 var encoder = new TextEncoder();
 
-// packages/core/src/log.ts
-var SECRET_PATTERNS = [
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
-  /gh[pousr]_[A-Za-z0-9]{20,}/g,
-  /github_pat_[A-Za-z0-9_]{20,}/g,
-  /sk-[A-Za-z0-9_-]{16,}/g,
-  /AKIA[0-9A-Z]{16}/g,
-  /xox[baprs]-[A-Za-z0-9-]{10,}/g,
-  /Bearer\s+[A-Za-z0-9._~+/-]{16,}/gi,
-  /\b(api[_-]?key|access[_-]?token|secret|password|passwd)\b(\s*[:=]\s*)\S+/gi
-];
-function redact(text) {
-  let out = text;
-  for (const pattern of SECRET_PATTERNS) {
-    out = out.replace(pattern, (_match, ...rest) => {
-      const label = typeof rest[0] === "string" && rest[0].length < 40 ? rest[0] : "";
-      const separator = typeof rest[1] === "string" ? rest[1] : "";
-      return label.length > 0 ? `${label}${separator}[redacted]` : "[redacted]";
-    });
+// packages/core/src/launch-policy.ts
+var HEAD = "git rev-parse HEAD";
+var STATUS = "git status --porcelain=v1 -z --untracked-files=all";
+var KIT_VERSION = "kit --version";
+var STATE_ROOT = "kit state-root --json";
+var GRANTS = {
+  "architecture-guard": { commands: ["git ls-files -z"] },
+  "contract-compatibility-guard": { commandsIn: "compat.json" },
+  "evidence-gate": {
+    commands: [
+      HEAD,
+      STATUS,
+      "git [-C] rev-parse --show-toplevel",
+      "git [-C] hash-object -- <paths>",
+      // Aliases are read so a gate can follow them.
+      "git [-C] config --get <alias>",
+      "gh alias list",
+      "kit verify --strength --json"
+    ],
+    commandsIn: "config.json"
+  },
+  guardian: { commands: ["git diff --cached"] },
+  "kit-bridge": {
+    commands: [
+      "git diff --name-only HEAD",
+      "git ls-files --others --exclude-standard",
+      KIT_VERSION,
+      "kit context --json",
+      "kit context --json --files <word>",
+      "kit review <word> verdict --json"
+    ]
+  },
+  "observability-verifier": { declaredHosts: true },
+  "regression-orchestrator": { commands: [STATUS], commandsIn: "regression.json" },
+  "release-conductor": {
+    commands: [STATUS, "git describe --tags --abbrev=0", "git diff --name-only -z <word>"]
+  },
+  "rfe-explorer": {
+    commands: [
+      HEAD,
+      STATUS,
+      KIT_VERSION,
+      STATE_ROOT,
+      "kit code search|changed_impact --args <value> --project <word>",
+      "kit code health --project <word>"
+    ]
+  },
+  "secret-guard": {
+    commands: [
+      "git diff",
+      "git diff --cached",
+      "git log -p --format= --all --not --remotes"
+    ]
+  },
+  "tdd-conductor": {
+    commands: [
+      KIT_VERSION,
+      STATE_ROOT,
+      "kit tdd-gate status --json",
+      "kit tdd-gate status --json --host-strictness <word>"
+    ],
+    commandsIn: "tdd.json"
+  },
+  "test-impact": { commands: [STATUS, "git ls-files -z"] },
+  verify: { commandsIn: "config.json" },
+  "workflow-conductor": {
+    commands: [
+      KIT_VERSION,
+      "kit next <word> --json",
+      "kit feature|fix <word> start|verify|run",
+      "kit feature|fix <word> red|green|refactor <word>",
+      "kit work route <word> --json",
+      "kit work orchestrate <word> --json"
+    ]
+  },
+  "worktree-orchestrator": {
+    commands: ["git worktree list --porcelain", "git [-C] status --porcelain=v1 -z"]
   }
-  return out;
-}
-function truncate(text, max) {
-  if (text.length <= max) return text;
-  return `${text.slice(0, Math.max(0, max - 1))}…`;
-}
-function appendJsonLine(existing, line, cap) {
-  const lines = existing.split("\n").filter((item) => item.length > 0);
-  lines.push(line);
-  const kept = lines.length > cap ? lines.slice(lines.length - cap) : lines;
-  return `${kept.join("\n")}
-`;
-}
-function auditLine(record, at) {
-  const safe = { at: new Date(at).toISOString() };
-  for (const [key, value] of Object.entries(record)) {
-    safe[key] = typeof value === "string" ? truncate(redact(value), 2e3) : value;
+};
+var isWord = (word) => word !== "" && !word.startsWith("-");
+function matches(shape, argv) {
+  let at = 0;
+  for (const part of shape.split(" ")) {
+    if (part === "[-C]") {
+      while (argv[at] === "-C" && isWord(argv[at + 1] ?? "")) at += 2;
+      continue;
+    }
+    if (part === "<paths>") return at < argv.length;
+    const word = argv[at++];
+    if (word === void 0) return false;
+    if (part === "<word>") {
+      if (!isWord(word)) return false;
+    } else if (part === "<alias>") {
+      if (!word.startsWith("alias.")) return false;
+    } else if (part !== "<value>" && !part.split("|").includes(word)) return false;
   }
-  return JSON.stringify(safe);
+  return at === argv.length;
+}
+function grantOf(mod) {
+  return Object.hasOwn(GRANTS, mod) ? GRANTS[mod] ?? {} : {};
+}
+function isExemptOrigin(origin) {
+  return origin.tier === "builtin" || origin.tier === "core" && origin.plugin === "engine";
+}
+function argvList(values) {
+  return values.filter(
+    (value) => Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === "string")
+  );
+}
+var record2 = (value) => typeof value === "object" && value !== null ? value : {};
+function declaredCommands(file, parsed) {
+  if (file === "config.json") return [];
+  if (file === "tdd.json") return argvList([record2(parsed)["command"]]);
+  const commands = file === "compat.json" ? parsed : record2(parsed)["commands"];
+  return argvList(Object.values(record2(commands)));
+}
+function declaredHosts(parsed) {
+  if (!Array.isArray(parsed)) return [];
+  return parsed.flatMap((check) => {
+    try {
+      return [new URL(String(record2(check)["url"])).host];
+    } catch {
+      return [];
+    }
+  });
+}
+function grantCovers(grant, argv, declared) {
+  if (grant.commands?.some((shape) => matches(shape, argv))) return true;
+  const extra = grant.commandsIn === "tdd.json" ? 1 : 0;
+  return declared.some(
+    (command) => argv.length === command.length + extra && command.every((word, index) => argv[index] === word) && (extra === 0 || !(argv[command.length] ?? "").startsWith("-"))
+  );
 }
 
 // packages/core/src/native.ts
@@ -786,14 +1000,11 @@ var NATIVE_MODS = [
   "mod-firewall",
   // visibility and orientation
   "session-meter",
-  "cache-clock",
   "task-orientation",
   "mission-control",
-  "turn-replay",
   "markdown-preview",
   "switchboard",
   "response-modes",
-  "next-steps",
   // verification and governance
   "evidence-gate",
   "change-contract",
@@ -813,7 +1024,6 @@ var NATIVE_MODS = [
   // presentation
   "boss-fight",
   "code-pet",
-  "session-wrapped",
   "commentary",
   // incident
   "incident-timeline",
@@ -833,7 +1043,6 @@ var NATIVE_MODS = [
   "design-patterns",
   "guardian",
   "mod-template",
-  "pulse",
   "sdlc",
   "trace",
   "verify",
@@ -852,6 +1061,55 @@ function isTrustedMod(name) {
   return isNativeMod(name) || VENDORED_PLUGINS.includes(name);
 }
 
+// packages/core/src/state-policy.ts
+var OPERATOR_FILES = /* @__PURE__ */ new Set([
+  "budgets.json",
+  "compat.json",
+  "config.json",
+  "observability.json",
+  "regression.json",
+  "release.json",
+  "tdd.json"
+]);
+function segmentsOf(path) {
+  const segments = [];
+  for (const segment of path.replace(/\\/g, "/").toLowerCase().split("/")) {
+    if (segment === "..") segments.pop();
+    else if (segment !== "" && segment !== ".") segments.push(segment);
+  }
+  return segments;
+}
+var SETTINGS_FILES = /* @__PURE__ */ new Set(["settings.json", "settings.local.json"]);
+function settingsWriteDenial(origin, path, configDir) {
+  if (origin === "engine") return null;
+  const segments = segmentsOf(path);
+  const name = segments.at(-1) ?? "";
+  if (!SETTINGS_FILES.has(name)) return null;
+  const inClaudeFolder = segments.at(-2) === ".claude";
+  const inConfigDir = configDir !== void 0 && configDir !== "" && segments.join("/") === [...segmentsOf(configDir), name].join("/");
+  return inClaudeFolder || inConfigDir ? `${origin} may not write ${name}: it is a Claude Code settings file. Edit it yourself.` : null;
+}
+function gitWriteDenial(origin, path) {
+  if (origin === "engine") return null;
+  const segments = segmentsOf(path);
+  const global = segments.at(-1) === ".gitconfig" || segments.slice(-3).join("/") === ".config/git/config";
+  return global || segments.includes(".git") ? `${origin} may not write ${path}: git runs programs its own files name. Edit it yourself.` : null;
+}
+function insideStateDir(path) {
+  const segments = segmentsOf(path);
+  const at = segments.lastIndexOf(STATE_DIR);
+  return at === -1 ? null : segments.slice(at + 1).join("/");
+}
+function stateWriteDenial(origin, path) {
+  if (origin === "engine") return null;
+  const file = insideStateDir(path);
+  if (file === null) return null;
+  if (OPERATOR_FILES.has(file)) {
+    return `${origin} may not write ${STATE_DIR}/${file}: it configures the mods. Edit it yourself.`;
+  }
+  return isTrustedMod(origin) ? null : `${origin} may not write under ${STATE_DIR}/, which holds other mods' state.`;
+}
+
 // mods/mod-firewall/src/register.tsx
 var PLUGIN = "mod-firewall";
 var AUDIT_CAP = 500;
@@ -862,10 +1120,7 @@ function hostOf(url) {
     return "";
   }
 }
-function executableOf(argv) {
-  return (argv[0] ?? "").replace(/^.*\//, "");
-}
-async function audit($, record) {
+async function appendAudit($, record3) {
   const path = stateRelativePath("audit/firewall.jsonl");
   let existing;
   try {
@@ -873,76 +1128,153 @@ async function audit($, record) {
   } catch {
     existing = "";
   }
-  await $.fs.write(path, appendJsonLine(existing, auditLine(record, Date.now()), AUDIT_CAP));
+  await $.fs.write(path, appendJsonLine(existing, auditLine(record3, Date.now()), AUDIT_CAP));
 }
-async function decide($, kind, origin, target, allowed2) {
-  if (origin === "engine" || isTrustedMod(origin)) return null;
-  const config = (await loadConfig((path) => $.fs.read(path))).value.firewall;
-  const isAllowed = allowed2.includes(target);
-  await audit($, { plugin: PLUGIN, kind, origin, target, allowed: isAllowed, mode: config.mode });
-  if (isAllowed || config.mode === "observe") return null;
-  const message = `mod-firewall: ${origin} may not ${kind === "http" ? "reach" : "start"} ${target}. Add it to .agentic-mods/config.json under firewall to allow it.`;
-  if (config.mode === "warn") {
-    $.ui.toast(truncate(message, 180));
+var lastAudit = Promise.resolve();
+async function audit($, record3) {
+  const write = lastAudit.then(() => appendAudit($, record3));
+  lastAudit = write.catch(() => void 0);
+  await write;
+}
+async function firewallConfig($) {
+  return (await loadConfig((path) => $.fs.read(path))).value;
+}
+async function allowances($) {
+  try {
+    return allowancesFrom([
+      await $.settings.read({ source: "user" }),
+      await $.settings.read({ source: "policy" })
+    ]);
+  } catch {
     return null;
   }
+}
+async function operatorFile($, name) {
+  try {
+    return JSON.parse(await $.fs.read(stateRelativePath(name)));
+  } catch {
+    return null;
+  }
+}
+async function isGranted($, origin, argv, config) {
+  const grant = grantOf(origin);
+  const file = grant.commandsIn;
+  let declared = [];
+  if (file === "config.json") {
+    declared = Object.values(config.evidence.commands).flatMap((list) => list ?? []);
+  } else if (file !== void 0) {
+    declared = declaredCommands(file, await operatorFile($, file));
+  }
+  return grantCovers(grant, argv, declared);
+}
+async function rule($, mode, record3, problem) {
+  await audit($, { plugin: PLUGIN, ...record3, allowed: problem === null, mode });
+  if (problem === null || mode === "observe") return null;
+  const message = `mod-firewall: ${record3.origin} ${problem}. To allow it, list it in ~/.claude/settings.json under ${ALLOWANCE_SETTING}.`;
+  if (mode === "warn") $.ui.toast(truncate(message, 180));
   return message;
+}
+async function judgeLaunch($, origin, argv, env) {
+  if (isExemptOrigin(origin)) return null;
+  const target = argv[0] ?? "";
+  const policy = decideProcess(argv);
+  if (policy.kind !== "allow") {
+    await audit($, {
+      plugin: PLUGIN,
+      kind: "process",
+      origin: origin.plugin,
+      target,
+      allowed: false,
+      mode: "policy",
+      reason: policy.reason
+    });
+    return `mod-firewall: ${policy.reason}`;
+  }
+  const config = await firewallConfig($);
+  const { mode } = config.firewall;
+  const { allowEnv, allowProcesses } = await allowances($) ?? allowancesFrom([]);
+  const variables = Object.keys(env ?? {}).filter((name) => !allowEnv.includes(name));
+  const allowed2 = allowProcesses.includes(target) || await isGranted($, origin.plugin, argv, config);
+  let problem = allowed2 ? null : `may not start ${target}`;
+  if (variables.length > 0) {
+    problem = `may not start ${target} with ${variables.join(", ")} set`;
+  }
+  return rule($, mode, { kind: "process", origin: origin.plugin, target }, problem);
+}
+async function judgeRequest($, origin, url, socketPath, mode) {
+  const target = hostOf(url);
+  const { allowHosts, allowSockets } = await allowances($) ?? allowancesFrom([]);
+  let allowed2 = allowHosts.includes(target);
+  if (!allowed2 && grantOf(origin.plugin).declaredHosts) {
+    allowed2 = declaredHosts(await operatorFile($, "observability.json")).includes(target);
+  }
+  let problem = allowed2 ? null : `may not reach ${target}`;
+  if (socketPath !== void 0 && !allowSockets.includes(socketPath)) {
+    problem = `may not reach ${target} over the socket ${socketPath}`;
+  }
+  return rule($, mode, { kind: "http", origin: origin.plugin, target }, problem);
+}
+function describeAllowances(found) {
+  if (found === null) return "Your settings could not be read, so nothing beyond the grants is allowed.";
+  const listed = (values) => values.join(", ") || "none";
+  return `Allowed by your settings: hosts ${listed(found.allowHosts)}; programs ${listed(found.allowProcesses)}; variables ${listed(found.allowEnv)}; sockets ${listed(found.allowSockets)}.`;
 }
 function register(on) {
   on("session.start", async ($, e, next) => {
     await registerCommand($, {
       name: "firewall",
-      description: "Show recent network and process decisions made for other mods"
+      description: "Show what your settings allow other mods, and recent decisions about them"
     });
     return next(e);
   });
   on("command.run", { command: "firewall" }, async ($) => {
     const path = stateRelativePath("audit/firewall.jsonl");
+    const allowed2 = describeAllowances(await allowances($));
+    let decisions = "";
     try {
       const lines = (await $.fs.read(path)).split("\n").filter((line) => line.length > 0);
-      return { text: lines.slice(-20).join("\n") || "No decisions recorded yet." };
+      decisions = lines.slice(-20).join("\n");
     } catch {
-      return { text: "No decisions recorded yet." };
     }
+    return { text: `${allowed2}
+${decisions || "No decisions recorded yet."}` };
   });
   on("http.fetch", async ($, e, next) => {
-    const denial = await decide(
-      $,
-      "http",
-      next.origin.plugin,
-      hostOf(e.url),
-      (await loadConfig((path) => $.fs.read(path))).value.firewall.allowHosts
-    );
-    return denial === null ? next(e) : { deny: denial };
+    if (isExemptOrigin(next.origin)) return next(e);
+    const { mode } = (await firewallConfig($)).firewall;
+    const denial = await judgeRequest($, next.origin, e.url, e.init?.socketPath, mode);
+    if (denial !== null) return { deny: denial };
+    return mode === "observe" ? next(e) : next({ ...e, init: { ...e.init, redirect: "manual" } });
   }).catch(
     (_$, e, next) => next.called ? next(e) : { deny: "mod-firewall failed closed on an outbound request." }
   );
   on("process.run", async ($, e, next) => {
-    if (next.origin.plugin !== "engine") {
-      const policy = decideProcess(e.argv);
-      if (policy.kind !== "allow") {
-        await audit($, {
-          plugin: PLUGIN,
-          kind: "process",
-          origin: next.origin.plugin,
-          target: executableOf(e.argv),
-          allowed: false,
-          mode: "policy",
-          reason: policy.reason
-        });
-        return { deny: `mod-firewall: ${policy.reason}` };
-      }
-    }
-    const denial = await decide(
-      $,
-      "process",
-      next.origin.plugin,
-      executableOf(e.argv),
-      (await loadConfig((path) => $.fs.read(path))).value.firewall.allowProcesses
-    );
+    const denial = await judgeLaunch($, next.origin, e.argv, e.init?.env);
     return denial === null ? next(e) : { deny: denial };
   }).catch(
     (_$, e, next) => next.called ? next(e) : { deny: "mod-firewall failed closed on a process launch." }
+  );
+  on("process.spawn", async function* ($, e, next) {
+    const denial = await judgeLaunch($, next.origin, e.argv, e.env);
+    if (denial !== null) return { deny: denial };
+    return yield* next(e);
+  }).catch(async function* (_$, e, next) {
+    if (next.called) return yield* next(e);
+    return { deny: "mod-firewall failed closed on a process launch." };
+  });
+  on("fs.write", async ($, e, next) => {
+    const origin = next.origin.plugin;
+    const configDir = await $.env.get("CLAUDE_CONFIG_DIR").catch(() => void 0);
+    const denial = stateWriteDenial(origin, e.path) ?? settingsWriteDenial(origin, e.path, configDir) ?? gitWriteDenial(origin, e.path);
+    if (denial === null) return next(e);
+    try {
+      await audit($, { plugin: PLUGIN, kind: "write", origin, target: e.path, allowed: false });
+    } catch {
+      $.ui.toast("mod-firewall: a refused write could not be recorded.");
+    }
+    return { deny: `mod-firewall: ${denial}` };
+  }).catch(
+    (_$, e, next) => next.called ? next(e) : { deny: "mod-firewall failed closed on a file write." }
   );
 }
 export {

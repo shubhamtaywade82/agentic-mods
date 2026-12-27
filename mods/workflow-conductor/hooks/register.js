@@ -1,35 +1,15 @@
 // mods/workflow-conductor/src/register.tsx
 import { atom, read, update } from "claude-code";
 
-// packages/core/src/paths.ts
-var STATE_DIR = ".agentic-mods";
-var PathGuardError = class extends Error {
-  constructor(message) {
-    super(message);
-    this.name = "PathGuardError";
-  }
-};
-function normalizePath(input) {
-  let path = input.trim().replace(/\\/g, "/").replace(/\/{2,}/g, "/");
-  while (path.startsWith("./")) path = path.slice(2);
-  return path;
-}
-function isAbsolutePath(path) {
-  return path.startsWith("/") || /^[A-Za-z]:\//.test(path);
-}
-function hasParentSegment(path) {
-  return normalizePath(path).split("/").includes("..");
-}
-function stateRelativePath(relative) {
-  const path = normalizePath(relative);
-  if (path === "" || isAbsolutePath(path) || hasParentSegment(path)) {
-    throw new PathGuardError(`refusing a state path outside ${STATE_DIR}: ${relative}`);
-  }
-  return `${STATE_DIR}/${path}`;
+// packages/core/src/log.ts
+function truncate(text, max) {
+  if (text.length <= max) return text;
+  return `${text.slice(0, Math.max(0, max - 1))}…`;
 }
 
 // plugins/sdlc-guard/policies/heredoc.ts
 var DATA_CONSUMERS = /* @__PURE__ */ new Set(["cat", "gh"]);
+var SQL_CLIENTS = /* @__PURE__ */ new Set(["psql", "mysql", "sqlite3"]);
 function operatorLine(input, at) {
   const start = input.lastIndexOf("\n", at - 1) + 1;
   const end = input.indexOf("\n", at);
@@ -38,6 +18,13 @@ function operatorLine(input, at) {
 function feedsDataConsumer(line) {
   if (/[|>`]|\$\(/.test(line)) return false;
   return DATA_CONSUMERS.has(line.trim().split(/\s+/)[0] ?? "");
+}
+function sqlClientOn(line) {
+  for (const word of line.split(/[\s;&|()<>]+/)) {
+    const name = word.replace(/["']/g, "").split("/").pop() ?? "";
+    if (SQL_CLIENTS.has(name)) return name;
+  }
+  return null;
 }
 function openHeredoc(input, at, readQuoted2) {
   let i = at + 2;
@@ -56,21 +43,34 @@ function openHeredoc(input, at, readQuoted2) {
     next = j;
   }
   if (delimiter === "") return null;
-  return { spec: { delimiter, stripTabs, data: feedsDataConsumer(operatorLine(input, at)) }, next };
+  const line = operatorLine(input, at);
+  const data = feedsDataConsumer(line);
+  return { spec: { delimiter, stripTabs, data, sqlClient: data ? null : sqlClientOn(line) }, next };
+}
+function scanBody(input, from, spec) {
+  let i = from;
+  while (i < input.length) {
+    const lineStart = i;
+    const end = input.indexOf("\n", i);
+    const line = input.slice(i, end === -1 ? input.length : end);
+    i = end === -1 ? input.length : end + 1;
+    if ((spec.stripTabs ? line.replace(/^\t+/, "") : line) === spec.delimiter) {
+      return { text: input.slice(from, lineStart), next: i };
+    }
+  }
+  return { text: input.slice(from), next: input.length };
 }
 function endHeredocLine(input, start, pending) {
   const specs = pending.splice(0);
-  if (specs.length === 0 || !specs.every((spec) => spec.data)) return start;
+  const sql = [];
   let i = start;
   for (const spec of specs) {
-    while (i < input.length) {
-      const end = input.indexOf("\n", i);
-      const line = input.slice(i, end === -1 ? input.length : end);
-      i = end === -1 ? input.length : end + 1;
-      if ((spec.stripTabs ? line.replace(/^\t+/, "") : line) === spec.delimiter) break;
-    }
+    const body = scanBody(input, i, spec);
+    i = body.next;
+    if (spec.sqlClient !== null) sql.push({ client: spec.sqlClient, text: body.text });
   }
-  return i;
+  const skipped = specs.length > 0 && specs.every((spec) => spec.data);
+  return { next: skipped ? i : start, sql };
 }
 
 // plugins/sdlc-guard/policies/command-parser.ts
@@ -103,6 +103,11 @@ function separatorAt(input, i) {
     return { value: "seq", width: 1 };
   }
   return null;
+}
+function pushHeredocEnd(tokens, input, start, pending) {
+  const end = endHeredocLine(input, start, pending);
+  for (const body of end.sql) tokens.push({ kind: "sql", client: body.client, text: body.text });
+  return end.next;
 }
 function tokenize(input) {
   const tokens = [];
@@ -144,7 +149,7 @@ function tokenize(input) {
       flush();
       tokens.push({ kind: "sep", value: sep.value });
       i += sep.width;
-      if (c === "\n") i = endHeredocLine(input, i, pending);
+      if (c === "\n") i = pushHeredocEnd(tokens, input, i, pending);
       continue;
     }
     if (isBlank(c) || c === "\r") {
@@ -171,11 +176,42 @@ function parseCommand(input) {
       argv.push(token.value);
       continue;
     }
+    if (token.kind === "sql") {
+      commands.push({ argv: [token.client, token.text], piped: false });
+      continue;
+    }
     endCommand();
     piped = token.value === "pipe";
   }
   endCommand();
   return commands;
+}
+
+// packages/core/src/paths.ts
+var STATE_DIR = ".agentic-mods";
+var PathGuardError = class extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "PathGuardError";
+  }
+};
+function normalizePath(input) {
+  let path = input.trim().replace(/\\/g, "/").replace(/\/{2,}/g, "/");
+  while (path.startsWith("./")) path = path.slice(2);
+  return path;
+}
+function isAbsolutePath(path) {
+  return path.startsWith("/") || /^[A-Za-z]:\//.test(path);
+}
+function hasParentSegment(path) {
+  return normalizePath(path).split("/").includes("..");
+}
+function stateRelativePath(relative) {
+  const path = normalizePath(relative);
+  if (path === "" || isAbsolutePath(path) || hasParentSegment(path)) {
+    throw new PathGuardError(`refusing a state path outside ${STATE_DIR}: ${relative}`);
+  }
+  return `${STATE_DIR}/${path}`;
 }
 
 // plugins/sdlc-guard/policies/classify.ts
@@ -197,7 +233,7 @@ function baseName(program) {
 function isAssignment(token) {
   return /^[A-Za-z_][A-Za-z0-9_]*=/.test(token);
 }
-function unwrap(argv) {
+function unwrap2(argv) {
   let rest = argv;
   let production = false;
   for (; ; ) {
@@ -215,7 +251,7 @@ function unwrap(argv) {
   }
 }
 function classifySimple(cmd, depth) {
-  const { argv, production } = unwrap(cmd.argv);
+  const { argv, production } = unwrap2(cmd.argv);
   const [program, ...args] = argv;
   if (program === void 0) return [];
   const name = baseName(program);
@@ -321,11 +357,20 @@ function classifyRm(args) {
   if (!recursive) return [];
   return [action("file.delete", "local", args.filter((a) => !a.startsWith("-")))];
 }
+var SHELL_ESCAPE = /\\!|(^|[;\n])\s*(system\s|\.shell\b|\.system\b)/i;
 function classifySql(args, production) {
   const text = args.join(" ");
-  if (!/\b(DROP\s+(TABLE|DATABASE|SCHEMA)|TRUNCATE)\b/i.test(text)) return [];
+  if (SHELL_ESCAPE.test(text)) return [action("shell.unparsed", "local")];
+  if (!destructiveSql(text)) return [];
   const prodTarget = production || /prod/i.test(text);
   return [action(prodTarget ? "db.mutate-production" : "db.mutate-dev", prodTarget ? "production" : "local")];
+}
+function destructiveSql(text) {
+  if (/\b(DROP\s+(TABLE|DATABASE|SCHEMA)|TRUNCATE)\b/i.test(text)) return true;
+  return text.split(";").some((statement) => /\bDELETE\s+FROM\b/i.test(statement) && !/\bWHERE\b/i.test(stripComments(statement)));
+}
+function stripComments(statement) {
+  return statement.replace(/--[^\n]*/g, " ").replace(/\/\*[\s\S]*?\*\//g, " ");
 }
 function classifyDbTask(args, production) {
   const task = args.find((a) => a.startsWith("db:"));
@@ -425,13 +470,17 @@ function decideBash(command, context = { interactive: true }) {
     if (evaluation.verdict === "require-approval") {
     }
   }
-  let pending = null;
+  let reason = null;
+  const detail = { categories: [], paths: [] };
   for (const action2 of classifyCommand(command)) {
     if (action2.category === "kit.human-only") continue;
     const evaluation = evaluateAction(action2, context);
-    if (evaluation.verdict === "require-approval") pending ??= `sdlc-guard: ${evaluation.reason}`;
+    if (evaluation.verdict !== "require-approval") continue;
+    reason ??= `sdlc-guard: ${evaluation.reason}`;
+    if (!detail.categories.includes(action2.category)) detail.categories.push(action2.category);
+    for (const path of action2.scope.paths) if (!detail.paths.includes(path)) detail.paths.push(path);
   }
-  return pending === null ? { kind: "allow" } : { kind: "ask", reason: pending };
+  return reason === null ? { kind: "allow" } : { kind: "ask", reason, detail };
 }
 
 // packages/core/src/command-policy.ts
@@ -683,10 +732,36 @@ function renderKitAction(action2, mode) {
   return lines.join("\n");
 }
 
-// packages/core/src/log.ts
-function truncate(text, max) {
-  if (text.length <= max) return text;
-  return `${text.slice(0, Math.max(0, max - 1))}…`;
+// packages/core/src/rfe-live.ts
+var KIT_CODE_MIN_VERSION = "1.14.0";
+var KIT_ORCHESTRATE_MIN_VERSION = "2.14.0";
+function kitVersionArgv() {
+  return ["kit", "--version"];
+}
+function compareVersions(a, b) {
+  const x = a.split(".").map(Number);
+  const y = b.split(".").map(Number);
+  for (let i = 0; i < 3; i++) {
+    const diff = (x[i] ?? 0) - (y[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+function checkKitVersion(exitCode, stdout, minVersion = KIT_CODE_MIN_VERSION, feature = "kit code") {
+  const version = exitCode === 0 ? parseKitVersion(stdout) : null;
+  if (version === null) {
+    return {
+      status: "unavailable",
+      message: "the Agentic SDLC Kit is not installed or not on PATH. Install it with: npm install -g @agentic-sdlc-kit/cli"
+    };
+  }
+  if (compareVersions(version, minVersion) < 0) {
+    return {
+      status: "unsupported",
+      message: `the installed Agentic SDLC Kit is ${version}; ${minVersion} or later is needed for ${feature}. Update with: npm install -g @agentic-sdlc-kit/cli`
+    };
+  }
+  return { status: "ok", version };
 }
 
 // mods/workflow-conductor/src/kit-run.ts
@@ -836,6 +911,14 @@ async function kitOrchestrate(launch, request) {
   if (request.trim().length === 0) {
     return { ok: false, message: "a request is required" };
   }
+  const version = await safeLaunch(launch, kitVersionArgv());
+  const check = checkKitVersion(
+    version.exitCode,
+    version.stdout,
+    KIT_ORCHESTRATE_MIN_VERSION,
+    "kit work orchestrate"
+  );
+  if (check.status !== "ok") return { ok: false, message: check.message };
   const result = await safeLaunch(launch, ["kit", "work", "orchestrate", request, "--json"]);
   if (result.exitCode !== 0) {
     return {
@@ -925,7 +1008,8 @@ var IDLE = {
   task: "",
   stage: "",
   status: "none",
-  blockers: []
+  blockers: [],
+  source: "kit"
 };
 var conductor = atom({ plugin: "workflow-conductor", key: "conductor" }, IDLE, {
   shape: "conductor-1"
@@ -962,7 +1046,8 @@ async function publishKit($, workflow, featureId, state) {
         task: featureId,
         stage: "",
         status: "active",
-        blockers: [state.message]
+        blockers: [state.message],
+        source: "kit"
       };
     }
     const action2 = state.action;
@@ -973,7 +1058,8 @@ async function publishKit($, workflow, featureId, state) {
       task: featureId,
       stage: action2.taskId !== void 0 ? `${action2.taskId} ${action2.phase ?? ""}`.trim() : action2.requiredAction,
       status: completed ? "completed" : "active",
-      blockers: [...action2.blockingQuestions]
+      blockers: [...action2.blockingQuestions],
+      source: "kit"
     };
   });
 }
@@ -1006,7 +1092,8 @@ async function kitAdvance($, stored, rest) {
   if (rest.length > 0) return "A kit run advances by itself. Run /workflow advance with no target.";
   const state = await currentKit($, stored.featureId);
   if (!state.ok) return state.message;
-  if (state.action.requiredAction === "run.completed") return `Kit run ${stored.featureId} is complete.`;
+  if (state.action.requiredAction === "run.completed")
+    return `Kit run ${stored.featureId} is complete.`;
   const mode = kitModeOf(stored.workflow) ?? "feature";
   const outcome = await runKitPhase(kitLaunch($), kitReadFile($), mode, state.action);
   const after = await currentKit($, stored.featureId);
@@ -1018,7 +1105,8 @@ ${after.ok ? renderKitAction(after.action, mode) : after.message}`;
 async function kitRunLoop($, stored) {
   const state = await currentKit($, stored.featureId);
   if (!state.ok) return state.message;
-  if (state.action.requiredAction === "run.completed") return `Kit run ${stored.featureId} is complete.`;
+  if (state.action.requiredAction === "run.completed")
+    return `Kit run ${stored.featureId} is complete.`;
   const mode = kitModeOf(stored.workflow) ?? "feature";
   const outcome = await runKitOrchestration(kitLaunch($), kitReadFile($), mode, stored.featureId);
   const after = await currentKit($, stored.featureId);
@@ -1088,6 +1176,11 @@ async function routeText($, rest) {
   }
   return lines.join("\n");
 }
+function formatLimitation(item) {
+  if (typeof item === "string") return item;
+  const text = item.description ?? "unspecified limitation";
+  return item.impact && item.impact !== "none" ? `${text} (${item.impact})` : text;
+}
 async function orchestrateText($, rest) {
   const request = rest.join(" ").trim();
   if (request === "") return "Usage: /workflow orchestrate <request>";
@@ -1100,25 +1193,26 @@ async function orchestrateText($, rest) {
     lines.push(`Intent: ${primary.kind ?? ""} (${((primary.confidence ?? 0) * 100).toFixed(0)}%)`);
   }
   if (result.intent?.desiredMaturity) lines.push("Maturity: " + result.intent.desiredMaturity);
-  if (result.intent?.autonomyCeiling) lines.push("Autonomy ceiling: " + result.intent.autonomyCeiling);
+  if (result.intent?.autonomyCeiling)
+    lines.push("Autonomy ceiling: " + result.intent.autonomyCeiling);
   if (result.intent?.riskCeiling) lines.push("Risk ceiling: " + result.intent.riskCeiling);
   lines.push("", "Context:");
   lines.push("  Artifacts: " + (result.context?.existingArtifacts?.length ?? 0));
   lines.push("  Capabilities: " + (result.context?.selectedCapabilities?.length ?? 0));
   const limitations = result.context?.limitations ?? [];
   lines.push("  Limitations: " + limitations.length);
-  for (const limitation of limitations) lines.push("    - " + limitation);
+  for (const limitation of limitations) lines.push("    - " + formatLimitation(limitation));
   lines.push("", "Plan:");
   const tasks = result.plan?.tasks ?? [];
   lines.push("  Tasks: " + tasks.length);
-  for (const task of tasks) lines.push(`    - ${task.id}: ${task.title ?? ""}`);
+  for (const task of tasks) lines.push(`    - ${task.id}: ${task.description ?? task.title ?? ""}`);
   return lines.join("\n");
 }
 function register(on) {
   on("session.start", async ($, e, next) => {
     await registerCommand($, {
       name: "workflow",
-      description: "Delivery workflow: /workflow start|status|advance|run"
+      description: "Delivery workflow: /workflow start|status|advance|run|route|orchestrate"
     });
     await registerCommand($, {
       name: "record",

@@ -22,6 +22,15 @@ export function toStrictness(mode: ModsMode): 'advisory' | 'enforced' {
 }
 
 /**
+ * The mode of the git gate. Trusted Kit config sets it, a repository file may only tighten it, and
+ * with no Kit setting it is `enforce` (D5). The Kit ships no setting for it yet, so it is always
+ * `enforce`, whatever `.agentic-mods/config.json` says. A constant, not a call to the Kit's
+ * `resolveCompletionGateMode`: that has no lightweight entry and would inline zod into every hooks
+ * bundle. A test holds this to the resolver's answer.
+ */
+export const GATE_MODE = 'enforce' as const;
+
+/**
  * The kit's policy decision for an operation. The mods map the kit's
  * verdict (ALLOW/ASK/DENY) to their host response; the kit is the
  * sole authority for the verdict.

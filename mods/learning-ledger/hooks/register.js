@@ -1,3 +1,9 @@
+// packages/core/src/log.ts
+function truncate(text, max) {
+  if (text.length <= max) return text;
+  return `${text.slice(0, Math.max(0, max - 1))}…`;
+}
+
 // packages/core/src/paths.ts
 var STATE_DIR = ".agentic-mods";
 var PathGuardError = class extends Error {
@@ -55,10 +61,10 @@ async function sha256Hex(text) {
   return hex;
 }
 
-// packages/core/src/log.ts
-function truncate(text, max) {
-  if (text.length <= max) return text;
-  return `${text.slice(0, Math.max(0, max - 1))}…`;
+// packages/core/src/origin.ts
+function personOnly(origin, command) {
+  if (origin?.kind === "composer" || origin?.kind === "bridge") return null;
+  return `${command}: only you can run this, because it loosens a gate or settles a record. Type it yourself.`;
 }
 
 // packages/core/src/records.ts
@@ -118,6 +124,10 @@ function register(on) {
   });
   on("command.run", { command: "lesson" }, async ($, e) => {
     const [subcommand = "check", ...rest] = e.args.trim().split(/\s+/).filter((word) => word.length > 0);
+    if (["approve", "reject", "retire"].includes(subcommand)) {
+      const refusal = personOnly(e.origin, `/lesson ${subcommand}`);
+      if (refusal !== null) return { text: refusal };
+    }
     const lessons = await loadLessons($);
     if (subcommand === "propose") {
       const body = rest.join(" ");
