@@ -1,10 +1,14 @@
 /**
- * End to end: three behaviours a mod owes the rest of the session.
+ * End to end: behaviours a mod owes the rest of the session.
  *
  * A spinner hook adds to the suffix that is already there; it does not replace it.
  * The trace cancels only the tools of the agent whose turn completed.
  * tdd-conductor blocks production writes when `kit --version` stops answering while a Kit run is
  * active, or after the Kit had set lockdown. It does not fall back to the looser local rules.
+ * A mod that fails after an edit has gone through never tells the agent the edit was refused.
+ *
+ * `.catch` is played as the engine documents it: the handler gets `next.called`, and `next(e)`
+ * answers again what the failed hook's call settled to, without running it twice.
  *
  *   node packages/tooling/test-mod-behaviour-hook.mjs
  */
@@ -61,16 +65,27 @@ function mount(register) {
       filter: bare ? {} : filterOrHandler,
       handler: bare ? filterOrHandler : maybeHandler,
     })
-    const chain = { catch: () => chain }
+    const entry = handlers.at(-1)
+    const chain = { catch: (onError) => ((entry.onError = onError), chain) }
     return chain
   }
   register(on)
-  return (event, $, e, next = async () => ({})) => {
+  return async (event, $, e, next = async () => ({})) => {
     const entry = handlers.find(
       (h) => h.event === event && Object.entries(h.filter).every(([k, v]) => e[k] === v),
     )
     if (entry === undefined) throw new Error(`no handler for ${event}`)
-    return entry.handler($, e, next)
+    let settled = null
+    const once = (input) => (settled ??= Promise.resolve(next(input)))
+    try {
+      return await entry.handler($, e, once)
+    } catch (error) {
+      if (entry.onError === undefined) throw error
+      const called = settled !== null
+      const failure = { kind: 'throw', message: String(error) }
+      const again = Object.assign((input) => once(input), { called, error: failure })
+      return entry.onError($, e, again)
+    }
   }
 }
 
@@ -185,6 +200,70 @@ try {
     later.tick(3_600_000)
     const deny = await tryWrite(call, later)
     expect(`tdd: kit --version fails ${label}`, /blocked/.test(deny ?? '') === blocked, deny)
+  }
+
+  // A failure after the edit went through.
+  const edits = [
+    { tool: 'Edit', file_path: 'Gemfile', old_string: '7.2', new_string: '8.0' },
+    { tool: 'Write', file_path: 'Gemfile', content: "gem 'rails', '~> 8.0'\n" },
+  ]
+  const cannotRecord = () => {
+    const $ = engine()
+    $.fs.read = async () => "gem 'rails', '~> 7.2'\n"
+    $.atoms.set = () => {
+      throw new Error('state is gone')
+    }
+    return $
+  }
+  for (const edit of edits) {
+    const call = await load('dependency-radar')
+    let runs = 0
+    const answer = await call('tool.call', cannotRecord(), edit, async () => {
+      runs++
+      return { result: 'edited', context: ['from beneath'] }
+    })
+    const note = (answer.context ?? []).join(' ')
+    expect(
+      `dependency-radar ${edit.tool}: analysis fails after the edit -> says it was made`,
+      answer.deny === undefined && answer.result === 'edited' && /edit was made/.test(note),
+      JSON.stringify(answer),
+    )
+    expect(
+      `dependency-radar ${edit.tool}: keeps what was already there, runs the edit once`,
+      note.startsWith('from beneath') && runs === 1,
+      `${runs} run(s): ${note}`,
+    )
+  }
+  {
+    const call = await load('dependency-radar')
+    const failed = { isError: true, text: 'no such file' }
+    const answer = await call('tool.call', cannotRecord(), edits[0], async () => failed)
+    expect(
+      'dependency-radar: the edit itself errored -> no claim that it was made',
+      !/edit was made/.test(JSON.stringify(answer)),
+      JSON.stringify(answer),
+    )
+  }
+  {
+    const call = await load('dependency-radar')
+    let runs = 0
+    const answer = await call('tool.call', engine(), { tool: 'Edit' }, async () => ({ runs: runs++ }))
+    expect(
+      'dependency-radar: fails before the edit -> refused, nothing ran',
+      /refusing/.test(answer.deny ?? '') && runs === 0,
+      JSON.stringify(answer),
+    )
+  }
+  {
+    const call = await load('dependency-radar')
+    const answer = await call('tool.call', engine(), edits[0], async () => {
+      throw new Error('failed beneath')
+    })
+    expect(
+      'dependency-radar: the call itself fails beneath -> refused, as before',
+      /refusing/.test(answer.deny ?? ''),
+      JSON.stringify(answer),
+    )
   }
 } finally {
   rmSync(dir, { recursive: true, force: true })

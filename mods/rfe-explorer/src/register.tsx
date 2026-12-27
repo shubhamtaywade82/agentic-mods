@@ -452,6 +452,7 @@ export function register(on: On): void {
       setup: await read($, setup),
       at: await $.clock.now(),
       rows: e.props.scroll?.bodyRows,
+      columns: e.props.bodyColumns,
     })
   })
 }
