@@ -37,7 +37,7 @@ claude plugin validate ./mods/guardian
 claude plugin test ./mods/guardian    # pattern tests + interception tests
 ```
 
-Requires Claude Code v2.1.339 or later.
+Requires Claude Code v2.1.358 or later.
 
 ## Install
 

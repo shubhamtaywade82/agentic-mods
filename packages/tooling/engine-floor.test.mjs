@@ -1,6 +1,6 @@
 /**
  * One minimum Claude Code version, the same in CI and in every document that states it.
- * Before 2.1.339 a `.catch` handler shares the failing hook's time budget.
+ * Before 2.1.358 a `.catch` handler shares the failing hook's time budget.
  *
  *   node --test packages/tooling/engine-floor.test.mjs
  */
@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { ROOT } from './lib/repo.mjs'
 
-const FLOOR = '2.1.339'
+const FLOOR = '2.1.358'
 const read = (...parts) => readFileSync(join(ROOT, ...parts), 'utf8')
 
 test('CI runs the floor and the latest release', () => {

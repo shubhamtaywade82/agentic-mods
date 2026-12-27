@@ -74,6 +74,6 @@ the pin and content stay consistent.
 ## Supported Claude Code versions
 
 The vendored plugin set is validated in CI against the declared Claude Code
-matrix (`.github/workflows/check.yml`, `claude` job: minimum `2.1.339` plus
+matrix (`.github/workflows/check.yml`, `claude` job: minimum `2.1.358` plus
 `latest`), including `claude plugin validate` for every vendored plugin via
 `packages/tooling/validate-mods.mjs` (plan E2 item 5).

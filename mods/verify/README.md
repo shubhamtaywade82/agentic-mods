@@ -55,7 +55,7 @@ claude plugin validate ./mods/verify
 claude plugin test ./mods/verify
 ```
 
-Requires Claude Code v2.1.339 or later.
+Requires Claude Code v2.1.358 or later.
 
 ## Install
 

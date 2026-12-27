@@ -21,7 +21,7 @@ claude plugin validate ./mods/design-patterns
 claude plugin test ./mods/design-patterns   # index + renderer tests
 ```
 
-Requires Claude Code v2.1.339 or later.
+Requires Claude Code v2.1.358 or later.
 
 ## Install
 
