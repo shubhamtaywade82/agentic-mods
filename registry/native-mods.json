@@ -9,7 +9,7 @@
     },
     {
       "name": "behavior-lock",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "description": "Captures the exported surface of TypeScript or JavaScript files before a refactoring, then compares it afterwards. Removed or changed exports fail the gate; added exports are reported as additive. The surface is read as text, not type-checked.",
       "types": "./types/index.d.ts",
       "path": "mods/behavior-lock"
@@ -32,14 +32,14 @@
     },
     {
       "name": "change-planner",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "description": "Records the change plan (objective, files, tests, risks) and turns it into a change contract. Publishes the plan gate for the delivery workflows.",
       "types": "./types/index.d.ts",
       "path": "mods/change-planner"
     },
     {
       "name": "ci-triage",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "description": "Classifies a CI failure log (compilation, unit, integration, flaky, infrastructure, credentials, lint, security, performance) and recommends the next action. It stops the loop when the cause is infrastructure or credentials, because more code edits cannot fix those.",
       "path": "mods/ci-triage"
     },
@@ -55,7 +55,7 @@
     },
     {
       "name": "command-guard",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "description": "Holds destructive shell commands for a decision, refuses the unsafe ones outright, and keeps secret files out of edits and reads.",
       "dependencies": [
         "incident-timeline"
@@ -71,28 +71,28 @@
     },
     {
       "name": "contract-compatibility-guard",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "description": "Runs the compatibility tools configured for this repository (OpenAPI diff, buf breaking, GraphQL inspector, Pact and similar) and records their results. It does not analyse schemas itself. Publishes the compatibility gate.",
       "types": "./types/index.d.ts",
       "path": "mods/contract-compatibility-guard"
     },
     {
       "name": "debug-timeline",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "description": "Records the commands run during debugging, the hypotheses proposed and their outcomes, and flags repeated commands so circular investigation is visible.",
       "types": "./types/index.d.ts",
       "path": "mods/debug-timeline"
     },
     {
       "name": "defect-protocol",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "description": "Tracks a defect from symptom to root cause to fix and regression test. A defect counts as reproduced only with a reproduction or a documented reason it cannot be reproduced. Publishes the defect gate.",
       "types": "./types/index.d.ts",
       "path": "mods/defect-protocol"
     },
     {
       "name": "dependency-radar",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "description": "Diffs direct dependencies when a manifest or lockfile is edited (added, removed, major-version changes), and reads scanner results saved under .agentic-mods/scans. It never contacts the network.",
       "types": "./types/index.d.ts",
       "path": "mods/dependency-radar"
@@ -135,7 +135,7 @@
     },
     {
       "name": "incident-timeline",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "description": "Records an incident as an append-only timeline, holds destructive commands for a typed code while it is open, and writes the postmortem.",
       "types": "./types/index.d.ts",
       "path": "mods/incident-timeline"
@@ -149,7 +149,7 @@
     },
     {
       "name": "learning-ledger",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "description": "Keeps repository lessons as reviewable records. A lesson is proposed, then approved by the person, and goes stale when a file it cites changes.",
       "path": "mods/learning-ledger"
     },
@@ -162,7 +162,7 @@
     },
     {
       "name": "migration-sentinel",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "description": "Reviews SQL and Rails ActiveRecord migration edits for destructive and table-locking changes, records the verdict for release readiness, and never executes SQL.",
       "types": "./types/index.d.ts",
       "path": "mods/migration-sentinel"
@@ -176,7 +176,7 @@
     },
     {
       "name": "mod-firewall",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "description": "Watches network requests and process launches made by other mods, enforces an allowlist, and keeps an audit trail.",
       "path": "mods/mod-firewall"
     },
@@ -188,7 +188,7 @@
     },
     {
       "name": "observability-verifier",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "description": "Checks the health endpoints configured in .agentic-mods/observability.json after a change, and publishes the observability gate. It makes GET requests only, through the host's network policy.",
       "types": "./types/index.d.ts",
       "path": "mods/observability-verifier"
@@ -243,7 +243,7 @@
     },
     {
       "name": "review-tracker",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "description": "Turns review findings into tracked records with a lifecycle and a required reason or evidence at each resolution. Unresolved high-severity findings fail the review gate.",
       "types": "./types/index.d.ts",
       "path": "mods/review-tracker"
@@ -270,27 +270,27 @@
     },
     {
       "name": "specification-guard",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "description": "Checks acceptance criteria are written as Given/When/Then scenarios with the non-functional sections. Publishes the specification gate for the delivery workflows.",
       "types": "./types/index.d.ts",
       "path": "mods/specification-guard"
     },
     {
       "name": "switchboard",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "description": "Warns when two sessions edit the same file at once, lists current file claims, and sends a message to another session only when the person asks.",
       "path": "mods/switchboard"
     },
     {
       "name": "task-orientation",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "description": "Keeps the goal, current task, blocker and next step visible in a pane, captured from the first prompt and set with commands.",
       "types": "./types/index.d.ts",
       "path": "mods/task-orientation"
     },
     {
       "name": "tdd-conductor",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "description": "Runs the RED, GREEN and REFACTOR cycle. RED counts only when the test fails for a behavioral reason. Inside a cycle, production edits wait for a verified RED; with no cycle in progress the Kit's write verdict advises instead of refusing (Kit ADR-0052), unless a Kit run is active or strictness is lockdown. Publishes the TDD gate.",
       "types": "./types/index.d.ts",
       "path": "mods/tdd-conductor"
@@ -316,7 +316,7 @@
     },
     {
       "name": "workflow-conductor",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "description": "Runs delivery workflows. Feature development and bug fixes are run by the Agentic SDLC Kit, which owns their state and evidence; this mod asks the kit what is next and runs the phase it names.",
       "types": "./types/index.d.ts",
       "path": "mods/workflow-conductor"
