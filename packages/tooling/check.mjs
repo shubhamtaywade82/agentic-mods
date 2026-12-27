@@ -55,6 +55,10 @@ const steps = [
     ['node', '--test', 'packages/tooling/engine-floor.test.mjs'],
   ],
   [
+    'release setup cannot publish to npm, go backwards or run a moving action',
+    ['node', '--test', 'packages/tooling/release-setup.test.mjs'],
+  ],
+  [
     'live panes end to end (running calls, clock, files, opening by itself)',
     ['node', 'packages/tooling/test-live-panes-hook.mjs'],
   ],
