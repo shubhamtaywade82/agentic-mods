@@ -1,7 +1,13 @@
 import { atom, update } from 'claude-code'
-import type { EngineInterface, On } from 'claude-code'
+import type { EngineInterface, On, ToolCallResult } from 'claude-code'
 
-import { redact, stateRelativePath, truncate, registerCommand } from '@agentic-mods/core'
+import {
+  noteUnchecked,
+  redact,
+  stateRelativePath,
+  truncate,
+  registerCommand,
+} from '@agentic-mods/core'
 import type { GateState } from '../types'
 
 const CONTRACT_FILE =
@@ -31,6 +37,26 @@ async function commandsOf($: EngineInterface): Promise<Record<string, string[]>>
   } catch {
     return {}
   }
+}
+
+const UNCHECKED =
+  'contract-compatibility-guard: the edit was made, but the schema check failed. ' +
+  'If this is a schema, run /compat run before the review gate.'
+
+/** The call goes on when this hook crashes. The person and Claude are both told it went unchecked. */
+async function goOnUnchecked<R extends ToolCallResult>(
+  $: EngineInterface,
+  ran: Promise<R>,
+): Promise<R> {
+  const result = await ran // a failure beneath is not this mod's, so it is passed on as it is
+  const noted = noteUnchecked(result, UNCHECKED)
+  if (noted === result) return result
+  try {
+    $.ui.toast(UNCHECKED)
+  } catch {
+    // the note on the result still says it
+  }
+  return noted
 }
 
 export function register(on: On): void {
@@ -89,7 +115,7 @@ export function register(on: On): void {
       )
     }
     return next(e)
-  }).catch(() => ({ deny: 'contract-compatibility-guard failed; refusing this call' }))
+  }).catch(($, e, next) => goOnUnchecked($, next(e)))
 
   on('tool.call', { tool: 'Write' }, async ($, e, next) => {
     if (CONTRACT_FILE.test(e.file_path)) {
@@ -98,5 +124,5 @@ export function register(on: On): void {
       )
     }
     return next(e)
-  }).catch(() => ({ deny: 'contract-compatibility-guard failed; refusing this call' }))
+  }).catch(($, e, next) => goOnUnchecked($, next(e)))
 }

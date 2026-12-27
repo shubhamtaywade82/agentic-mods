@@ -314,6 +314,12 @@ function diffDependencies(before, after) {
   return { added, removed, changed };
 }
 
+// packages/core/src/unchecked.ts
+function noteUnchecked(ran, note) {
+  if (ran.deny !== void 0 || ran.isError === true) return ran;
+  return { ...ran, context: [...ran.context ?? [], note] };
+}
+
 // mods/dependency-radar/src/register.tsx
 var IDLE = { verdict: "UNKNOWN", changes: [], scan: "no scan recorded" };
 var status = atom({ plugin: "dependency-radar", key: "status" }, IDLE, {
@@ -378,17 +384,26 @@ async function readScan($) {
   return summary;
 }
 var UNCHECKED = "dependency-radar: the edit was made, but checking it for dependency changes failed. Review this manifest change by hand.";
-function unchecked(ran) {
-  if (ran.deny !== void 0 || ran.isError === true) return ran;
-  return { ...ran, context: [...ran.context ?? [], UNCHECKED] };
-}
-var REFUSAL = "dependency-radar failed; refusing this call";
-async function afterFailure(ran) {
+async function markUnchecked($, path) {
   try {
-    return unchecked(await ran);
+    await update($, status, (state) => ({
+      ...state,
+      verdict: state.verdict === "FAIL" ? "FAIL" : "UNKNOWN",
+      changes: [`${path}: not checked; review it by hand`, ...state.changes].slice(0, 50)
+    }));
   } catch {
-    return { deny: REFUSAL };
   }
+}
+async function goOnUnchecked($, path, ran) {
+  const result = await ran;
+  const noted = noteUnchecked(result, UNCHECKED);
+  if (noted === result) return result;
+  await markUnchecked($, path);
+  try {
+    $.ui.toast(UNCHECKED);
+  } catch {
+  }
+  return noted;
 }
 function register(on) {
   on("session.start", async ($, e, next) => {
@@ -406,7 +421,7 @@ function register(on) {
     const ran = await next(e);
     if (ran.deny === void 0) await analyse($, path, before, await readOrNull($, path));
     return ran;
-  }).catch((_$, e, next) => next.called ? afterFailure(next(e)) : { deny: REFUSAL });
+  }).catch(($, e, next) => goOnUnchecked($, e.file_path, next(e)));
   on("tool.call", { tool: "Write" }, async ($, e, next) => {
     const path = normalizePath(e.file_path);
     if (!isManifestFile(path)) return next(e);
@@ -414,7 +429,7 @@ function register(on) {
     const ran = await next(e);
     if (ran.deny === void 0) await analyse($, path, before, await readOrNull($, path));
     return ran;
-  }).catch((_$, e, next) => next.called ? afterFailure(next(e)) : { deny: REFUSAL });
+  }).catch(($, e, next) => goOnUnchecked($, e.file_path, next(e)));
 }
 export {
   register

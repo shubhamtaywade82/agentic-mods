@@ -78,13 +78,19 @@ test('dependency-radar warns when a Gemfile edit introduces a major Rails versio
   expect(toasts.some((msg) => msg.includes('major change to rails'))).toBe(true)
 })
 
-test('dependency-radar fails closed when the Edit hook throws (T1.5m)', async ($, on) => {
+test('dependency-radar warns and lets the edit in when its own check crashes', async ($, on) => {
   stubEngine(on)
-  on('tool.call', () => {
-    throw new Error('simulated crash')
+  // A test hook that throws is skipped, so the state write is refused to make the mod's own call fail.
+  on('state.set', () => ({ deny: 'simulated crash' }))
+  on('tool.call', () => ({ result: 'ok' }))
+  const res = await $.tool.call({
+    tool: 'Edit',
+    file_path: 'package.json',
+    old_string: 'a',
+    new_string: 'b',
   })
-  const res = (await $.tool
-    .call({ tool: 'Edit', file_path: 'package.json', old_string: 'a', new_string: 'b' })
-    .catch((r: unknown) => r)) as { deny?: string }
-  expect(res?.deny).toContain('dependency-radar failed')
+  expect((res as { deny?: string }).deny).toBeUndefined()
+  expect(JSON.stringify((res as { context?: unknown }).context ?? [])).toContain(
+    'dependency-radar: ',
+  )
 })

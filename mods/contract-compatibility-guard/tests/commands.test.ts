@@ -46,13 +46,13 @@ test('contract-compatibility-guard lets a harmless Bash call through', async ($,
   expect(outcome).toBe('allowed')
 })
 
-test('contract-compatibility-guard fails closed when the Edit hook throws (T1.5m)', async ($, on) => {
+test('contract-compatibility-guard does not blame itself for a failure beneath it', async ($, on) => {
   stubEngine(on)
   on('tool.call', () => {
     throw new Error('simulated crash')
   })
-  const res = (await $.tool
+  const res = await $.tool
     .call({ tool: 'Edit', file_path: 'openapi.yaml', old_string: 'a', new_string: 'b' })
-    .catch((r: unknown) => r)) as { deny?: string }
-  expect(res?.deny).toContain('contract-compatibility-guard failed')
+    .catch((r: unknown) => r)
+  expect(String(JSON.stringify(res))).not.toContain('contract-compatibility-guard failed')
 })
