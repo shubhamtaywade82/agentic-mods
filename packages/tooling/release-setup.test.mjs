@@ -19,10 +19,15 @@ test('neither package can be published to npm', () => {
 })
 
 test('release-please starts no lower than the newest version in the changelog', () => {
-  const released = [...read('CHANGELOG.md').matchAll(/^## \[?(\d+\.\d+\.\d+)/gm)].map((match) => match[1])
+  const released = [...read('CHANGELOG.md').matchAll(/^## \[?(\d+\.\d+\.\d+)/gm)].map(
+    (match) => match[1],
+  )
   const newest = released.sort(compare).at(-1)
   const manifest = json('.release-please-manifest.json')['.']
-  assert.ok(compare(manifest, newest) >= 0, `manifest ${manifest} is lower than changelog ${newest}`)
+  assert.ok(
+    compare(manifest, newest) >= 0,
+    `manifest ${manifest} is lower than changelog ${newest}`,
+  )
   assert.equal(json('package.json').version, manifest, 'package.json and the manifest differ')
 })
 
