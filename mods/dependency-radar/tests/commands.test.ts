@@ -80,9 +80,8 @@ test('dependency-radar warns when a Gemfile edit introduces a major Rails versio
 
 test('dependency-radar warns and lets the edit in when its own check crashes', async ($, on) => {
   stubEngine(on)
-  on('state.set', () => {
-    throw new Error('simulated crash')
-  })
+  // A test hook that throws is skipped, so the state write is refused to make the mod's own call fail.
+  on('state.set', () => ({ deny: 'simulated crash' }))
   on('tool.call', () => ({ result: 'ok' }))
   const res = await $.tool.call({
     tool: 'Edit',

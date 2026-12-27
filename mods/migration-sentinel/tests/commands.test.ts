@@ -71,9 +71,8 @@ test('/migration check detects destructive ActiveRecord DSL in db/migrate/*.rb',
 
 test('migration-sentinel warns and lets the write in when its own check crashes', async ($, on) => {
   stubEngine(on)
-  on('state.set', () => {
-    throw new Error('simulated crash')
-  })
+  // A test hook that throws is skipped, so the state write is refused to make the mod's own call fail.
+  on('state.set', () => ({ deny: 'simulated crash' }))
   let ran = false
   on('tool.call', () => {
     ran = true
