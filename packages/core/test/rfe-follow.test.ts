@@ -16,6 +16,7 @@ import {
   settleAnswer,
   shareRows,
   touchFollowed,
+  wrappedRows,
   type FollowState,
 } from '../src/rfe-follow'
 import { impactOf, type ImpactSnapshot } from '../src/rfe-snapshot'
@@ -169,6 +170,33 @@ test('health is ok only when the kit says the analyzer answers', () => {
     { status: 'unavailable', message: 'spawn rails-ai-context ENOENT' },
   )
   assert.equal(parseKitCodeHealth(0, envelope({ status: 'ok', result: {} })).status, 'failed')
+})
+
+test('a wrapped text takes the rows its words need', () => {
+  assert.equal(wrappedRows('', 10), 1)
+  assert.equal(wrappedRows('one two', 7), 1)
+  assert.equal(wrappedRows('one two', 6), 2)
+  assert.equal(wrappedRows('aaaa bbbb cccc', 9), 2)
+  assert.equal(wrappedRows('a'.repeat(25), 10), 3)
+  assert.equal(wrappedRows(`ab ${'c'.repeat(20)} d`, 10), 4)
+})
+
+test("the provider's reason for not reading the checkout is kept, bounded and on one line", () => {
+  const reasonOf = (...unverifiedRisks: string[]) =>
+    answerFrom({ ...impact(), unverifiedRisks }).unread
+  const tail =
+    " Rails Flow Explorer can't tell what changed here, so it builds every answer afresh."
+  assert.equal(
+    reasonOf('Dynamic dispatch.', `Git was stopped before it finished.${tail}`),
+    'Git was stopped before it finished.',
+  )
+  const long =
+    reasonOf(`Git could not read it: \u001b[31mbad\nline ${'x'.repeat(900)}.${tail}`) ?? ''
+  assert.match(long, /^Git could not read it: \[31mbad line x+…$/)
+  assert.ok(long.length <= 300)
+  assert.equal(reasonOf(`Git said \u202eno\u200b.${tail}`), 'Git said no.')
+  assert.equal(reasonOf('Git history was not read.', `Something else.${tail}`), undefined)
+  assert.equal('unread' in answerFrom(impact()), false)
 })
 
 test('an answer keeps its counts, a few labelled rows, and says when the provider cut a list', () => {
