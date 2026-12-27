@@ -16,7 +16,7 @@ jobs:
       release_created: ${{ steps.release.outputs.release_created }}
       tag_name: ${{ steps.release.outputs.tag_name }}
     steps:
-      - uses: googleapis/release-please-action@v5
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         id: release
         with:
           config-file: release-please-config.json
@@ -40,7 +40,7 @@ jobs:
         run: |
           tar czf agentic-mods-${{ needs.release-please.outputs.tag_name }}.tar.gz mods packages dist 2>/dev/null || tar czf agentic-mods-${{ needs.release-please.outputs.tag_name }}.tar.gz mods packages
       - name: Upload to release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ needs.release-please.outputs.tag_name }}
           files: agentic-mods-*.tar.gz
