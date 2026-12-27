@@ -86,5 +86,7 @@ test('migration-sentinel warns and lets the write in when its own check crashes'
   })
   expect((res as { deny?: string }).deny).toBeUndefined()
   expect(ran).toBe(true)
-  expect(JSON.stringify((res as { context?: unknown }).context ?? [])).toContain('migration-sentinel: ')
+  expect(JSON.stringify((res as { context?: unknown }).context ?? [])).toContain(
+    'migration-sentinel: ',
+  )
 })

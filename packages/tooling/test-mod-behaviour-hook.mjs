@@ -29,7 +29,11 @@ export async function update($, a, fn) { $.atoms?.set(a, fn(await read($, a))) }
 `
 
 /** A fake engine. `kit` answers the three Kit commands tdd-conductor runs. */
-function engine({ kit = () => ({ exitCode: 127, stdout: '' }), runFiles = {}, store = new Map() } = {}) {
+function engine({
+  kit = () => ({ exitCode: 127, stdout: '' }),
+  runFiles = {},
+  store = new Map(),
+} = {}) {
   let now = 1_700_000_000_000
   return {
     atoms: new Map(),
@@ -133,7 +137,9 @@ try {
     )
     expect(
       `spinner: ${mod} keeps the suffix already there`,
-      typeof seen === 'string' && seen.startsWith(' · other mod') && seen.length > ' · other mod'.length,
+      typeof seen === 'string' &&
+        seen.startsWith(' · other mod') &&
+        seen.length > ' · other mod'.length,
       JSON.stringify(seen),
     )
   }
@@ -179,18 +185,27 @@ try {
     }
     return { exitCode: 1, stdout: '' }
   }
-  const tryWrite = async (call, $) => (await call('tool.call', $, write, async () => ({ ok: true })))?.deny
+  const tryWrite = async (call, $) =>
+    (await call('tool.call', $, write, async () => ({ ok: true })))?.deny
 
   {
     const call = await load('tdd-conductor')
     const runFiles = { 'r1.json': JSON.stringify({ tasks: { t1: { phase: 'red' } } }) }
     const deny = await tryWrite(call, engine({ kit: broken, runFiles }))
-    expect('tdd: kit --version fails with a run active -> write denied', /blocked/.test(deny ?? ''), deny)
+    expect(
+      'tdd: kit --version fails with a run active -> write denied',
+      /blocked/.test(deny ?? ''),
+      deny,
+    )
   }
   {
     const call = await load('tdd-conductor')
     const deny = await tryWrite(call, engine({ kit: broken }))
-    expect('tdd: kit --version fails with no run and no lockdown -> local rules', !/blocked/.test(deny ?? ''), deny)
+    expect(
+      'tdd: kit --version fails with no run and no lockdown -> local rules',
+      !/blocked/.test(deny ?? ''),
+      deny,
+    )
   }
   for (const [label, mode, blocked] of [
     ['after the Kit set lockdown -> write denied', 'lockdown', true],

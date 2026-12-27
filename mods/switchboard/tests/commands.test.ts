@@ -55,7 +55,12 @@ test('switchboard warns and lets the edit in when it cannot claim the file', asy
     ran = true
     return { result: 'ok' }
   })
-  const res = await $.tool.call({ tool: 'Edit', file_path: 'src/app.ts', old_string: 'a', new_string: 'b' })
+  const res = await $.tool.call({
+    tool: 'Edit',
+    file_path: 'src/app.ts',
+    old_string: 'a',
+    new_string: 'b',
+  })
   expect((res as { deny?: string }).deny).toBeUndefined()
   expect(ran).toBe(true)
   expect(JSON.stringify((res as { context?: unknown }).context ?? [])).toContain('switchboard: ')

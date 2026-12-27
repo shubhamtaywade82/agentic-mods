@@ -77,6 +77,12 @@ var CONFIG_PATH = `${STATE_DIR}/config.json`;
 // packages/core/src/hash.ts
 var encoder = new TextEncoder();
 
+// packages/core/src/unchecked.ts
+function noteUnchecked(ran, note) {
+  if (ran.deny !== void 0 || ran.isError === true) return ran;
+  return { ...ran, context: [...ran.context ?? [], note] };
+}
+
 // mods/contract-compatibility-guard/src/register.tsx
 var CONTRACT_FILE = /(openapi|swagger)[^/]*\.(ya?ml|json)$|\.proto$|schema\.graphql$|asyncapi[^/]*\.(ya?ml|json)$/i;
 var IDLE = { verdict: "UNKNOWN", phase: "none", reason: "no compatibility check run" };
@@ -96,6 +102,17 @@ async function commandsOf($) {
   } catch {
     return {};
   }
+}
+var UNCHECKED = "contract-compatibility-guard: the edit was made, but the schema check failed. If this is a schema, run /compat run before the review gate.";
+async function goOnUnchecked($, ran) {
+  const result = await ran;
+  const noted = noteUnchecked(result, UNCHECKED);
+  if (noted === result) return result;
+  try {
+    $.ui.toast(UNCHECKED);
+  } catch {
+  }
+  return noted;
 }
 function register(on) {
   on("session.start", async ($, e, next) => {
@@ -151,7 +168,7 @@ ${result.stderr}`).split("\n").slice(-6).join("\n");
       );
     }
     return next(e);
-  }).catch(() => ({ deny: "contract-compatibility-guard failed; refusing this call" }));
+  }).catch(($, e, next) => goOnUnchecked($, next(e)));
   on("tool.call", { tool: "Write" }, async ($, e, next) => {
     if (CONTRACT_FILE.test(e.file_path)) {
       $.ui.toast(
@@ -159,7 +176,7 @@ ${result.stderr}`).split("\n").slice(-6).join("\n");
       );
     }
     return next(e);
-  }).catch(() => ({ deny: "contract-compatibility-guard failed; refusing this call" }));
+  }).catch(($, e, next) => goOnUnchecked($, next(e)));
 }
 export {
   register

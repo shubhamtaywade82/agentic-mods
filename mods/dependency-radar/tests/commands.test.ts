@@ -84,7 +84,14 @@ test('dependency-radar warns and lets the edit in when its own check crashes', a
     throw new Error('simulated crash')
   })
   on('tool.call', () => ({ result: 'ok' }))
-  const res = await $.tool.call({ tool: 'Edit', file_path: 'package.json', old_string: 'a', new_string: 'b' })
+  const res = await $.tool.call({
+    tool: 'Edit',
+    file_path: 'package.json',
+    old_string: 'a',
+    new_string: 'b',
+  })
   expect((res as { deny?: string }).deny).toBeUndefined()
-  expect(JSON.stringify((res as { context?: unknown }).context ?? [])).toContain('dependency-radar: ')
+  expect(JSON.stringify((res as { context?: unknown }).context ?? [])).toContain(
+    'dependency-radar: ',
+  )
 })

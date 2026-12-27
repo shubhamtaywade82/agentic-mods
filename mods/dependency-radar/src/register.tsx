@@ -9,6 +9,7 @@ import {
   stateRelativePath,
   truncate,
   registerCommand,
+  noteUnchecked,
 } from '@agentic-mods/core'
 import type { RadarStatus } from '../types'
 
@@ -94,26 +95,35 @@ const UNCHECKED =
   'dependency-radar: the edit was made, but checking it for dependency changes failed. ' +
   'Review this manifest change by hand.'
 
-/** Says the check is missing. A call that was refused or errored changed nothing to report. */
-function unchecked<R extends ToolCallResult>(ran: R): R {
-  if (ran.deny !== undefined || ran.isError === true) return ran
-  return { ...ran, context: [...(ran.context ?? []), UNCHECKED] }
+/** A check that did not run must not leave the last PASS standing. */
+async function markUnchecked($: EngineInterface, path: string): Promise<void> {
+  try {
+    await update($, status, (state) => ({
+      ...state,
+      verdict: state.verdict === 'FAIL' ? ('FAIL' as const) : ('UNKNOWN' as const),
+      changes: [`${path}: not checked; review it by hand`, ...state.changes].slice(0, 50),
+    }))
+  } catch {
+    // the notice and the note on the result still say it
+  }
 }
 
-const REFUSAL = 'dependency-radar failed; refusing this call'
-
-/**
- * The answer when the hook fails after the call went on. If the call settled with a result, the
- * failure was here, so that result stands with a note. If the call itself failed, it is refused.
- */
-async function afterFailure<R extends ToolCallResult>(
+/** The call goes on when this hook crashes. The person and Claude are both told it went unchecked. */
+async function goOnUnchecked<R extends ToolCallResult>(
+  $: EngineInterface,
+  path: string,
   ran: Promise<R>,
-): Promise<R | { deny: string }> {
+): Promise<R> {
+  const result = await ran // a failure beneath is not this mod's, so it is passed on as it is
+  const noted = noteUnchecked(result, UNCHECKED)
+  if (noted === result) return result
+  await markUnchecked($, path)
   try {
-    return unchecked(await ran)
+    $.ui.toast(UNCHECKED)
   } catch {
-    return { deny: REFUSAL }
+    // the note on the result still says it
   }
+  return noted
 }
 
 export function register(on: On): void {
@@ -134,7 +144,7 @@ export function register(on: On): void {
     const ran = await next(e)
     if (ran.deny === undefined) await analyse($, path, before, await readOrNull($, path))
     return ran
-  }).catch((_$, e, next) => (next.called ? afterFailure(next(e)) : { deny: REFUSAL }))
+  }).catch(($, e, next) => goOnUnchecked($, e.file_path, next(e)))
 
   on('tool.call', { tool: 'Write' }, async ($, e, next) => {
     const path = normalizePath(e.file_path)
@@ -143,5 +153,5 @@ export function register(on: On): void {
     const ran = await next(e)
     if (ran.deny === undefined) await analyse($, path, before, await readOrNull($, path))
     return ran
-  }).catch((_$, e, next) => (next.called ? afterFailure(next(e)) : { deny: REFUSAL }))
+  }).catch(($, e, next) => goOnUnchecked($, e.file_path, next(e)))
 }
