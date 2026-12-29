@@ -107,8 +107,8 @@ describe('sdlc-guard: human-only kit commands', () => {
   })
 
   test('rule 9a: a human-only kit command is refused headless with its reason; interactively it asks', () => {
-    // Kit ADR-0040 / PORT-10 says Bash never prompts for a human-only operation. The pinned Kit 2.19.1
-    // asks interactively, so this test asserts the pin. That conflict with the ADR is not resolved here.
+    // Kit ADR-0040 decision 3: an interactive host must ask the human before a human-only Bash command;
+    // a non-interactive host denies it. The pinned Kit 2.19.1 does both, so this test asserts the pin.
     const headless = decideBash('kit accept-changes', HEADLESS)
     assert.equal(headless.kind, 'deny')
     assert.match(headless.kind === 'deny' ? headless.reason : '', /kit\.human-only/)
