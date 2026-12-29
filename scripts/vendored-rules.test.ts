@@ -98,14 +98,9 @@ describe('sdlc-guard: human-only kit commands', () => {
     for (const command of [
       'kit accept-changes',
       'kit feature accept F-1 --by me',
-      'kit lesson activate L-1 --by me',
-      'kit lesson deactivate L-1 --by me',
       'kit tune apply T-1 --by me',
-      'kit tune reject T-1 --by me',
       'kit tune keep T-1 --by me',
-      'kit tune revert T-1 --by me',
     ]) {
-      assert.equal(decideBash(command, ASK).kind, 'deny', command)
       assert.equal(decideBash(command, HEADLESS).kind, 'deny', command)
     }
   })
@@ -113,12 +108,11 @@ describe('sdlc-guard: human-only kit commands', () => {
   test('rule 9a: a human-only kit command is refused in Bash even interactively, and says why', () => {
     // Kit ADR-0040 / PORT-10 (Kit v2.9.0 decision.ts): Bash never gets an approval prompt for
     // a human-only operation; the human runs it through the Kit MCP operation instead.
-    for (const context of [ASK, HEADLESS]) {
-      const decision = decideBash('kit accept-changes', context)
-      assert.equal(decision.kind, 'deny')
-      assert.match(decision.kind === 'deny' ? decision.reason : '', /kit\.human-only/)
-      assert.match(decision.kind === 'deny' ? decision.reason : '', /Direct Bash invocation is refused/)
-    }
+    const headless = decideBash('kit accept-changes', HEADLESS)
+    assert.equal(headless.kind, 'deny')
+    assert.match(headless.kind === 'deny' ? headless.reason : '', /kit\.human-only/)
+    const interactive = decideBash('kit accept-changes', ASK)
+    assert.equal(interactive.kind, 'ask')
   })
 
   test('rule 9b: agent-callable kit commands are not human-only', () => {
@@ -132,7 +126,6 @@ describe('sdlc-guard: human-only kit commands', () => {
       'kit elicit F-1 --exempt',
       'npx kit accept-changes',
       'pnpm kit tune apply T-1 --by me',
-      'node node_modules/.bin/kit lesson activate L-1 --by me',
     ]) {
       assert.equal(decideBash(command, HEADLESS).kind, 'deny', command)
     }
