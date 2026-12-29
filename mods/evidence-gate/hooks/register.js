@@ -1,7 +1,7 @@
 // mods/evidence-gate/src/register.tsx
 import { atom, read, update } from "claude-code";
 
-// node_modules/.pnpm/@agentic-sdlc-kit+core@2.15.0/node_modules/@agentic-sdlc-kit/core/dist/evidence/checks.js
+// node_modules/.pnpm/@agentic-sdlc-kit+core@2.19.1/node_modules/@agentic-sdlc-kit/core/dist/evidence/checks.js
 var RANKED = ["PASS", "STALE", "UNKNOWN", "FAIL"];
 var RANK = {
   PASS: 0,
@@ -54,7 +54,7 @@ function overallEvidenceVerdict(statuses) {
   return worstEvidenceVerdict(statuses.map((status2) => status2.verdict));
 }
 
-// node_modules/.pnpm/@agentic-sdlc-kit+core@2.15.0/node_modules/@agentic-sdlc-kit/core/dist/evidence/strength.js
+// node_modules/.pnpm/@agentic-sdlc-kit+core@2.19.1/node_modules/@agentic-sdlc-kit/core/dist/evidence/strength.js
 var PROXY_NOTE = "a mutation score is a proxy for test strength, not proof of correctness";
 function unknown(reason) {
   return { verdict: "UNKNOWN", score: null, threshold: null, tool: null, reason };
@@ -138,10 +138,10 @@ function evaluateStrengthFreshness(input) {
   return { verdict: "PASS", reason: input.verdict.reason };
 }
 
-// node_modules/.pnpm/@agentic-sdlc-kit+contracts@2.15.0/node_modules/@agentic-sdlc-kit/contracts/dist/control-plane/autonomy-vocabulary.js
+// node_modules/.pnpm/@agentic-sdlc-kit+contracts@2.19.1/node_modules/@agentic-sdlc-kit/contracts/dist/control-plane/autonomy-vocabulary.js
 var NEVER_DOWNGRADABLE = ["POL-08", "POL-09", "POL-10"];
 
-// node_modules/.pnpm/@agentic-sdlc-kit+core@2.15.0/node_modules/@agentic-sdlc-kit/core/dist/autonomy/decide.js
+// node_modules/.pnpm/@agentic-sdlc-kit+core@2.19.1/node_modules/@agentic-sdlc-kit/core/dist/autonomy/decide.js
 var RISK_LADDER = {
   read: "R0",
   write: "R1",
@@ -154,7 +154,7 @@ var RISK_LADDER = {
   "broad-refactor": "R2",
   // Hosts sent commits and pull requests as `push` before spec v1.1.0, so both
   // keep push's band: splitting the kinds changes the audit record, not who may
-  // act. A lower band for a local commit is a separate decision (REG-015).
+  // act. REG-015 kept them there and lets the approval be a standing one (ADR-0061).
   // All three are POL-06-gated (see below).
   commit: "R3",
   push: "R3",
@@ -1116,6 +1116,30 @@ var CHECKS = ["build", "test", "lint", "typecheck", "security"];
 function isCheckName(value) {
   return typeof value === "string" && CHECKS.includes(value);
 }
+
+// plugins/sdlc-guard/policies/key-guard.ts
+var MAX_TEXT_LENGTH = 128 * 1024;
+var KIT = "agentic-sdlc-kit";
+var KEYS = "keys";
+var ROOT = String.raw`(?:(?<![\w.-])\.config|XDG_CONFIG_HOME\b[^\s/]{0,40}|\.\w{0,8}[*?[{][^\s/]{0,40})\}?`;
+var REACHES_KEYS = String.raw`(?:\/?(?![\w./-])` + String.raw`|\/(?!config\.yml(?![\w./*?[{$-]))(?:(?!${KIT})[^\s;|&()<>,])*[*?[{$${"`"}])`;
+var RELATIVE_START = String.raw`(?:^|[^\w./@~-]|[)}*?\]${"`"}]\/|\$(?!HOME\/)\w+\/)(?:\.\/)*`;
+var GLOB_PATH = String.raw`([^\s/;|&<>()=]*[*?[{$][^\s/;|&<>()=]*)((?:\/[^\s/;|&<>()=]*)*)`;
+var ALWAYS_DENIED = [
+  new RegExp(String.raw`${KIT}\/${KEYS}(?![\w.-])`, "i"),
+  new RegExp(String.raw`completion-verdict\.key(?![\w-])`, "i"),
+  new RegExp(String.raw`${ROOT}\/${KIT}${REACHES_KEYS}`, "i")
+];
+var NAMES_ROOT = new RegExp(String.raw`${ROOT}\/?(?![\w./-])`, "i");
+var RELATIVE_KIT = new RegExp(RELATIVE_START + KIT + REACHES_KEYS, "i");
+var ENTERS_ROOT_CHILD = new RegExp(String.raw`(?:\bcd|\bpushd|-C)\s+[^\s;|&]*${ROOT}\/\w`, "i");
+var PARENT_KIT = new RegExp(String.raw`\.\.\/${KIT}${REACHES_KEYS}`, "i");
+var ROOT_GLOB = new RegExp(String.raw`${ROOT}\/${GLOB_PATH}`, "gi");
+var RELATIVE_GLOB = new RegExp(
+  String.raw`(?:^|[\s;|&<>()=])(?:\$\w+\/|\$\{\w+\}\/)?(?:\.\/)*${GLOB_PATH}`,
+  "gi"
+);
+var IS_ROOT = new RegExp(String.raw`(?:^|\/)\$?\{?${ROOT}\/*$`, "i");
 
 // packages/core/src/firewall-allowances.ts
 var ALLOWANCE_KEYS = ["allowHosts", "allowProcesses", "allowEnv", "allowSockets"];

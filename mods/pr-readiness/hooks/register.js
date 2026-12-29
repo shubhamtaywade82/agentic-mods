@@ -1,7 +1,7 @@
 // mods/pr-readiness/src/register.tsx
 import { atom, read } from "claude-code";
 
-// node_modules/.pnpm/@agentic-sdlc-kit+core@2.15.0/node_modules/@agentic-sdlc-kit/core/dist/evidence/checks.js
+// node_modules/.pnpm/@agentic-sdlc-kit+core@2.19.1/node_modules/@agentic-sdlc-kit/core/dist/evidence/checks.js
 var RANKED = ["PASS", "STALE", "UNKNOWN", "FAIL"];
 var RANK = {
   PASS: 0,
@@ -26,6 +26,30 @@ function worstVerdict(verdicts) {
 
 // packages/core/src/paths.ts
 var STATE_DIR = ".agentic-mods";
+
+// plugins/sdlc-guard/policies/key-guard.ts
+var MAX_TEXT_LENGTH = 128 * 1024;
+var KIT = "agentic-sdlc-kit";
+var KEYS = "keys";
+var ROOT = String.raw`(?:(?<![\w.-])\.config|XDG_CONFIG_HOME\b[^\s/]{0,40}|\.\w{0,8}[*?[{][^\s/]{0,40})\}?`;
+var REACHES_KEYS = String.raw`(?:\/?(?![\w./-])` + String.raw`|\/(?!config\.yml(?![\w./*?[{$-]))(?:(?!${KIT})[^\s;|&()<>,])*[*?[{$${"`"}])`;
+var RELATIVE_START = String.raw`(?:^|[^\w./@~-]|[)}*?\]${"`"}]\/|\$(?!HOME\/)\w+\/)(?:\.\/)*`;
+var GLOB_PATH = String.raw`([^\s/;|&<>()=]*[*?[{$][^\s/;|&<>()=]*)((?:\/[^\s/;|&<>()=]*)*)`;
+var ALWAYS_DENIED = [
+  new RegExp(String.raw`${KIT}\/${KEYS}(?![\w.-])`, "i"),
+  new RegExp(String.raw`completion-verdict\.key(?![\w-])`, "i"),
+  new RegExp(String.raw`${ROOT}\/${KIT}${REACHES_KEYS}`, "i")
+];
+var NAMES_ROOT = new RegExp(String.raw`${ROOT}\/?(?![\w./-])`, "i");
+var RELATIVE_KIT = new RegExp(RELATIVE_START + KIT + REACHES_KEYS, "i");
+var ENTERS_ROOT_CHILD = new RegExp(String.raw`(?:\bcd|\bpushd|-C)\s+[^\s;|&]*${ROOT}\/\w`, "i");
+var PARENT_KIT = new RegExp(String.raw`\.\.\/${KIT}${REACHES_KEYS}`, "i");
+var ROOT_GLOB = new RegExp(String.raw`${ROOT}\/${GLOB_PATH}`, "gi");
+var RELATIVE_GLOB = new RegExp(
+  String.raw`(?:^|[\s;|&<>()=])(?:\$\w+\/|\$\{\w+\}\/)?(?:\.\/)*${GLOB_PATH}`,
+  "gi"
+);
+var IS_ROOT = new RegExp(String.raw`(?:^|\/)\$?\{?${ROOT}\/*$`, "i");
 
 // packages/core/src/util.ts
 function errorMessage(error) {

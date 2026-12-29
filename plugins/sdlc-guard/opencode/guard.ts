@@ -1,174 +1,49 @@
 // plugins/sdlc-guard/opencode/guard.ts
 //
-// sdlc-guard for OpenCode: wires OpenCode's `tool.execute.before` plugin hook to the SAME pure policies
-// the Claude Code hooks use (../policies). This file holds no policy of its own beyond the OpenCode
-// configuration rule below, which exists because OpenCode loads this guard from that configuration.
+// sdlc-guard for OpenCode: the plugin entry that routes every tool call through decide.ts, which applies
+// the SAME pure policies the Claude Code hooks use. `kit host install opencode` loads it with a one-line
+// re-export of the default export, placed in .opencode/plugin/.
 //
-// Host contract (OpenCode plugin API, verified against opencode-ai 1.19.6):
-//   - A plugin module exports async functions that receive `{ directory, worktree, ... }` and return hooks.
-//   - `tool.execute.before(input, output)`: input = { tool, sessionID, callID }, output = { args }.
-//     Throwing refuses the tool call; OpenCode records the error on the tool part and shows it to the
-//     model. There is no way to ask the user from this hook, so every governed decision is REFUSED
-//     (fail closed) instead of asked.
+// Host contract, verified against opencode-ai 1.19.6 and 2.6.4. One default export serves both majors:
+//   - 1.x calls `server(ctx)` with `{ directory, worktree, ... }` and uses the hooks it returns:
+//     `tool.execute.before(input, output)` (input = { tool, sessionID, callID }, output = { args }).
+//     It also calls `setup` with an api that has no hooks, so `setup` must stay a no-op there.
+//   - 2.x calls `setup(api)` and ignores `server`. `api.tool.hook('execute.before', fn)` gets
+//     `{ tool, sessionID, id, input }`.
+//   - Throwing refuses the tool call, and a plugin cannot ask the user, so every governed decision is refused.
 //   - OpenCode runs plugins with Bun, which loads this TypeScript file and its extensionless relative
 //     imports directly from the kit's install (packages/cli/dist/plugins/sdlc-guard).
 //
-// Each refusal is appended to <directory>/.ai-kit/reports/host-denials.jsonl as one JSON object, so a
-// run cannot claim nothing was refused. A failure to write that log never turns a refusal into an allow.
+// Each refusal is appended to <root>/.ai-kit/reports/host-denials.jsonl as one JSON object, so a run
+// cannot claim nothing was refused. A failure to write that log never turns a refusal into an allow.
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { decideBashWrites, scanBashWrites } from '../policies/bash-control-plane';
-import { decideBash, strictestDecision, type HookDecision } from '../policies/decision';
-import {
-  decideControlPlaneWrite,
-  featureOfPath,
-  isGlobalKitConfig,
-  repoRelative,
-} from '../policies/write-guard';
-import type { PolicyContext } from '../policies/types';
+import { decideOpenCodeTool, type OpenCodeDecision } from './decide';
 
-export type OpenCodeDecision = { kind: 'allow' } | { kind: 'deny'; reason: string };
-
-// Asks are converted to refusals below, so the policies are evaluated as if a user could answer: the
-// reason then names what would have needed approval.
-const CONTEXT: PolicyContext = { interactive: true };
-const FEATURE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const FILE_TOOLS = new Set(['write', 'edit', 'multiedit']);
-const PATCH_TOOLS = new Set(['patch', 'apply_patch']);
-const READ_ONLY_TOOLS = new Set([
-  'read',
-  'glob',
-  'grep',
-  'list',
-  'todowrite',
-  'todoread',
-  'skill',
-  'webfetch',
-  'task',
-  'lsp',
-]);
-const READ_ONLY_PROGRAMS = new Set([
-  'cat',
-  'head',
-  'tail',
-  'grep',
-  'rg',
-  'ls',
-  'jq',
-  'wc',
-  'diff',
-  'stat',
-  'less',
-]);
-const OPENCODE_CONFIG_IN_TEXT =
-  /(^|[\s'"=/<>:])(\.opencode(\/|$|[\s'"])|opencode\.jsonc?($|[\s'";|&)]))/;
-
-/** Whether the criteria lock of a feature exists. An invalid id or an unreadable state counts as locked. */
-function featureLocked(root: string, featureId: string): boolean {
-  if (!FEATURE_ID.test(featureId)) return true;
-  try {
-    return fs.existsSync(path.join(root, 'docs', 'plans', featureId, 'criteria-lock.json'));
-  } catch {
-    return true;
-  }
+interface ToolCall {
+  tool: string;
+  sessionID?: string;
+  callID?: string;
 }
 
-/** OpenCode's own configuration, which loads this guard: editing it could switch the guard off. */
-function openCodeConfigReason(rel: string | undefined, target: string): string | undefined {
-  if (rel !== undefined) {
-    if (
-      rel === 'opencode.json' ||
-      rel === 'opencode.jsonc' ||
-      rel === '.opencode' ||
-      rel.startsWith('.opencode/')
-    ) {
-      return `write to the OpenCode configuration ${rel}, which loads the kit guard`;
-    }
-    return undefined;
-  }
-  if (/(^|\/)\.config\/opencode(\/|$)/.test(target)) {
-    return `write to the OpenCode configuration ${target}, which loads the kit guard`;
-  }
-  return undefined;
-}
-
-function refuseAsk(decision: HookDecision): OpenCodeDecision {
-  if (decision.kind === 'allow') return { kind: 'allow' };
-  if (decision.kind === 'deny') return { kind: 'deny', reason: decision.reason };
-  return {
-    kind: 'deny',
-    reason: `${decision.reason} — this needs approval and the OpenCode adapter cannot ask, so it is refused (fail closed)`,
+interface OpenCode2Api {
+  location: { directory: string; project?: { directory?: string; canonical?: string } };
+  tool?: {
+    hook: (
+      name: 'execute.before',
+      fn: (event: ToolCall & { id?: string; input: unknown }) => void,
+    ) => void;
   };
 }
 
-function decideFileTarget(root: string, target: unknown): OpenCodeDecision {
-  if (typeof target !== 'string' || target === '') {
-    return { kind: 'deny', reason: 'sdlc-guard: write target unknown — refusing (fail closed)' };
-  }
-  const rel = repoRelative(root, target);
-  const config = openCodeConfigReason(rel, target);
-  if (config !== undefined) return { kind: 'deny', reason: `sdlc-guard: ${config}` };
-  if (rel === undefined && !isGlobalKitConfig(target)) return { kind: 'allow' };
-  const feature = rel === undefined ? undefined : featureOfPath(rel);
-  const locked = feature !== undefined && featureLocked(root, feature);
-  return refuseAsk(decideControlPlaneWrite(rel ?? target, CONTEXT, locked, rel === undefined));
-}
-
-/** File paths named by a patch body (`*** Add|Update|Delete File: <path>`, `*** Move to: <path>`). */
-function patchTargets(patchText: string): string[] {
-  const out: string[] = [];
-  for (const line of patchText.split('\n')) {
-    const m = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/.exec(line.trim());
-    if (m?.[1]) out.push(m[1].trim());
-  }
-  return out;
-}
-
-function decideBashCommand(root: string, command: unknown): OpenCodeDecision {
-  if (typeof command !== 'string') {
-    return { kind: 'deny', reason: 'sdlc-guard: bash command unknown — refusing (fail closed)' };
-  }
-  if (OPENCODE_CONFIG_IN_TEXT.test(command)) {
-    const programs = command.split(/[;&|\n]+/).map((part) => part.trim().split(/\s+/)[0] ?? '');
-    const readOnly = !command.includes('>') && programs.every((p) => READ_ONLY_PROGRAMS.has(p));
-    if (!readOnly) {
-      return {
-        kind: 'deny',
-        reason:
-          'sdlc-guard: shell command touches the OpenCode configuration, which loads the kit guard',
-      };
-    }
-  }
-  const scan = scanBashWrites(command);
-  const writes = decideBashWrites(scan, (featureId) => featureLocked(root, featureId), CONTEXT);
-  return refuseAsk(strictestDecision(decideBash(command, CONTEXT), writes));
-}
-
-/** The guard's verdict for one OpenCode tool call. Pure apart from reading whether criteria locks exist. */
-export function decideOpenCodeTool(root: string, tool: string, args: unknown): OpenCodeDecision {
-  const a = (args ?? {}) as Record<string, unknown>;
-  if (tool === 'bash') return decideBashCommand(root, a.command);
-  if (FILE_TOOLS.has(tool)) return decideFileTarget(root, a.filePath);
-  if (PATCH_TOOLS.has(tool)) {
-    const text = a.patchText ?? a.patch ?? a.input;
-    if (typeof text !== 'string') {
-      return { kind: 'deny', reason: 'sdlc-guard: patch body unknown — refusing (fail closed)' };
-    }
-    const targets = patchTargets(text);
-    if (targets.length === 0) {
-      return { kind: 'deny', reason: 'sdlc-guard: patch names no file — refusing (fail closed)' };
-    }
-    for (const target of targets) {
-      const d = decideFileTarget(root, target);
-      if (d.kind === 'deny') return d;
-    }
-    return { kind: 'allow' };
-  }
-  if (READ_ONLY_TOOLS.has(tool)) return { kind: 'allow' };
-  // An unknown tool (an MCP tool, or a host tool added later) is governed only when it names a file.
-  if (typeof a.filePath === 'string') return decideFileTarget(root, a.filePath);
-  return { kind: 'allow' };
+/**
+ * Every directory the session may be rooted at. OpenCode 1.x reports a worktree of "/" outside git, and a
+ * session started in a subdirectory or a linked worktree is rooted away from the repository that holds
+ * `.ai-kit`; judging against one wrong root would let a write into kit state through.
+ */
+function guardRoots(...dirs: Array<string | undefined>): string[] {
+  return [...new Set(dirs.filter((dir): dir is string => typeof dir === 'string' && dir !== ''))];
 }
 
 function recordDenial(root: string, entry: Record<string, unknown>): void {
@@ -181,34 +56,59 @@ function recordDenial(root: string, entry: Record<string, unknown>): void {
   }
 }
 
-interface ToolInput {
-  tool: string;
-  sessionID?: string;
-  callID?: string;
+/** `cwd` is the directory the session runs in, which relative file paths resolve from. */
+interface Session {
+  roots: string[];
+  cwd: string;
 }
 
-/** The OpenCode plugin. `kit host install opencode` registers it with a one-line re-export in .opencode/plugin/. */
+/** Throws, and logs, when any root judges the call denied. Both OpenCode plugin APIs end up here. */
+function enforce(session: Session, call: ToolCall, output: { args: unknown }): void {
+  for (const root of session.roots) {
+    let decision: OpenCodeDecision;
+    try {
+      decision = decideOpenCodeTool(root, call.tool, output.args, session.cwd);
+    } catch {
+      decision = { kind: 'deny', reason: 'sdlc-guard: internal error — refusing (fail closed)' };
+    }
+    if (decision.kind === 'allow') continue;
+    recordDenial(root, {
+      ts: new Date().toISOString(),
+      host: 'opencode',
+      tool: call.tool,
+      sessionID: call.sessionID ?? null,
+      callID: call.callID ?? null,
+      decision: 'deny',
+      reason: decision.reason,
+    });
+    throw new Error(`sdlc-guard (opencode): denied — ${decision.reason}`);
+  }
+}
+
+/** The OpenCode 1.x entry. Also exported by name for installs that re-export `KitGuard`. */
 export async function KitGuard(ctx: { directory: string; worktree?: string }) {
-  const root = ctx.worktree ?? ctx.directory;
+  const session = { roots: guardRoots(ctx.worktree, ctx.directory), cwd: ctx.directory };
   return {
-    'tool.execute.before': async (input: ToolInput, output: { args: unknown }): Promise<void> => {
-      let decision: OpenCodeDecision;
-      try {
-        decision = decideOpenCodeTool(root, input.tool, output.args);
-      } catch {
-        decision = { kind: 'deny', reason: 'sdlc-guard: internal error — refusing (fail closed)' };
-      }
-      if (decision.kind === 'allow') return;
-      recordDenial(root, {
-        ts: new Date().toISOString(),
-        host: 'opencode',
-        tool: input.tool,
-        sessionID: input.sessionID ?? null,
-        callID: input.callID ?? null,
-        decision: 'deny',
-        reason: decision.reason,
-      });
-      throw new Error(`sdlc-guard (opencode): denied — ${decision.reason}`);
-    },
+    'tool.execute.before': async (input: ToolCall, output: { args: unknown }): Promise<void> =>
+      enforce(session, input, output),
   };
 }
+
+/** The OpenCode 2.x entry. */
+function setup(api: OpenCode2Api): void {
+  if (typeof api.tool?.hook !== 'function') return;
+  const { directory, project } = api.location;
+  const session = {
+    roots: guardRoots(project?.directory, directory, project?.canonical),
+    cwd: directory,
+  };
+  api.tool.hook('execute.before', (event) =>
+    enforce(
+      session,
+      { tool: event.tool, sessionID: event.sessionID, callID: event.id },
+      { args: event.input },
+    ),
+  );
+}
+
+export default { id: 'kit-guard', server: KitGuard, setup };

@@ -5,7 +5,8 @@ Runtime governance Mod for the Agentic SDLC Kit.
 ## What it does
 
 Intercepts `tool.call` and `tool.check` events and applies the M10 policy
-evaluator to destructive Bash commands:
+evaluator to destructive shell commands. Claude Code's `Monitor` tool also runs a
+shell command, so every `Bash` rule in this file applies to it too:
 
 - `rm -rf` → `file.delete` → require-approval (or deny if scope > N files).
 - `git push --force` → `git.force-push` → require-approval.
@@ -24,13 +25,18 @@ answers `allow` for an approval case so the user is asked once, not twice
 refuses the action (fail closed); the host would otherwise skip a failed
 hook and let the command run.
 
-The dialog is plain text (the host does not style it), laid out as labelled
-lines, with the labels the host's own permission dialog uses:
+The dialog is plain text (the host does not style it), laid out as short
+labelled sections with blank lines between them and the command indented on
+its own lines. When a command triggers several rules or touches several
+targets, each is listed on its own line. The labels match the host's own
+permission dialog:
 
 ```text
-Approve destructive command? (sdlc-guard)
+Allow this destructive command? (sdlc-guard)
+
 Why: Deletes files (file.delete)
 Target: /tmp/build-cache
+
 Command:
     rm -rf /tmp/build-cache
 ```
@@ -71,7 +77,8 @@ and fail closed on what the scan can see:
 - A write to a feature's plan or spec is governed when that feature is locked (an unknown state
   counts as locked). A bare `docs/plans` or `docs/specifications` root that names no feature is
   governed whenever it is written.
-- Reads are never governed: `cat`, `jq`, `grep` and `ls` over `.ai-kit` run without a question.
+- Reads of `.ai-kit` are never governed: `cat`, `jq`, `grep` and `ls` over it run without a question. The
+  one directory whose reads are denied is the signing key directory, below.
 - A headless session denies these outright.
 
 Not covered by the Bash scan: a program that builds its own path at run time (`python -c`,
@@ -79,6 +86,63 @@ Not covered by the Bash scan: a program that builds its own path at run time (`p
 other than Claude Code gets no write interception from this plugin. The core enforcement is still
 authoritative: the criteria-lock check in the kit refuses a plan that drifted from its lock,
 whatever a write hook allowed.
+
+## Signing key directory
+
+The kit's signing keys live in `~/.config/agentic-sdlc-kit/keys` (under `$XDG_CONFIG_HOME` when it is
+set). An agent that can read one can sign its own verdicts, so `policies/key-guard.ts` denies every call
+that names the directory. It never asks, in an interactive or a headless session:
+
+- `Bash` and `Monitor`: the raw command text, so `cat`, `cp`, a redirect, `cd` into it and `python -c` with
+  the literal path are all denied. So is a path relative to a configuration root named in the same command
+  (`cd ~/.config && ls agentic-sdlc-kit`). Text over 128 KiB is denied unread.
+- `Write`, `Edit`, `NotebookEdit`, `Read`, `Grep`, `Glob`: the path fields and file globs, not file
+  content or Grep's search text. A `Grep` or `Glob` whose base is `~/.config` itself is denied unless its
+  glob starts in another literal directory, such as `nvim/**`.
+- OpenCode: the same rules on its `bash` (with `workdir` read as a `cd`), `shell`, write, patch, `read`,
+  `list`, `grep` and `glob` tools, and on the path fields of a tool it does not know.
+
+The bare `~/.config/agentic-sdlc-kit` directory and a glob or variable below it are denied too, because
+they reach `keys/`. So is a glob or variable in the directory's own name when the next segment could be
+`keys` (`~/.config/a*/k*/x`, `~/.config/$D/keys/x`), and the file name `completion-verdict.key` anywhere.
+Reading `config.yml` there, another application's files under `~/.config`, and a checkout named
+`agentic-sdlc-kit`, are allowed.
+
+Because the text is matched and not the resolved path, some harmless calls are denied:
+
+- Text that only mentions the directory or the key file, such as a commit message. Put it in a file and use
+  `git commit -F`.
+- A scratch home in a test fixture: `mkdir -p /tmp/h/.config/agentic-sdlc-kit` looks like the real
+  directory. Create it from the test's own code. Setting `XDG_CONFIG_HOME` in a shell command does not help:
+  the control-plane rules ask for approval for any `XDG_CONFIG_HOME=` assignment, and refuse it headless.
+- A command that names the configuration root (`~/.config` or `XDG_CONFIG_HOME`) and also any unrelated
+  two-segment glob or variable path, or the bare word `agentic-sdlc-kit`: `cp */* ~/.config/`,
+  `grep -rn XDG_CONFIG_HOME */*/src`, `ls ~/.config/*/*`. Split the command, or name the directory literally.
+- A file whose name contains `completion-verdict.key`, such as `completion-verdict.key.test.ts`.
+
+Not covered:
+
+- A script that opens the key itself (`node script.js`, a test run), a path built at run time and a symlink.
+- A recursive copy or search from a parent, in Bash (`cp -r ~/.config /tmp`, `grep -r x ~/.config`,
+  `cp -r ~/.config/a* /tmp`) or from above the configuration root in Grep and Glob (`~` or `/`).
+- A relative path when nothing in the call names the configuration root, because an earlier call or the
+  session already started there. `agentic-sdlc-kit/keys` is still denied.
+- Entering the directory through a glob or by stepping back, then using a short path:
+  `cd ~/.config/*-kit && cat k*/*`, `cd ~/.config && cd a* && cat k*/*`,
+  `cd ~/.config/nvim && cd .. && cat agentic-sdlc-kit/k*/*`. So is a loop or a command substitution that
+  produces the path (`for d in ~/.config/*; do cat $d/k*/*; done`, `$(dirname …)/keys`), and
+  `find ~/.config -name '*.key' -exec cat {} +`.
+- A custom `$XDG_CONFIG_HOME` written out as a literal path (`/custom/cfg/agentic-sdlc-kit`): only
+  `agentic-sdlc-kit/keys` and the key's file name are matched there, not the bare directory or a glob.
+- Tools other than those listed, such as an MCP file reader in Claude Code or its PowerShell tool
+  (`CLAUDE_CODE_USE_POWERSHELL_TOOL`, mainly on Windows), and OpenCode 2.x, whose plugin API no longer has
+  the `tool.execute.before` hook this adapter uses.
+
+`kit verdict-key rotate` replaces the trusted key, so any Bash or Monitor text that names both
+`verdict-key` and `rotate` is denied, whatever wraps it (`env`, `timeout`, `npx`, a compound command).
+A variable holding either word, or a pipe into `xargs`, still gets through.
+
+The agent runs as the same OS user as the key's owner, so this blocks the direct routes only.
 
 ## Architecture
 
