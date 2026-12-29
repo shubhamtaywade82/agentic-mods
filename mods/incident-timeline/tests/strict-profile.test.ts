@@ -100,6 +100,30 @@ test('during an incident, an ordinary command runs without a question', async ($
   expect(host.questions.length).toBe(0)
 })
 
+test('during an incident, a Kit human-only command is refused without a question', async ($, on) => {
+  const host = stubEngine(on, typedCode)
+  await incident($, 'open inc-1 outage')
+  expect(await denied($, 'kit accept-changes')).toBe(true)
+  expect(host.questions.length).toBe(0)
+  expect(host.ran).toEqual([])
+})
+
+test('during an incident, a Kit human-only command behind a destructive one is refused without a question', async ($, on) => {
+  const host = stubEngine(on, typedCode)
+  await incident($, 'open inc-1 outage')
+  expect(await denied($, 'rm -rf build && kit accept-changes')).toBe(true)
+  expect(host.questions.length).toBe(0)
+  expect(host.ran).toEqual([])
+})
+
+test('during an incident, a Kit command that is not human-only is not refused as human-only', async ($, on) => {
+  const host = stubEngine(on)
+  await incident($, 'open inc-1 outage')
+  expect(await denied($, 'kit feature accept F-1 --by me')).toBe(false)
+  expect(host.questions.length).toBe(0)
+  expect(host.ran).toEqual(['kit feature accept F-1 --by me'])
+})
+
 test('closing the incident ends the hold', async ($, on) => {
   const host = stubEngine(on)
   await incident($, 'open inc-1 outage')

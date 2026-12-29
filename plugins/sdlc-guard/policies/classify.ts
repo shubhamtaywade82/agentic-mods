@@ -97,7 +97,6 @@ function shortFlagLetters(args: string[]): Set<string> {
 const KIT_HUMAN_ONLY_COMMANDS = new Set(['accept-changes', 'bootstrap', 'mod-profile']);
 const KIT_HUMAN_ONLY: ReadonlyArray<readonly [string, string | null]> = [
   ['approvals', 'add'],
-  ['feature', 'accept'],
   ['lesson', 'encode'],
   ['tune', 'apply'],
   ['tune', 'keep'],

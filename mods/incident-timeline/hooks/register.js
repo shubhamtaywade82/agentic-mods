@@ -1448,6 +1448,9 @@ function incidentHold(command) {
   if (top?.level === "always-block") return { kind: "deny", reason: top.reason };
   const kit = decideBash(command, { interactive: true });
   if (kit.kind === "deny") return { kind: "deny", reason: kit.reason };
+  if (kit.kind === "ask" && kit.detail?.categories.includes("kit.human-only")) {
+    return { kind: "deny", reason: "a Kit human-only operation is refused during an incident" };
+  }
   const reasons = dangers.map((hit) => hit.reason);
   if (kit.kind === "ask") reasons.push(kit.reason);
   return reasons.length === 0 ? { kind: "allow" } : { kind: "confirm", reason: reasons.join("; ") };
