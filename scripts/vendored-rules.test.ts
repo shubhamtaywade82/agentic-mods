@@ -94,10 +94,11 @@ describe('sdlc-guard: control-plane writes through Bash', () => {
 })
 
 describe('sdlc-guard: human-only kit commands', () => {
-  test('rule 9: accept-changes, feature accept, lesson and tune decisions need a human', () => {
+  test('rule 9: accept-changes and tune decisions need a human', () => {
+    // `kit feature accept` is not human-only in the pinned Kit 2.19.1 and is not made so here: the
+    // vendored guard follows the pin, and the Mods policy does not add a rule the pin does not have.
     for (const command of [
       'kit accept-changes',
-      'kit feature accept F-1 --by me',
       'kit tune apply T-1 --by me',
       'kit tune keep T-1 --by me',
     ]) {
@@ -105,9 +106,9 @@ describe('sdlc-guard: human-only kit commands', () => {
     }
   })
 
-  test('rule 9a: a human-only kit command is refused in Bash even interactively, and says why', () => {
-    // Kit ADR-0040 / PORT-10 (Kit v2.9.0 decision.ts): Bash never gets an approval prompt for
-    // a human-only operation; the human runs it through the Kit MCP operation instead.
+  test('rule 9a: a human-only kit command is refused headless with its reason; interactively it asks', () => {
+    // Kit ADR-0040 / PORT-10 says Bash never prompts for a human-only operation. The pinned Kit 2.19.1
+    // asks interactively, so this test asserts the pin. That conflict with the ADR is not resolved here.
     const headless = decideBash('kit accept-changes', HEADLESS)
     assert.equal(headless.kind, 'deny')
     assert.match(headless.kind === 'deny' ? headless.reason : '', /kit\.human-only/)
