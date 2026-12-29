@@ -17,6 +17,11 @@ export function incidentHold(command: string): IncidentHold {
 
   const kit = decideBash(command, { interactive: true })
   if (kit.kind === 'deny') return { kind: 'deny', reason: kit.reason }
+  // The pinned Kit asks for human-only operations in interactive Bash. During an incident that
+  // question is not a hold: a typed code must never unlock a Kit human-only operation.
+  if (kit.kind === 'ask' && kit.detail?.categories.includes('kit.human-only')) {
+    return { kind: 'deny', reason: 'a Kit human-only operation is refused during an incident' }
+  }
 
   const reasons = dangers.map((hit) => hit.reason)
   if (kit.kind === 'ask') reasons.push(kit.reason)
