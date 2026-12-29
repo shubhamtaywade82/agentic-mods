@@ -9,6 +9,8 @@ export type Grant = {
   readonly commands?: readonly string[]
   /** The mod also runs the commands this operator file declares, exactly as declared. */
   readonly commandsIn?: CommandFile
+  /** The mod runs `node -e` only with its two vendored approval scripts, whose exact text the tests pin. */
+  readonly nodeScripts?: true
   /** The mod also reaches the hosts `observability.json` declares. */
   readonly declaredHosts?: true
 }
@@ -68,6 +70,9 @@ export const GRANTS: Readonly<Record<string, Grant>> = {
       'kit code health --project <word>',
     ],
   },
+  // Kit 2.19.1 sdlc-guard: its feature-lock probe, and the two approval scripts it runs with `node -e`.
+  // Those scripts are the only `node -e` it starts; the test pins their bytes by SHA-256.
+  'sdlc-guard': { commands: ['test -e <paths>'], nodeScripts: true },
   'secret-guard': {
     commands: [
       'git diff',
@@ -164,7 +169,8 @@ export function declaredHosts(parsed: unknown): string[] {
 
 /**
  * Whether a grant covers this launch. A declared command must match word for word; `tdd-conductor`
- * alone adds one test path, which may not be an option.
+ * alone adds one test path, which may not be an option. A `node -e` script is never matched here:
+ * `nodeScripts` names the vendored scripts, and the tests pin their exact text.
  */
 export function grantCovers(
   grant: Grant,
