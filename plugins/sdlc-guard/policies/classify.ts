@@ -94,44 +94,58 @@ function shortFlagLetters(args: string[]): Set<string> {
 
 // Mirrors HUMAN_ONLY_REGISTRY in packages/cli/src/application/human-only.ts.
 // The sync test (plugins/sdlc-guard/tests) fails when they drift.
-const KIT_HUMAN_ONLY_COMMANDS = new Set(['accept-changes']);
+const KIT_HUMAN_ONLY_COMMANDS = new Set(['accept-changes', 'bootstrap', 'mod-profile']);
 const KIT_HUMAN_ONLY: ReadonlyArray<readonly [string, string | null]> = [
-  ['feature', 'accept'],
-  ['lesson', 'activate'],
-  ['lesson', 'deactivate'],
+  ['approvals', 'add'],
+  ['lesson', 'encode'],
   ['tune', 'apply'],
-  ['tune', 'reject'],
   ['tune', 'keep'],
-  ['tune', 'revert'],
 ];
 // Flag-gated entries (the `flag` field in the CLI registry): human-only only
 // when the flag appears anywhere in the argv, because the positional after
 // `elicit` is a feature id, not a subcommand.
-const KIT_HUMAN_ONLY_FLAGS: ReadonlyArray<readonly [string, string]> = [['elicit', '--exempt']];
+const KIT_HUMAN_ONLY_FLAGS: ReadonlyArray<readonly [string, string]> = [
+  ['elicit', '--exempt'],
+  ['verdict-key', 'rotate'],
+  ['config', 'init'],
+];
 
-/** args[0] is the kit command; args[1], when a bare word, narrows it to a subcommand. */
+/** Picks words as the CLI dispatcher does, so every spelling the CLI would run is seen. */
 function isKitHumanOnly(args: string[]): boolean {
-  const [cmd, maybeSub] = args as [string | undefined, string | undefined];
+  const words = args.filter((a) => !a.startsWith('-'));
+  const cmd = words[0];
   if (cmd === undefined) return false;
   if (KIT_HUMAN_ONLY_COMMANDS.has(cmd)) return true;
-  if (
-    maybeSub !== undefined &&
-    !maybeSub.startsWith('-') &&
-    KIT_HUMAN_ONLY.some((pair) => pair[0] === cmd && pair[1] === maybeSub)
-  ) {
-    return true;
-  }
+  const sub = words.find((word) => word !== cmd);
+  if (KIT_HUMAN_ONLY.some(([c, s]) => c === cmd && s === sub)) return true;
   return KIT_HUMAN_ONLY_FLAGS.some(([c, flag]) => c === cmd && args.includes(flag));
 }
 
 // Runners that forward their argv to the kit CLI: `npx kit …`, `pnpm kit …`, `node …/bin/kit …`. The kit
 // name can sit at any argv position, so each position that names the binary is checked.
 const KIT_RUNNERS = new Set(['npx', 'bunx', 'pnpm', 'yarn', 'npm', 'bun', 'node', 'tsx', 'ts-node']);
-const KIT_CLI_ENTRY = 'packages/cli/dist/index.js';
+const KIT_CLI_ENTRIES = ['packages/cli/dist/index.js', '@agentic-sdlc-kit/cli/dist/index.js'];
+const KIT_CLI_PACKAGE = /^@agentic-sdlc-kit\/cli(@.+)?$/;
 
 function isKitBinary(token: string): boolean {
-  const name = baseName(token);
-  return name === 'kit' || name === 'agentic-sdlc-kit' || token.endsWith(KIT_CLI_ENTRY);
+  // A runner accepts `name@version`, which still runs the kit.
+  const name = baseName(token).replace(/@.*$/, '');
+  if (name === 'kit' || name === 'agentic-sdlc-kit') return true;
+  return KIT_CLI_ENTRIES.some((entry) => token.endsWith(entry)) || KIT_CLI_PACKAGE.test(token);
+}
+
+/** Returns the kit CLI argv for a single plain or runner-wrapped command, else null. */
+export function extractKitArgv(command: string): string[] | null {
+  const parsed = parseCommand(command);
+  if (parsed.length !== 1) return null;
+  const { argv } = unwrap(parsed[0]!.argv);
+  const [program, ...args] = argv;
+  if (program === undefined) return null;
+  const name = baseName(program);
+  if (name === 'kit' || name === 'agentic-sdlc-kit') return args;
+  if (!KIT_RUNNERS.has(name)) return null;
+  const idx = args.findIndex((token) => isKitBinary(token));
+  return idx >= 0 ? args.slice(idx + 1) : null;
 }
 
 /** A runner invocation that reaches a human-only kit subcommand, however the runner was spelled. */

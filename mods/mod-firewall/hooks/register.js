@@ -344,31 +344,34 @@ function shortFlagLetters(args) {
   }
   return letters;
 }
-var KIT_HUMAN_ONLY_COMMANDS = /* @__PURE__ */ new Set(["accept-changes"]);
+var KIT_HUMAN_ONLY_COMMANDS = /* @__PURE__ */ new Set(["accept-changes", "bootstrap", "mod-profile"]);
 var KIT_HUMAN_ONLY = [
-  ["feature", "accept"],
-  ["lesson", "activate"],
-  ["lesson", "deactivate"],
+  ["approvals", "add"],
+  ["lesson", "encode"],
   ["tune", "apply"],
-  ["tune", "reject"],
-  ["tune", "keep"],
-  ["tune", "revert"]
+  ["tune", "keep"]
 ];
-var KIT_HUMAN_ONLY_FLAGS = [["elicit", "--exempt"]];
+var KIT_HUMAN_ONLY_FLAGS = [
+  ["elicit", "--exempt"],
+  ["verdict-key", "rotate"],
+  ["config", "init"]
+];
 function isKitHumanOnly(args) {
-  const [cmd, maybeSub] = args;
+  const words = args.filter((a) => !a.startsWith("-"));
+  const cmd = words[0];
   if (cmd === void 0) return false;
   if (KIT_HUMAN_ONLY_COMMANDS.has(cmd)) return true;
-  if (maybeSub !== void 0 && !maybeSub.startsWith("-") && KIT_HUMAN_ONLY.some((pair) => pair[0] === cmd && pair[1] === maybeSub)) {
-    return true;
-  }
+  const sub = words.find((word) => word !== cmd);
+  if (KIT_HUMAN_ONLY.some(([c, s]) => c === cmd && s === sub)) return true;
   return KIT_HUMAN_ONLY_FLAGS.some(([c, flag]) => c === cmd && args.includes(flag));
 }
 var KIT_RUNNERS = /* @__PURE__ */ new Set(["npx", "bunx", "pnpm", "yarn", "npm", "bun", "node", "tsx", "ts-node"]);
-var KIT_CLI_ENTRY = "packages/cli/dist/index.js";
+var KIT_CLI_ENTRIES = ["packages/cli/dist/index.js", "@agentic-sdlc-kit/cli/dist/index.js"];
+var KIT_CLI_PACKAGE = /^@agentic-sdlc-kit\/cli(@.+)?$/;
 function isKitBinary(token) {
-  const name = baseName(token);
-  return name === "kit" || name === "agentic-sdlc-kit" || token.endsWith(KIT_CLI_ENTRY);
+  const name = baseName(token).replace(/@.*$/, "");
+  if (name === "kit" || name === "agentic-sdlc-kit") return true;
+  return KIT_CLI_ENTRIES.some((entry) => token.endsWith(entry)) || KIT_CLI_PACKAGE.test(token);
 }
 function classifyRunner(args) {
   const forwarded = args.flatMap((token, i) => isKitBinary(token) ? [args.slice(i + 1)] : []);
@@ -516,24 +519,120 @@ function evaluateAction(action2, context) {
   return { verdict: "require-approval", reason: `${action2.category}: destructive action requires approval` };
 }
 
+// plugins/sdlc-guard/policies/key-guard.ts
+var KEY_DIRECTORY_REASON = "sdlc-guard: the kit signing key directory is off limits to agents (read, list or write); text over 128 KiB is refused unread";
+var MAX_TEXT_LENGTH = 128 * 1024;
+var KIT = "agentic-sdlc-kit";
+var KEYS = "keys";
+var KEY_FILE = "completion-verdict.key";
+var ROOT = String.raw`(?:(?<![\w.-])\.config|XDG_CONFIG_HOME\b[^\s/]{0,40}|\.\w{0,8}[*?[{][^\s/]{0,40})\}?`;
+var REACHES_KEYS = String.raw`(?:\/?(?![\w./-])` + String.raw`|\/(?!config\.yml(?![\w./*?[{$-]))(?:(?!${KIT})[^\s;|&()<>,])*[*?[{$${"`"}])`;
+var RELATIVE_START = String.raw`(?:^|[^\w./@~-]|[)}*?\]${"`"}]\/|\$(?!HOME\/)\w+\/)(?:\.\/)*`;
+var GLOB_PATH = String.raw`([^\s/;|&<>()=]*[*?[{$][^\s/;|&<>()=]*)((?:\/[^\s/;|&<>()=]*)*)`;
+var ALWAYS_DENIED = [
+  new RegExp(String.raw`${KIT}\/${KEYS}(?![\w.-])`, "i"),
+  new RegExp(String.raw`completion-verdict\.key(?![\w-])`, "i"),
+  new RegExp(String.raw`${ROOT}\/${KIT}${REACHES_KEYS}`, "i")
+];
+var NAMES_ROOT = new RegExp(String.raw`${ROOT}\/?(?![\w./-])`, "i");
+var RELATIVE_KIT = new RegExp(RELATIVE_START + KIT + REACHES_KEYS, "i");
+var ENTERS_ROOT_CHILD = new RegExp(String.raw`(?:\bcd|\bpushd|-C)\s+[^\s;|&]*${ROOT}\/\w`, "i");
+var PARENT_KIT = new RegExp(String.raw`\.\.\/${KIT}${REACHES_KEYS}`, "i");
+var ROOT_GLOB = new RegExp(String.raw`${ROOT}\/${GLOB_PATH}`, "gi");
+var RELATIVE_GLOB = new RegExp(
+  String.raw`(?:^|[\s;|&<>()=])(?:\$\w+\/|\$\{\w+\}\/)?(?:\.\/)*${GLOB_PATH}`,
+  "gi"
+);
+var IS_ROOT = new RegExp(String.raw`(?:^|\/)\$?\{?${ROOT}\/*$`, "i");
+function collapseSegments(text) {
+  const segments = [];
+  for (const segment of text.split("/")) {
+    const step = /^\.\.?(?![\w.-])/.exec(segment)?.[0];
+    const last = segments.length - 1;
+    const parent = segments[last] ?? "";
+    if (last < 0) segments.push(segment);
+    else if (step === ".") segments[last] += segment.slice(1);
+    else if (step === ".." && last > 0 && parent !== ".." && !/\s/.test(parent)) {
+      segments.pop();
+      segments[last - 1] += segment.slice(2);
+    } else if (segment !== "") segments.push(segment);
+  }
+  return segments.join("/");
+}
+function readingsOf(text) {
+  const unquoted = text.replace(/['"]/g, "");
+  return [unquoted.replace(/\\\n?/g, ""), unquoted.replace(/\\/g, "/")].flatMap((reading) => [
+    reading,
+    collapseSegments(reading)
+  ]);
+}
+function mayExpandTo(segment, name) {
+  const literals = segment.toLowerCase().replace(/\$\{[^}]*\}?|\$\w*|\[[^\]]*\]?|\?/g, "*").replace(
+    /\{([^{}]*)\}?/g,
+    (_brace, alternatives) => alternatives.split(",").some((part) => part.includes("*") || name.includes(part)) ? "*" : "/"
+  ).split(/[*}]+/);
+  const first = literals.shift() ?? "";
+  const last = literals.pop();
+  if (last === void 0) return first === name;
+  if (!name.startsWith(first)) return false;
+  let from = first.length;
+  for (const literal of literals) {
+    const at = name.indexOf(literal, from);
+    if (at < 0) return false;
+    from = at + literal.length;
+  }
+  return name.endsWith(last) && from + last.length <= name.length;
+}
+function globReachesKeys(glob, rest) {
+  if (!mayExpandTo(glob, KIT)) return false;
+  const below = rest.split("/").filter((segment) => segment !== "");
+  const last = below.at(-1);
+  if (last === void 0) return /agentic|sdlc|\*\*/i.test(glob);
+  if (!glob.includes("**")) return mayExpandTo(below[0] ?? "", KEYS);
+  const fits = (segment, names) => names.some((name) => mayExpandTo(segment, name));
+  return fits(last, [KIT, KEYS, KEY_FILE]) && below.slice(0, -1).every((segment) => fits(segment, [KIT, KEYS]));
+}
+function anyGlobReachesKeys(text, pattern) {
+  for (const [, glob = "", rest = ""] of text.matchAll(pattern)) {
+    if (globReachesKeys(glob, rest)) return true;
+  }
+  return false;
+}
+function readingReachesKeys(text) {
+  if (ALWAYS_DENIED.some((pattern) => pattern.test(text))) return true;
+  if (anyGlobReachesKeys(text, ROOT_GLOB)) return true;
+  if (ENTERS_ROOT_CHILD.test(text) && PARENT_KIT.test(text)) return true;
+  return NAMES_ROOT.test(text) && (RELATIVE_KIT.test(text) || anyGlobReachesKeys(text, RELATIVE_GLOB));
+}
+function namesKeyDirectory(text) {
+  return text.length > MAX_TEXT_LENGTH || readingsOf(text).some(readingReachesKeys);
+}
+function namesKeyRotation(text) {
+  return /verdict-key/i.test(text) && /\brotate\b/i.test(text);
+}
+
 // plugins/sdlc-guard/policies/decision.ts
+var HUMAN_ONLY_REASON = "sdlc-guard: kit.human-only: this is a human-only operation. Approve it in this session or invoke the matching Kit MCP operation (kit_accept_changes, kit_elicit, kit_elicit_exempt, kit_lesson_decide, kit_tune_decide, kit_admin_action, kit_approvals_add, kit_approve_red_exception, or kit_review_waive).";
 function decideBash(command, context = { interactive: true }) {
-  for (const action2 of classifyCommand(command)) {
+  if (namesKeyDirectory(command)) return { kind: "deny", reason: KEY_DIRECTORY_REASON };
+  if (namesKeyRotation(command)) return { kind: "deny", reason: HUMAN_ONLY_REASON };
+  const actions = classifyCommand(command);
+  for (const action2 of actions) {
     if (action2.category === "kit.human-only") {
-      return {
-        kind: "deny",
-        reason: "sdlc-guard: kit.human-only: this is a human-only operation. Run it through the Kit MCP operation in this session (kit_accept_changes, kit_elicit, kit_approve_red_exception, or kit_review_waive) so Claude Code can request your approval here. Direct Bash invocation is refused."
-      };
+      if (!context.interactive) return { kind: "deny", reason: HUMAN_ONLY_REASON };
+      continue;
     }
     const evaluation = evaluateAction(action2, context);
     if (evaluation.verdict === "deny") return { kind: "deny", reason: `sdlc-guard: ${evaluation.reason}` };
-    if (evaluation.verdict === "require-approval") {
-    }
   }
   let reason = null;
   const detail = { categories: [], paths: [] };
-  for (const action2 of classifyCommand(command)) {
-    if (action2.category === "kit.human-only") continue;
+  for (const action2 of actions) {
+    if (action2.category === "kit.human-only") {
+      reason ??= HUMAN_ONLY_REASON;
+      if (!detail.categories.includes("kit.human-only")) detail.categories.push("kit.human-only");
+      continue;
+    }
     const evaluation = evaluateAction(action2, context);
     if (evaluation.verdict !== "require-approval") continue;
     reason ??= `sdlc-guard: ${evaluation.reason}`;

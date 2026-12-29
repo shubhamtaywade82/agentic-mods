@@ -7,8 +7,8 @@
 //      (e.content / e.new_source / e.new_string; tool arguments are FIELDS
 //      of a tool.call event, narrowed per tool by the matcher) and refuse
 //      the write when a secret matches.
-//   2. Bash `git commit` / narrow `git push` — scan staged changes before
-//      commits and all local refs that may be published before a push.
+//   2. Bash / Monitor `git commit` / narrow `git push` — scan staged changes
+//      before commits and all local refs that may be published before a push.
 //      Ambiguous push targets, refspecs and directory changes are denied.
 //   3. Tool results — after `await next(e)`, redact secrets from the
 //      result's text (the field the model reads) and return the copy. Output
@@ -228,7 +228,7 @@ export function register(on: On): void {
 
   // 2. Git: scan what a commit or push is about to put into (or publish from)
   //    history, found from the parsed command, not a substring regex.
-  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+  on('tool.call', { tool: ['Bash', 'Monitor'] }, async ($, e, next) => {
     const command = e.command;
     if (typeof command !== 'string') return next(e);
     const actions = parseGitActions(command);

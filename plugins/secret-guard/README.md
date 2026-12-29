@@ -4,7 +4,7 @@ Secret protection Mod for the Agentic SDLC Kit.
 
 ## What it does
 
-- **`tool.call` (Bash, git commit/push)**: scans staged changes before commits
+- **`tool.call` (Bash and Monitor, git commit/push)**: scans staged changes before commits
   and scans locally reachable commit history before supported pushes. Pushes
   with ambiguous ref scope or repository context are refused before execution.
   If any scan cannot be read or verified, the operation is refused (fail closed).
@@ -67,6 +67,10 @@ fail-closed (deny) so unscanned content is never written.
   rely on secret-guard alone to keep secrets out of untracked files; keep
   real credentials in a secret manager, not in files an agent's Bash can
   redirect into. A future gate may scan `>`-redirect bodies as writes.
+- **Monitor stream redaction.** Lines a Monitor streams after it starts are
+  not redacted by the `tool.call` hook.
+- **Re-scanning a long-lived command.** The git scan runs once, before the
+  command starts, so a long-lived command publishes whatever exists later.
 
 ## Install (user scope)
 

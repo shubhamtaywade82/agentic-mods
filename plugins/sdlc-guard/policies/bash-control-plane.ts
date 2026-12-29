@@ -14,8 +14,9 @@
 //     cannot be named (a bare docs/plans or docs/specifications root);
 //   - an assignment that relocates kit state (KIT_STATE_DIR, XDG_CONFIG_HOME) is governed, because every
 //     gate then reads the state it points at.
-// Reads are never governed. Not covered: a program that builds its own path at run time (python -c,
-// node -e, git apply), symlinks, and a glob that reaches docs/ without naming docs/ literally.
+// Reads are never governed here; reads of the signing key directory are denied in key-guard.ts.
+// Not covered: a program that builds its own path at run time (python -c, node -e, git apply), symlinks,
+// and a glob that reaches docs/ without naming docs/ literally.
 // The pin checks (kit packs list, review fingerprints) are the backstop for what this cannot see.
 //
 // Pure: the caller supplies the lock state of the features the scan names. No I/O.

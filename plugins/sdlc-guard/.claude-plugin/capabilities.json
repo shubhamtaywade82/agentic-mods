@@ -1,6 +1,6 @@
 {
   "id": "sdlc-guard",
-  "version": "0.10.5",
+  "version": "0.13.0",
   "hooks": [
     "tool.call",
     "tool.check",
@@ -12,6 +12,7 @@
     "state.get",
     "state.set",
     "session.cwd",
+    "session.id",
     "process.run"
   ],
   "filesystemAccess": [
