@@ -1009,11 +1009,7 @@ var GRANTS = {
   // Those scripts are the only `node -e` it starts; the test pins their bytes by SHA-256.
   "sdlc-guard": { commands: ["test -e <paths>"], nodeScripts: true },
   "secret-guard": {
-    commands: [
-      "git diff",
-      "git diff --cached",
-      "git log -p --format= --all --not --remotes"
-    ]
+    commands: ["git diff", "git diff --cached", "git log -p --format= --all --not --remotes"]
   },
   "tdd-conductor": {
     commands: [
