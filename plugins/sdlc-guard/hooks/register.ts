@@ -38,16 +38,11 @@
 import type { EngineInterface, On, ToolCallResult } from 'claude-code';
 import { atom, read } from 'claude-code';
 import { decideBashWrites, scanBashWrites } from '../policies/bash-control-plane';
-import { APPROVE, APPROVE_ALWAYS, APPROVE_SESSION, CHECK_GRANT_SCRIPT, DENY, MINT_APPROVAL_SCRIPT, formatCommandApproval, formatWriteApproval, ignoredApprovalsNote, kitOperationOf } from '../policies/approval-prompt';
+import { APPROVE, APPROVE_ALWAYS, APPROVE_SESSION, CHECK_GRANT_SCRIPT, DENY, MINT_APPROVAL_SCRIPT, formatCommandApproval, formatWriteApproval, ignoredApprovalsNote, kitOperationOf, withoutPrefix } from '../policies/approval-prompt';
 import { extractKitArgv } from '../policies/classify';
 import { decideBash, strictestDecision, type HookDecision } from '../policies/decision';
 import { KEY_DIRECTORY_REASON, namesKeyDirectory, searchesKeyDirectory } from '../policies/key-guard';
-import {
-  decideControlPlaneWrite,
-  featureOfPath,
-  isGlobalKitConfig,
-  repoRelative,
-} from '../policies/write-guard';
+import { decideControlPlaneWrite, featureOfPath, repoRelative } from '../policies/write-guard';
 import type { PolicyContext } from '../policies/types';
 
 // The context state key, declared in contract.d.ts. read() resolves to
@@ -109,6 +104,13 @@ function targetOf(e: { file_path?: unknown; notebook_path?: unknown }): string |
   return typeof target === 'string' ? target : undefined;
 }
 
+const HOME_SHORTHAND = /^~(\/|$)/;
+
+/** Claude Code expands a leading ~ to the home directory, so such a path leaves the repository whatever follows it. */
+function claudeRepoRelative(root: string, target: string): string | undefined {
+  return HOME_SHORTHAND.test(target) ? undefined : repoRelative(root, target);
+}
+
 async function askScope($: EngineInterface, question: string, choices = [APPROVE, DENY]): Promise<string> {
   try {
     return await $.ui.ask(question, choices);
@@ -135,17 +137,15 @@ async function confirmHumanOnly($: EngineInterface, command: string, question: s
     const hit = await $.process.run(['node', '-e', CHECK_GRANT_SCRIPT, root, sid, op]).catch(() => undefined);
     if (hit?.exitCode === 0) {
       const m = await $.process.run(['node', '-e', MINT_APPROVAL_SCRIPT, root, sid, op, 'session', '0', hit.stdout.trim(), ...argv]).catch(() => undefined);
-      $.ui.log(m?.exitCode === 0 ? 'sdlc-guard: approved by standing grant' : 'sdlc-guard: token mint failed');
+      if (m?.exitCode !== 0) $.ui.log('token mint failed');
       return m?.exitCode === 0;
     }
     note = ignoredApprovalsNote(hit?.stdout.trim() ?? '');
   }
   const scope = chosenScope(await askScope($, question + note, op === null ? [APPROVE, DENY] : [APPROVE, APPROVE_SESSION, APPROVE_ALWAYS, DENY]), op !== null);
-  if (scope === null) { $.ui.log('sdlc-guard: user refused the command'); return false; }
+  if (scope === null) return false;
   const minted = await $.process.run(['node', '-e', MINT_APPROVAL_SCRIPT, root, sid, op ?? '', scope, scope === 'once' ? '0' : '1', '', ...argv]).catch(() => undefined);
-  if (minted?.exitCode !== 0) return false;
-  $.ui.log('sdlc-guard: user approved the command');
-  return true;
+  return minted?.exitCode === 0;
 }
 
 async function confirmCommand(
@@ -153,23 +153,20 @@ async function confirmCommand(
   command: string,
   decision: Extract<HookDecision, { kind: 'ask' }>,
 ): Promise<boolean> {
-  $.ui.log(`sdlc-guard: approval required — ${decision.reason}`);
   const question = formatCommandApproval(command, decision.reason, decision.detail);
   if (decision.detail?.categories.includes('kit.human-only')) return confirmHumanOnly($, command, question);
-  const approved = (await askScope($, question)) === APPROVE;
-  $.ui.log(approved ? 'sdlc-guard: user approved the command' : 'sdlc-guard: user refused the command');
-  return approved;
+  return (await askScope($, question)) === APPROVE;
 }
 
 function denyKeyDirectory($: EngineInterface): ToolCallResult<string> {
-  $.ui.log(`sdlc-guard: denied — ${KEY_DIRECTORY_REASON}`);
+  $.ui.log(`denied — ${withoutPrefix(KEY_DIRECTORY_REASON)}`);
   return { deny: KEY_DIRECTORY_REASON };
 }
 
 /**
  * Governs one agent write to kit-owned control-plane state. Ask when interactive, and refuse when
- * the question is unanswered or the session is non-interactive. Writes outside the repository and
- * writes the rule does not govern are forwarded unchanged.
+ * the question is unanswered or the session is non-interactive. A write the rule does not govern,
+ * inside the repository or outside it, is forwarded unchanged.
  */
 async function governWrite(
   $: EngineInterface,
@@ -181,21 +178,17 @@ async function governWrite(
   }
   if (namesKeyDirectory(target)) return denyKeyDirectory($);
   const root = await $.session.cwd();
-  const rel = repoRelative(root, target);
-  if (rel === undefined && !isGlobalKitConfig(target)) return forward();
+  const rel = claudeRepoRelative(root, target);
   const locked = rel !== undefined && (await featureLockedIn($, root, rel));
   const decision = decideControlPlaneWrite(rel ?? target, await getContext($), locked, rel === undefined);
   if (decision.kind === 'allow') return forward();
   if (decision.kind === 'deny') {
-    $.ui.log(`sdlc-guard: denied — ${decision.reason}`);
+    $.ui.log(`denied — ${withoutPrefix(decision.reason)}`);
     return { deny: decision.reason };
   }
-  $.ui.log(`sdlc-guard: approval required — ${decision.reason}`);
   if ((await askScope($, formatWriteApproval(target, decision.reason))) !== APPROVE) {
-    $.ui.log('sdlc-guard: user refused the write');
     return { deny: `${decision.reason} — declined by the user` };
   }
-  $.ui.log('sdlc-guard: user approved the write');
   return forward();
 }
 
@@ -242,7 +235,7 @@ function registerBashCall(on: On): void {
       await bashWriteDecision($, command, context),
     );
     if (decision.kind === 'deny') {
-      $.ui.log(`sdlc-guard: denied — ${decision.reason}`);
+      $.ui.log(`denied — ${withoutPrefix(decision.reason)}`);
       return { deny: decision.reason };
     }
     if (decision.kind === 'ask') {

@@ -6,10 +6,11 @@
 //
 // Host contract, verified against opencode-ai 1.19.6 and 2.6.4. One default export serves both majors:
 //   - 1.x calls `server(ctx)` with `{ directory, worktree, ... }` and uses the hooks it returns:
-//     `tool.execute.before(input, output)` (input = { tool, sessionID, callID }, output = { args }).
-//     It also calls `setup` with an api that has no hooks, so `setup` must stay a no-op there.
+//     `tool.execute.before(input, output)` (input = { tool, sessionID, callID }, output = { args }) and
+//     `shell.env(input, output)`, whose output.env reaches the shell. It also calls `setup` with an api
+//     that has no hooks, so `setup` must stay a no-op there.
 //   - 2.x calls `setup(api)` and ignores `server`. `api.tool.hook('execute.before', fn)` gets
-//     `{ tool, sessionID, id, input }`.
+//     `{ tool, sessionID, id, input }` and `api.shell.hook('create.before', fn)` gets a writable `env`.
 //   - Throwing refuses the tool call, and a plugin cannot ask the user, so every governed decision is refused.
 //   - OpenCode runs plugins with Bun, which loads this TypeScript file and its extensionless relative
 //     imports directly from the kit's install (packages/cli/dist/plugins/sdlc-guard).
@@ -20,6 +21,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { decideOpenCodeTool, type OpenCodeDecision } from './decide';
+
+// A shell the agent starts declares its host, so a human-only kit command refuses it instead of running as
+// the undeclared human the CLI assumes (ADR-0021).
+const KIT_HOST = 'opencode';
 
 interface ToolCall {
   tool: string;
@@ -34,6 +39,9 @@ interface OpenCode2Api {
       name: 'execute.before',
       fn: (event: ToolCall & { id?: string; input: unknown }) => void,
     ) => void;
+  };
+  shell?: {
+    hook: (name: 'create.before', fn: (event: { env: Record<string, string> }) => void) => void;
   };
 }
 
@@ -91,6 +99,12 @@ export async function KitGuard(ctx: { directory: string; worktree?: string }) {
   return {
     'tool.execute.before': async (input: ToolCall, output: { args: unknown }): Promise<void> =>
       enforce(session, input, output),
+    'shell.env': async (
+      _input: unknown,
+      output: { env: Record<string, string> },
+    ): Promise<void> => {
+      output.env.KIT_HOST = KIT_HOST;
+    },
   };
 }
 
@@ -109,6 +123,10 @@ function setup(api: OpenCode2Api): void {
       { args: event.input },
     ),
   );
+  if (typeof api.shell?.hook !== 'function') return;
+  api.shell.hook('create.before', (event) => {
+    event.env.KIT_HOST = KIT_HOST;
+  });
 }
 
 export default { id: 'kit-guard', server: KitGuard, setup };

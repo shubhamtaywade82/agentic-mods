@@ -94,7 +94,7 @@ function shortFlagLetters(args: string[]): Set<string> {
 
 // Mirrors HUMAN_ONLY_REGISTRY in packages/cli/src/application/human-only.ts.
 // The sync test (plugins/sdlc-guard/tests) fails when they drift.
-const KIT_HUMAN_ONLY_COMMANDS = new Set(['accept-changes', 'bootstrap', 'mod-profile']);
+const KIT_HUMAN_ONLY_COMMANDS = new Set(['accept-changes', 'bootstrap', 'mod-profile', 'red-exception']);
 const KIT_HUMAN_ONLY: ReadonlyArray<readonly [string, string | null]> = [
   ['approvals', 'add'],
   ['lesson', 'encode'],

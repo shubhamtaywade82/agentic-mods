@@ -2,7 +2,8 @@
 //
 // Control-plane write rule (kit trust P0, approved design). Pure: the caller supplies whether the
 // feature a path belongs to is locked, so this module does no I/O.
-//   - .ai-kit/**          kit-owned state: every agent write is governed.
+//   - .ai-kit/**          kit-owned state: every agent write is governed, also one that reaches it
+//                         from outside the session directory (a `..` climb, an absolute path, `~`).
 //   - criteria-lock.json  the acceptance-criteria lock: only the kit writes it, so it is governed
 //                         wherever it is, before or after a lock exists.
 //   - a feature's plan or spec: free until its criteria lock exists, governed after it.
@@ -46,7 +47,8 @@ function absoluteSegments(p: string): string[] {
 /**
  * The repository-relative form of a target path. An absolute path is compared segment by segment
  * after resolving .., so /root/../root/.ai-kit/x is still inside /root. Undefined means the target
- * lies outside the repository and is not this rule's concern.
+ * lies outside the repository; a caller that still wants it checked by name passes outsideRepo to
+ * decideControlPlaneWrite.
  */
 export function repoRelative(root: string, target: string): string | undefined {
   if (!target.startsWith('/')) return normalizeRelative(target);
@@ -87,6 +89,15 @@ export function isClaudeSettings(target: string): boolean {
   return CLAUDE_SETTINGS.test(absoluteSegments(target).join('/'));
 }
 
+/**
+ * An outside path cannot be made repository-relative, so any .ai-kit segment counts: a session started
+ * in a subdirectory, a `..` climb or a `~` path still reaches the repository's state.
+ */
+function isKitState(rel: string, outsideRepo: boolean): boolean {
+  if (outsideRepo) return absoluteSegments(rel).includes(CONTROL_DIR);
+  return rel === CONTROL_DIR || rel.startsWith(`${CONTROL_DIR}/`);
+}
+
 function governedReason(rel: string, featureLocked: boolean, outsideRepo: boolean): string | undefined {
   if (outsideRepo && isGlobalKitConfig(rel)) {
     return `write to the global kit config ${rel}, which names the state root`;
@@ -94,7 +105,7 @@ function governedReason(rel: string, featureLocked: boolean, outsideRepo: boolea
   if (isClaudeSettings(rel)) {
     return `write to Claude settings ${rel}, which can set KIT_STATE_DIR for the session`;
   }
-  if (rel === CONTROL_DIR || rel.startsWith(`${CONTROL_DIR}/`)) {
+  if (isKitState(rel, outsideRepo)) {
     return `write to kit-owned state ${rel}`;
   }
   if (rel.split('/').pop() === LOCK_FILE) {
