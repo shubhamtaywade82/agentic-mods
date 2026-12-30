@@ -160,3 +160,12 @@ export function searchesKeyDirectory(base = '', glob = ''): boolean {
 export function namesKeyRotation(text: string): boolean {
   return /verdict-key/i.test(text) && /\brotate\b/i.test(text);
 }
+
+/**
+ * True when the text could run `kit red-exception`, which only the user types. Read from the text for the
+ * same reason as the rotation, and with the same gaps.
+ */
+export function namesRedException(text: string): boolean {
+  const bare = text.replaceAll('\\\n', ' ').replace(/["'\\`$()]/g, '');
+  return /\b(kit|cli|index\.js)(@\S+)?\s([^;|&\n]*\s)?red-exception(?=[\s;|&]|$)/i.test(bare);
+}

@@ -65,7 +65,7 @@ async function scanWrite(
   const result = scanText(content, policy, 'file-write', filePath);
   if (result.outcome === 'findings') {
     $.ui.log(
-      `secret-guard: blocked write to ${filePath ?? '<unknown>'} — ${result.findings.length} secret(s) detected`,
+      `blocked write to ${filePath ?? '<unknown>'} — ${result.findings.length} secret(s) detected`,
     );
     return (
       `secret-guard: refusing to write ${filePath ?? 'file'}: ${result.findings.length} possible ` +
@@ -76,13 +76,13 @@ async function scanWrite(
   if (result.outcome === 'failed') {
     // INVARIANT: scanner failure is NOT a clean result. Fail closed for
     // writes so an unscanned file is never written.
-    $.ui.log('secret-guard: scanner failed; fail-closed for write');
+    $.ui.log('scanner failed; fail-closed for write');
     return 'secret-guard: scanner failed; refusing to write unscanned content';
   }
   if (result.outcome === 'skipped-too-large') {
     // "Too large to scan" is suspicious for a write: refuse rather than
     // wave an unread file through.
-    $.ui.log('secret-guard: content too large to scan; refusing (fail closed)');
+    $.ui.log('content too large to scan; refusing (fail closed)');
     return 'secret-guard: content too large to scan; refusing to write unverified content';
   }
   if (result.outcome === 'skipped-ignored') {
@@ -92,7 +92,7 @@ async function scanWrite(
     // outlives the ignore config; see SEC-04). Log it every time so a skip
     // is never mistaken for a scan.
     $.ui.log(
-      `secret-guard: write to ${filePath ?? '<unknown>'} skipped — path is in ignorePaths (not scanned)`,
+      `write to ${filePath ?? '<unknown>'} skipped — path is in ignorePaths (not scanned)`,
     );
     return null;
   }
@@ -151,7 +151,7 @@ async function scanGitRead($: EngineInterface, policy: RedactionPolicy, read: Gi
   if (out.exitCode !== 0) {
     // Could not read it (not a repo, git error): an unverifiable operation is
     // not a verified-clean one.
-    $.ui.log(`secret-guard: could not read ${read.noun}; refusing git operation`);
+    $.ui.log(`could not read ${read.noun}; refusing git operation`);
     return (
       `secret-guard: could not read ${read.noun} (${read.args.join(' ')} failed), so it was not ` +
       'scanned for secrets. Run from a git repository and retry.'
@@ -160,14 +160,14 @@ async function scanGitRead($: EngineInterface, policy: RedactionPolicy, read: Gi
   const result = scanText(out.stdout, policy, read.source);
   if (result.outcome === 'clean') return null;
   if (result.outcome === 'findings') {
-    $.ui.log(`secret-guard: blocked git operation — ${result.findings.length} secret(s) in ${read.noun}`);
+    $.ui.log(`blocked git operation — ${result.findings.length} secret(s) in ${read.noun}`);
     return (
       `secret-guard: ${read.noun} contain ${result.findings.length} possible secret(s) ` +
       `(${result.findings.map((f) => f.kind).join(', ')}). ${read.advice} If a real key was committed, rotate it.`
     );
   }
   // failed / skipped-too-large / skipped-ignored: NOT scanned, so not verified clean.
-  $.ui.log(`secret-guard: ${read.noun} not scanned (${result.outcome}); refusing git operation`);
+  $.ui.log(`${read.noun} not scanned (${result.outcome}); refusing git operation`);
   return (
     `secret-guard: ${read.noun} were not scanned (${result.outcome}; too large to verify or the scan ` +
     'failed). Work in smaller pieces, or raise maxInputChars in the secret-guard policy, and retry.'
@@ -194,11 +194,11 @@ export function toolResultText(redacted: RedactionResult): string {
 
 function logToolResult($: EngineInterface, tool: string, redacted: RedactionResult): void {
   if (redacted.status === 'not-scanned') {
-    $.ui.log(`secret-guard: ${tool} output not scanned (over the size limit); withheld`);
+    $.ui.log(`${tool} output not scanned (over the size limit); withheld`);
   } else if (redacted.status === 'failed') {
-    $.ui.log(`secret-guard: ${tool} output withheld — redaction could not be verified complete`);
+    $.ui.log(`${tool} output withheld — redaction could not be verified complete`);
   } else if (redacted.findings.length > 0) {
-    $.ui.log(`secret-guard: redacted ${redacted.findings.length} secret(s) from ${tool} output`);
+    $.ui.log(`redacted ${redacted.findings.length} secret(s) from ${tool} output`);
   }
 }
 
@@ -234,7 +234,7 @@ export function register(on: On): void {
     const actions = parseGitActions(command);
     if (actions.length === 0) return next(e);
     if (actions.some((action) => action.uncertain)) {
-      $.ui.log('secret-guard: refusing git history mutation with an unsupported or ambiguous target; the repository context or push ref scope cannot be verified');
+      $.ui.log('refusing git history mutation with an unsupported or ambiguous target; the repository context or push ref scope cannot be verified');
       return { deny: 'secret-guard: refusing git operation because its repository context or push target scope cannot be verified. Use git push or git push <remote> with supported transport-only flags; refspecs, --all, --tags, --mirror, git global options, and cd-based directory changes are not supported.' };
     }
     const policy = await getPolicy($);
@@ -267,7 +267,7 @@ export function register(on: On): void {
       (leaf) => redactSecrets(leaf, policy, 'tool-output').status === 'verified-clean',
     );
     if (!othersClean) {
-      $.ui.log(`secret-guard: ${e.tool} result carried unverified non-text content; withheld`);
+      $.ui.log(`${e.tool} result carried unverified non-text content; withheld`);
       return { text: unverifiedMarker() };
     }
     if (typeof text !== 'string') return r;

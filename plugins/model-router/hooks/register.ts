@@ -73,20 +73,26 @@ function spawnContext(e: AgentSpawnInput): { ctx: RoutingContext; because: strin
 }
 
 export function register(on: On): void {
+  // Suppress repeated identical turn.step lines; the hook runs on every API round-trip.
+  let lastTurnStepLog: string | null = null;
+
   // turn.step: main-turn model + effort routing (streaming event). The
   // effort rewrite keeps the official union (level names or a number).
   on('turn.step', async function* ($, e: TurnStepInput, next) {
     const policy = await getPolicy($);
     const decision = route(buildContext('main-turn'), policy);
+    const message = policy.suggestOnly
+      ? `suggest model=${decision.model} effort=${decision.effort} (${decision.reason})`
+      : `apply model=${decision.model} effort=${decision.effort}`;
+    if (message !== lastTurnStepLog) {
+      $.ui.log(message);
+      lastTurnStepLog = message;
+    }
     if (policy.suggestOnly) {
-      $.ui.log(
-        `model-router: suggest model=${decision.model} effort=${decision.effort} (${decision.reason})`,
-      );
       // Forward the stream unchanged and return the finished result.
       const result = yield* next(e);
       return result;
     }
-    $.ui.log(`model-router: apply model=${decision.model} effort=${decision.effort}`);
     return yield* next({ ...e, model: decision.model, effort: decision.effort });
   });
 
@@ -97,18 +103,18 @@ export function register(on: On): void {
     const policy = await getPolicy($);
     // Preserve an explicit model selection (post-M7 §6 invariant).
     if (e.model !== undefined) {
-      $.ui.log(`model-router: subagent ${e.name ?? '<unnamed>'} keeps explicit model ${e.model}`);
+      $.ui.log(`subagent ${e.name ?? '<unnamed>'} keeps explicit model ${e.model}`);
       return next(e);
     }
     const { ctx, because } = spawnContext(e);
     const decision = route(ctx, policy);
     if (policy.suggestOnly) {
       $.ui.log(
-        `model-router: suggest subagent ${e.name ?? '<unnamed>'} model=${decision.model}${because}`,
+        `suggest subagent ${e.name ?? '<unnamed>'} model=${decision.model}${because}`,
       );
       return next(e);
     }
-    $.ui.log(`model-router: apply subagent ${e.name ?? '<unnamed>'} model=${decision.model}${because}`);
+    $.ui.log(`apply subagent ${e.name ?? '<unnamed>'} model=${decision.model}${because}`);
     return next({ ...e, model: decision.model });
     // Fail open: routing is advisory, never a safety gate. If the handler or
     // the downstream chain throws, return nothing so the host proceeds with

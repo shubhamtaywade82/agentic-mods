@@ -275,19 +275,19 @@
       "name": "sdlc-guard",
       "source": "./plugins/sdlc-guard",
       "description": "Runtime governance Mod: destructive-operation protection, approval gates, migration and deployment controls. Uses the M10 policy evaluator and action classification.",
-      "version": "0.13.0"
+      "version": "0.14.4"
     },
     {
       "name": "secret-guard",
       "source": "./plugins/secret-guard",
       "description": "Secret protection Mod: detect and redact secrets in tool output, file writes, and git operations. Uses the M11 detector and redactor.",
-      "version": "0.10.3"
+      "version": "0.10.4"
     },
     {
       "name": "model-router",
       "source": "./plugins/model-router",
       "description": "Model + effort routing Mod: classify task complexity and risk, select model and effort, preserve explicit user choices, escalate on verification failure.",
-      "version": "0.9.1"
+      "version": "0.9.3"
     },
     {
       "name": "run-observer",

@@ -6,7 +6,7 @@
 import { classifyCommand } from './classify';
 import type { ApprovalDetail } from './approval-prompt';
 import { evaluateAction } from './evaluator';
-import { KEY_DIRECTORY_REASON, namesKeyDirectory, namesKeyRotation } from './key-guard';
+import { KEY_DIRECTORY_REASON, namesKeyDirectory, namesKeyRotation, namesRedException } from './key-guard';
 import type { PolicyContext } from './types';
 
 export type HookDecision =
@@ -20,10 +20,16 @@ const HUMAN_ONLY_REASON =
   '(kit_accept_changes, kit_elicit, kit_elicit_exempt, kit_lesson_decide, ' +
   'kit_tune_decide, kit_admin_action, kit_approvals_add, kit_approve_red_exception, or kit_review_waive).';
 
+const RED_EXCEPTION_REASON =
+  'sdlc-guard: kit.human-only: only the user can approve a Red exception. Call kit_approve_red_exception, ' +
+  'which asks them, or show them this line to type at the prompt: ' +
+  "`!kit red-exception <feature> <task> --by '<your name>' --reason '<your reason>'`.";
+
 export function decideBash(command: string, context: PolicyContext = { interactive: true }): HookDecision {
   if (namesKeyDirectory(command)) return { kind: 'deny', reason: KEY_DIRECTORY_REASON };
   // TK-02: raw-text hardening denies verdict-key rotate via Bash in any spelling; use kit_admin_action in-session.
   if (namesKeyRotation(command)) return { kind: 'deny', reason: HUMAN_ONLY_REASON };
+  if (namesRedException(command)) return { kind: 'deny', reason: RED_EXCEPTION_REASON };
   const actions = classifyCommand(command);
   for (const action of actions) {
     if (action.category === 'kit.human-only') {

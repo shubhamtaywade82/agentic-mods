@@ -45,7 +45,8 @@ const CATEGORY_WORDING: Record<ActionCategory, string> = {
   'control-plane.write': 'Writes to kit-owned state',
 };
 
-function withoutPrefix(reason: string): string {
+/** Strips a leading `sdlc-guard: ` prefix so UI output does not repeat the plugin name. */
+export function withoutPrefix(reason: string): string {
   return reason.replace(/^sdlc-guard: /, '');
 }
 
